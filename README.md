@@ -1,0 +1,338 @@
+# Octave-to-Fortran
+
+`xo2f.py` is a source-to-source transpiler, written in Python, from a practical subset of
+GNU Octave (and MATLAB) to modern Fortran.  It is aimed at numerical scripts: scalar and
+array arithmetic, loops, matrix algebra, logical indexing, user functions, anonymous
+functions and function handles, formatted output, and the common library functions used
+in numerical methods.  The generated Fortran is meant to be read: integer loop
+variables, whole-array expressions and intrinsics such as `matmul`, `sum` and `pack`
+are used where Octave code maps onto them, and only what has no Fortran counterpart
+goes through a small runtime module.
+
+It is a companion to the Python-to-Fortran
+([python-to-fortran](https://github.com/beliavsky/python-to-fortran)) and R-to-Fortran
+([r-to-fortran](https://github.com/beliavsky/r-to-fortran)) transpilers, and it is
+independent of the earlier, regex-based `omat.py` in
+[ofort](https://github.com/beliavsky/ofort).  This one parses Octave into a syntax tree
+and infers types before generating code.
+
+## Quick start
+
+Requirements: Python 3.10 or later, and `gfortran` (or another Fortran 2008 compiler)
+to build the output.  Python needs no extra packages (`pytest` is used for the tests).
+
+```bat
+python xo2f.py examples\xgauss.m                  :: writes examples\xgauss.f90
+python xo2f.py examples\xgauss.m --run            :: translate, compile and run
+python xo2f.py examples\xgauss.m --run --time     :: with timings
+python xo2f.py examples\xgauss.m --run-both       :: also run Octave and diff the outputs
+python xo2f.py examples\xgauss.m --stdout         :: print the Fortran
+python xo2f.py prog.m --fc ifx --fflags "-O3"     :: another compiler or other flags
+```
+
+`--run-both` uses `octave-cli` or `octave` from the `PATH` (or `--octave PATH`).  A
+`.bat` wrapper is given only the script name, because such wrappers often forward one
+argument.
+Functions called by a script are found in the script itself or in `NAME.m` function
+files in the script's directory and in directories given with `-I DIR`.  The runtime
+module `runtime/octave_rt.f90` is compiled once into `build/` and reused.
+
+## An example
+
+This Octave function
+
+```octave
+function x = gauss_solve(A, b)
+  n = length(b);
+  for k = 1:n-1
+    [~, p] = max(abs(A(k:n, k)));
+    p = p + k - 1;
+    if p ~= k
+      A([k p], :) = A([p k], :);
+      b([k p]) = b([p k]);
+    end
+    for i = k+1:n
+      m = A(i, k) / A(k, k);
+      A(i, k:n) = A(i, k:n) - m * A(k, k:n);
+      b(i) = b(i) - m * b(k);
+    end
+  end
+  x = zeros(n, 1);
+  for i = n:-1:1
+    x(i) = (b(i) - A(i, i+1:n) * x(i+1:n)) / A(i, i);
+  end
+end
+```
+
+called from a script with a 3x3 matrix and a column vector, becomes
+
+```fortran
+function gauss_solve(A_in, b_in) result(x)
+   real(dp), intent(in) :: A_in(:,:)
+   real(dp), intent(in) :: b_in(:)
+   real(dp), allocatable :: x(:)
+   real(dp), allocatable :: A(:,:), b(:)
+   integer :: n, k, p, i
+   real(dp) :: m
+   A = A_in
+   b = b_in
+   n = size(b)
+   do k = 1, n - 1
+      p = maxloc(abs(A(k:n, k)), 1)
+      p = p + k - 1
+      if (p /= k) then
+         A([k, p], :) = A([p, k], :)
+         b([k, p]) = b([p, k])
+      end if
+      do i = k + 1, n
+         m = A(i, k) / A(k, k)
+         A(i, k:n) = A(i, k:n) - m * A(k, k:n)
+         b(i) = b(i) - m * b(k)
+      end do
+   end do
+   x = zeros(n)
+   do i = n, 1, -1
+      x(i) = (b(i) - dot_product(A(i, i + 1:n), x(i + 1:n))) / A(i, i)
+   end do
+end function gauss_solve
+```
+
+Because Octave passes arguments by value, arguments that the function modifies are
+copied to locals (`A = A_in`).  A row vector times a column vector became
+`dot_product`, and the `[~, p] = max(...)` idiom became `maxloc`.
+
+## How it works
+
+1. **Lexer** (`o2f/lexer.py`).  This step handles the context-dependent parts of Octave
+   syntax.  `'` is a transpose after an operand and a string quote otherwise.  Inside
+   `[...]`, whitespace separates elements (`[1 -2]` has two elements, `[1 - 2]` one) and
+   newlines separate rows.  It also recognizes command syntax (`format long`,
+   `hold on`), `%`/`#` comments, `%{ ... %}` block comments, and `...` continuation.
+2. **Parser** (`o2f/parser.py`).  A recursive-descent parser with Octave's operator
+   precedence (`-2^2` is `-4`, and `^` is left associative), `end` inside subscripts,
+   multiple assignment with `~`, `if/elseif/else`, `for`, `while`, `do ... until`,
+   `switch` (with cell-array case lists), `break`/`continue`/`return`, `+=`-style
+   operators, `x++`, and functions defined in a script (Octave 4.4+ style or after
+   `1;`) or in function files, with or without `end`.
+3. **Type inference** (`o2f/types.py`, `o2f/translator.py`).  Every value has a base type
+   (`int`, `real`, `bool`, `char` or function handle), a rank (scalar, vector or
+   matrix) and, for vectors, an orientation (row or column).  The translator runs over
+   the program repeatedly, joining the types of all assignments to each variable, until
+   nothing changes.  A variable that only ever holds integer-valued expressions, such
+   as literals, loop indices and sizes, is declared `integer`.  Anything that mixes in
+   a division or a real value is `real(dp)`.
+4. **Specialization**.  User functions are compiled separately for each combination of
+   argument types (and number of arguments) used by callers, so `sq(3)` and
+   `sq([1 2 3])` produce `sq_1` (scalar) and `sq_2` (vector).  `nargin` becomes a
+   constant, and `if nargin < 2` default-argument branches are folded away.  A function
+   with one output becomes a Fortran function.  One with several outputs becomes a
+   subroutine.
+5. **Anonymous functions** become internal procedures (after `contains`) of the
+   program or procedure that defines them, so captured variables are reached by host
+   association.  A handle can be called directly, passed to a user function (which then
+   gets a dummy procedure argument with an explicit interface), or passed to `fzero`,
+   `fminsearch`, `fminbnd`, `integral` and `arrayfun`.
+6. **Code generation**.  The same translator pass, run once more in emit mode, writes
+   the Fortran.  Long lines are split with `&` continuations.
+
+## Structs, cell arrays, globals and varargin
+
+* **Structs** become derived types in a module `NAME_types`.  The translator collects the
+  fields assigned anywhere (`s.x = ...`, `struct('x', ...)`, nested `s.a.b = ...`).
+  Struct values that meet (`t = s`, or several structs passed to one function) share a
+  type.  Struct arrays (`p(i).x = ...`, `[p.x]`, `numel(p)`) are allocatable arrays
+  of the type, and struct values pass to and return from functions.  `isfield`,
+  `fieldnames`, `numfields`, `getfield` and `isstruct` are evaluated at translation
+  time, since the fields are known then.  Display reproduces Octave's
+  `scalar structure containing the fields:` layout, including nesting.
+
+  ```octave
+  p.pos = [0 0];  p.vel = [1 2];  p.mass = 1.0;
+  ```
+  ```fortran
+  type :: p_t
+     real(dp), allocatable :: pos(:)
+     real(dp), allocatable :: vel(:)
+     real(dp) :: mass = 0.0_dp
+  end type p_t
+  ```
+
+* **Cell arrays** are arrays of the runtime type `cell_t`, whose elements hold a string, a
+  number, a vector or a matrix.  Supported forms:
+  * `{...}` literals, `c{i}`, `c{i} = v`, `c{end+1} = v` and `c(i:j)`;
+  * `c{:}` as `printf` arguments, and `[c{:}]`;
+  * loops over `numel(c)`, and `cell(1, n)`;
+  * the functions `strjoin`, `strsplit`, `strcmp` on cells, `ismember(str, c)`, `sort`
+    and `unique` of string cells, `num2cell`, and `cellfun` (including
+    `'UniformOutput', false`).
+
+  A cell can mix strings and numbers for display and printing, but `c{i}` needs elements
+  of one kind, so the translator knows which component to read.
+* **`global`** variables become variables of a module `NAME_globals`, which each scope
+  declaring them reads with `use NAME_globals, only: ...`.
+* **`persistent`** variables become `save` variables with a flag recording whether they
+  have been set, so the usual `if isempty(count), count = 0; end` idiom works.
+  `persistent n = 0` initialization is supported.
+* **`varargin`**: functions are specialized on the number of arguments, so the extra
+  arguments become separate dummy arguments.  `numel(varargin)` and `nargin` are
+  constants, and `varargin{1}` is the dummy itself.  `varargin{k}` with a variable `k`
+  uses a cell array built on entry.  `f(varargin{:})` passes the extra arguments on.
+
+## Mapping of Octave to Fortran
+
+| Octave | Fortran |
+|---|---|
+| double scalar | `real(dp)` (or `integer` when provably integer-valued) |
+| row/column vector | `real(dp), allocatable :: x(:)` (orientation tracked by the translator) |
+| matrix | `real(dp), allocatable :: A(:,:)` |
+| logical | `logical` |
+| string `'abc'` | `character(len=:), allocatable` |
+| `for i = 1:n` | `do i = 1, n` |
+| `for v = vec` (or a non-integer range) | `do k1 = 1, size(vec)` with `v = vec(k1)` |
+| `A*B`, `A*x`, `x'*y`, `x*y'` | `matmul`, `matmul`, `dot_product`, `outer` |
+| `A\b`, `inv`, `det` | `solve` (LU with partial pivoting, or least-squares QR), `inv`, `det` |
+| `x(x > 0)`, `x(mask) = 0` | `pack(x, x > 0)`, `where (mask) x = 0` |
+| `x(end)`, `A(:, end)` | `x(size(x))`, `A(:, size(A, 2))` |
+| `x(end+1) = v` | `x = [x, v]` |
+| `sum(A)`, `sum(A, 2)`, `max(x)` | `sum(A, 1)`, `sum(A, 2)`, `maxval(x)` |
+| `[m, i] = max(x)` | `m = maxval(x)` / `i = maxloc(x, 1)` |
+| `zeros(1, n)`, `zeros(m, n)` | `zeros(n)`, `zeros(m, n)` (runtime functions) |
+| `switch` on integers or strings | `select case` |
+| `x = 5` (no semicolon) | `call show("x", x)` (Octave-style display) |
+| `fprintf('%d %f\n', a, b)` | `call fprintf("%d %f\n", [oarg(a), oarg(b)])` |
+
+Octave's automatic broadcasting (`A - mean(A)`, column vector plus row vector) is
+translated with `spread`.  Matrices assigned element by element without being
+preallocated are grown with `ensure_size`.
+
+## Supported library functions
+
+* Elementwise math: `abs sign sqrt exp log log2 log10 log1p expm1 sin cos tan asin acos
+  atan atan2 sinh cosh tanh asinh acosh atanh hypot gamma gammaln erf erfc floor ceil
+  round fix mod rem nthroot factorial nchoosek gcd lcm isprime primes deg2rad rad2deg
+  power`
+* Construction: `zeros ones eye rand randn randi linspace logspace colon repmat reshape
+  diag true false Inf NaN cat horzcat vertcat meshgrid`
+* Reductions and statistics: `sum prod cumsum cumprod cummax cummin max min mean median
+  mode std var skewness kurtosis quantile prctile corr corrcoef cov any all nnz numel
+  length size rows columns isempty trapz diff`
+* Linear algebra: `\ / inv det trace norm dot cross kron triu tril chol eig` (symmetric
+  matrices, Jacobi method) `svd` (singular values) `cond rank mpower`
+* Sorting and sets: `sort` (with indices and `'descend'`), `find unique ismember setdiff
+  intersect union fliplr flipud flip circshift isequal`
+* Polynomials and interpolation: `polyval polyfit interp1` (linear)
+* Functions of functions: `fzero` (Brent), `fminbnd` (Brent), `fminsearch`
+  (Nelder-Mead), `integral`/`quad`/`quadgk` (adaptive Gauss-Kronrod, infinite limits
+  allowed), `arrayfun`, `feval`
+* Strings and output: `disp display fprintf printf sprintf num2str int2str mat2str
+  upper lower strtrim deblank strcat strrep strcmp strcmpi strfind str2num str2double
+  blanks dec2bin error warning assert format tic toc`
+* Type queries: `isscalar isvector isrow iscolumn ischar isnumeric islogical isreal
+  isnan isinf isfinite double logical int32` (and the other integer types)
+
+Plotting and session commands (`figure`, `plot`, `hold`, `xlabel`, `clc`, `clear`,
+`close all`, `pkg load`, ...) are dropped and leave a comment.
+
+## Output fidelity
+
+The runtime reproduces Octave's display format.  Under `format short` and
+`format long`, scalars, vectors and matrices get the same field widths, decimal digits,
+and choice between fixed and e-notation.  This covers integer-valued arrays,
+exact zeros, NaN/Inf, large integers, unmodified ranges, empty arrays, logical arrays,
+and wide matrices split into `Columns ... through ...` blocks.  `fprintf`/`sprintf`
+reuse the format until the data are used up, and switch `%d` to a floating-point format
+for non-integer values.  `num2str` and `mat2str` follow Octave's rules.
+
+Every script in `examples/` (including `xdisplay.m`, which exercises the display
+rules) gives output identical to Octave 6.2.0.  The baselines in `examples/expected`
+were written by
+
+```bat
+python tools\compare_octave.py "examples\x*.m" --octave PATH\TO\octave-cli.exe --update
+```
+
+which runs each script in Octave and through the transpiler and diffs the outputs.
+Use `--run-both` to do the same for one script.
+
+## Limitations
+
+These Octave features are not supported, and the translator stops with an error giving
+the line number:
+
+* `varargout`, `eval`, classes, function handles stored in structs or cells, cells of
+  structs or of cells, 2-D cell arrays, dynamic field names `s.(name)`, and arrays of
+  more than two dimensions;
+* complex numbers;
+* character matrices, and arithmetic on characters;
+* a variable whose kind changes (for example numeric to string), and function handles
+  reassigned to different functions;
+* functions that are only defined, not called: types come from call sites, so translate
+  a script that calls them.
+
+Other differences:
+
+* `try`/`catch` translates only the `try` block, with a warning.
+* `isfield` answers for the fields the struct type has anywhere in the program.  Fields
+  never set in a particular struct value display as `[](0x0)`.
+* `&&` and `||` become `.and.` and `.or.`.  Fortran does not guarantee short-circuit
+  evaluation, although gfortran does short-circuit in practice.
+* Integer-typed variables are default `integer`.  A product that overflows 32 bits
+  (such as a factorial computed in a loop) needs a real starting value, for example
+  `f = 1.0;`.
+* Random numbers come from the Fortran `random_number` generator.  They do not match
+  Octave's stream, and `rng(seed)` makes runs repeatable.
+* `eye` returns an ordinary matrix, so it displays without Octave's
+  "Diagonal Matrix" header.  Results computed by LAPACK in Octave may differ in the last
+  bits.
+* Only an unmodified range assigned to a variable (`x = 0:0.1:1`) gets Octave's wider
+  range display.  Octave also keeps some arithmetic on ranges (`2*(0:0.1:1)`) as a
+  range, which is not tracked.
+* `eig` supports symmetric matrices only.
+
+## Project layout
+
+```
+xo2f.py               command-line driver (translate, compile, run, compare)
+o2f/lexer.py          tokenizer
+o2f/parser.py         parser producing the AST in o2f/ast.py
+o2f/types.py          the type lattice used for inference
+o2f/translator.py     inference, specialization and Fortran generation
+o2f/builtins.py       translation of Octave library functions
+o2f/aggregates.py     structs and cell arrays
+o2f/fortran_lines.py  line continuation
+runtime/octave_rt.f90 Fortran runtime: display, printf, linear algebra, statistics, ...
+examples/             example scripts, function files and expected outputs
+tests/                pytest suite (parser, translation, end-to-end examples)
+tools/compare_octave.py  run scripts in Octave and in Fortran and diff the outputs
+```
+
+## Tests
+
+```bat
+python -m pytest -q
+```
+
+The end-to-end tests translate each script in `examples/`, compile it with
+`gfortran -fcheck=all`, run it, and compare the output with `examples/expected/NAME.out`.
+After an intended change in output, check the new output and regenerate the baseline
+with `python tests/test_examples.py --update NAME`.
+
+## Numerical code and attribution
+
+The numerical routines in `runtime/octave_rt.f90` were written for this project from
+standard algorithms:
+
+* LU factorization with partial pivoting
+* Householder QR least squares
+* cyclic Jacobi eigenvalues
+* Brent's root finder and minimizer
+* Nelder-Mead
+* 15-point Gauss-Kronrod quadrature
+
+No third-party code is included.  When routines are adapted from projects listed in
+[Fortran code on GitHub](https://beliavsky.github.io/Fortran-code-on-GitHub/), credit
+them here and in the source.
+
+## License
+
+MIT; see [LICENSE](LICENSE).

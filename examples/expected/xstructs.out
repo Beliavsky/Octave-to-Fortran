@@ -1,0 +1,65 @@
+method newton, tol 1e-08, maxit 50
+opts =
+
+  scalar structure containing the fields:
+
+    tol = 1.0000e-08
+    maxit = 100
+    method = newton
+
+opts has a tol field
+fn =
+{
+  [1,1] = tol
+  [2,1] = maxit
+  [3,1] = method
+}
+
+p =
+
+  scalar structure containing the fields:
+
+    pos =
+
+       1.5000   3.0000
+
+    vel =
+
+       1   2
+
+    mass = 1
+
+kinetic energy 2.500
+pts =
+
+  1x4 struct array containing the fields:
+
+    x
+    y
+
+sum of y = 30
+xs =
+
+   1   2   3   4
+
+  scalar structure containing the fields:
+
+    x = 2
+    y = 100
+yv =
+
+   1   3   5
+
+model =
+
+  scalar structure containing the fields:
+
+    name = linear
+    coef =
+
+      scalar structure containing the fields:
+
+        slope = 2
+        intercept = -1
+
+

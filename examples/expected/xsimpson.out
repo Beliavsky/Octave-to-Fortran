@@ -1,0 +1,6 @@
+n =  4  simpson = 0.746855379791
+n =  8  simpson = 0.746826120527
+n = 16  simpson = 0.746824257436
+n = 32  simpson = 0.746824140607
+trapz sin on [0,pi] = 1.99983550
+integral = 0.746824132812

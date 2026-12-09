@@ -1,0 +1,68 @@
+1: alpha (5 letters)
+2: beta (4 letters)
+3: gamma (5 letters)
+alpha
+beta
+gamma
+joined = alpha, beta, gamma
+parts =
+{
+  [1,1] = a
+  [1,2] = bb
+  [1,3] = ccc
+}
+
+lens =
+
+   1   2   3
+
+up =
+{
+  [1,1] = ALPHA
+  [1,2] = BETA
+  [1,3] = GAMMA
+}
+
+n = 4
+idx = 2
+gamma found
+sorted =
+{
+  [1,1] = apple
+  [1,2] = fig
+  [1,3] = pear
+}
+
+data =
+{
+  [1,1] = 1
+  [1,2] =
+
+     1   2
+
+  [1,3] =
+
+     1   2   3
+
+}
+
+s = 10
+mixed =
+{
+  [1,1] = 1
+  [1,2] = two
+  [1,3] =
+
+     3   3   3
+
+}
+
+words = alphabetagammadelta
+c =
+{
+  [1,1] = [](0x0)
+  [1,2] = filled
+  [1,3] = [](0x0)
+}
+
+ans = 1

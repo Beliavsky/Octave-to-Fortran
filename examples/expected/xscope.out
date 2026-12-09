@@ -1,0 +1,7 @@
+TOTAL = 15
+counter called 3 times
+sum_all = 10
+sum_all = 10
+a got 0 extra arguments
+b got 2 extra arguments
+  first extra: 7
