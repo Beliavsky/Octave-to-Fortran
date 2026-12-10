@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from . import ast as A
-from .types import (BOOL, CHAR, COMPLEX, EMPTY, INT, REAL, UNKNOWN, T, TypeConflict,
+from .types import (BOOL, CHAR, CHAR1, COMPLEX, EMPTY, INT, REAL, UNKNOWN, T, TypeConflict,
                     join, mat, normalize_arg, normalize_result, vec)
 
 MAX_PASSES = 40
@@ -40,6 +40,7 @@ class Ex:
     prec: int = P_ATOM
     neg: bool = False         # code starts with a unary minus
     lit: Optional[str] = None  # numeric literal text, if a literal
+    as_real: Optional[str] = None  # real-valued code for an integer result (floor of a real)
 
     def __str__(self) -> str:
         return self.code
@@ -232,6 +233,67 @@ def walk_nodes(node):
             yield from walk_nodes(v)
 
 
+def arith_chain(e) -> set:
+    """ids of the element-wise +, -, .*, ./ operations at the top of ``e``."""
+    out = set()
+    stack = [e]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, A.BinOp) and n.op in ("+", "-", ".*", "./", ".^"):
+            out.add(id(n))
+            stack.extend([n.left, n.right])
+        elif isinstance(n, A.BinOp) and n.op in ("*", "/"):
+            stack.extend([n.left, n.right])
+        elif isinstance(n, A.UnOp):
+            stack.append(n.operand)
+    return out
+
+
+def split_top(code: str, sep: str = ":") -> list[str]:
+    """Split ``code`` at occurrences of ``sep`` outside parentheses and brackets."""
+    parts, depth, cur = [], 0, ""
+    for ch in code:
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        if ch == sep and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+    return parts
+
+
+def range_to_vector(code: str, kind: str) -> str:
+    """An integer vector for a subscript: lo:hi[:st] becomes colon(...)."""
+    if kind != "range":
+        return code
+    p = split_top(code)
+    if len(p) == 2:
+        return f"colon({p[0]}, {p[1]})"
+    return f"colon({p[0]}, {p[2]}, {p[1]})"
+
+
+def reshapes_to_column(body: list, name: str) -> bool:
+    """True if the function body begins (ignoring comments) by setting
+    ``name = name(:)``: the local copy is then a column whatever was passed."""
+    for st in body:
+        if isinstance(st, A.Comment):
+            continue
+        if isinstance(st, A.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], A.Id) \
+                and st.targets[0].name == name and isinstance(st.expr, A.Index) \
+                and isinstance(st.expr.base, A.Id) and st.expr.base.name == name \
+                and len(st.expr.args) == 1 and isinstance(st.expr.args[0], A.Colon):
+            return True
+        if isinstance(st, A.Assign) and all(isinstance(t, A.Id) and t.name != name
+                                            for t in st.targets):
+            continue
+        return False
+    return False
+
+
 def find_grow_vars(stmts: list, scope: Scope):
     """Variables whose first textual definition is an indexed assignment."""
     whole: set[str] = set(scope.params)
@@ -360,6 +422,9 @@ NOOP_FUNCS = {
 class Translator:
     def __init__(self, program: A.Program, name: str = "main", script_functions=None):
         self.program = program
+        self._weak = False
+        self._cur_binop = None
+        self._vector_ctx: set = set()
         self.functions: dict[str, A.Function] = dict(program.functions)
         if script_functions:
             self.functions.update(script_functions)
@@ -425,7 +490,15 @@ class Translator:
             d = self.sdef(t.target)
             if d.hint == "struct":
                 d.hint = name
+        if t.base == "int" and scope.kind == "func" and name in scope.outputs:
+            # results are returned as reals: build them as reals
+            t = T("real", t.rank, t.orient)
         old = self.canon(scope.vars.get(name, UNKNOWN))
+        # a variable holding one character or a number keeps the character code
+        if old == CHAR1 and t.rank == 0 and t.base in ("bool", "int", "real"):
+            old = INT
+        elif t == CHAR1 and old.rank == 0 and old.base in ("bool", "int", "real"):
+            t = INT
         try:
             new = self.join_t(old, t)
         except TypeConflict as exc:
@@ -451,6 +524,7 @@ class Translator:
     def run_scope_body(self, scope: Scope, body: list):
         saved = (self.scope, self.lines, self.indent, self.pre, self.loop_depth)
         self.scope = scope
+        scope.body = body
         self.lines = []
         self.indent = 1
         self.pre = []
@@ -660,7 +734,19 @@ class Translator:
                 if st.printed:
                     self.emit_show(e.name, self.var_ex(e.name))
                 return
-        ex = self.expr(e)
+        try:
+            ex = self.expr(e)
+        except TranslateError as exc:
+            if name is None or str(exc) != f"unsupported function '{name}'" \
+                    or self.lookup_var(name)[0] is not None:
+                raise
+            # like Octave, fail only if the statement is reached
+            if self.mode == "emit":
+                self.warn(f"'{name}' is undefined: the statement stops "
+                          "the program if it is reached")
+                self.flush_pre()
+                self.emit(f'call error_stop("\'{name}\' undefined")')
+            return
         if not ex.t.known:
             return
         if ex.t.base == "func":
@@ -704,7 +790,8 @@ class Translator:
         col = ", col=.true." if ex.t.rank == 1 and ex.t.orient == "col" else ""
         if (is_range or name in self.scope.range_vars) and ex.t.base == "real" and ex.t.rank == 1:
             col += ", range=.true."
-        self.emit(f'call show("{name}", {ex.code}{col})')
+        label = getattr(self.program, "aliases", {}).get(name, name)
+        self.emit(f'call show("{label}", {ex.code}{col})')
 
     # ------------------------------------------------------------ assignment
     def stmt_assign(self, st: A.Assign):
@@ -724,7 +811,11 @@ class Translator:
                 self.stmt_multi_assign(A.Assign(targets=[tgt], expr=rhs, printed=st.printed,
                                                 line=st.line))
                 return
-            self.assign_whole(tgt.name, rhs, st.line)
+            self._weak = getattr(st, "weak", False)
+            try:
+                self.assign_whole(tgt.name, rhs, st.line)
+            finally:
+                self._weak = False
         elif isinstance(tgt, A.Index) and isinstance(tgt.base, A.Id) and not self.needs_path(tgt, rhs):
             self.assign_indexed(tgt, rhs, st.line)
         else:
@@ -802,6 +893,13 @@ class Translator:
         if ex.t.base == "func":
             self.set_var(scope, name, ex.t, line)
             return
+        if self._weak and ex.t.rank == 1:
+            # a copy inserted before a return: it takes the variable's orientation
+            cur = scope.vars.get(name, UNKNOWN)
+            if not cur.known:
+                return
+            if cur.rank == 1:
+                ex = Ex(ex.code, T(ex.t.base, 1, cur.orient, ex.t.target, ex.t.item), ex.prec)
         self.set_var(scope, name, ex.t, line)
         t = self.canon(scope.vars[name])
         self.flush_pre()
@@ -833,6 +931,9 @@ class Translator:
         if target.base in ("char", "struct", "cell"):
             return code
         e2 = ex
+        if target.base in ("int", "real", "complex") and t.base == "char":
+            e2 = ex = self.to_num(ex)
+            t = ex.t
         if target.base == "complex" and t.base == "bool":
             e2 = self.to_num(ex)
         if target.base in ("int", "real") and t.base == "bool":
@@ -841,6 +942,8 @@ class Translator:
             e2 = Ex(f"{paren(ex, P_REL)} /= 0", T("bool", t.rank, t.orient), P_REL)
         elif target.base == "int" and t.base == "real":
             e2 = Ex(f"nint({ex.code})", T("int", t.rank, t.orient))
+        elif target.base in ("real", "complex") and ex.as_real is not None:
+            e2 = Ex(ex.as_real, T("real", t.rank, t.orient))
         code = e2.code
         if target.rank == t.rank:
             return code
@@ -882,6 +985,8 @@ class Translator:
             raise TranslateError("a complex value is used where a real value is needed "
                                  "(use real(), imag() or abs())")
         if t.base == "int":
+            if ex.as_real is not None:
+                return Ex(ex.as_real, T("real", t.rank, t.orient))
             if ex.lit is not None:
                 return Ex(real_literal(ex.lit), REAL, P_ATOM, lit=None)
             if ex.neg and ex.code.startswith("-") and re.fullmatch(r"-\d+", ex.code):
@@ -897,7 +1002,10 @@ class Translator:
         if ex.t.base == "bool":
             return Ex(f"merge(1, 0, {ex.code})", T("int", ex.t.rank, ex.t.orient))
         if ex.t.base == "char":
-            raise TranslateError("arithmetic on character data is not supported")
+            # character codes: a number for one character, else a row vector
+            if ex.t == CHAR1:
+                return Ex(f"iachar({ex.code})", INT)
+            return Ex(f"char_codes({ex.code})", vec("int", "row"))
         if ex.t.base == "empty":
             return Ex("[real(dp) ::]", vec("real"))
         return ex
@@ -969,7 +1077,12 @@ class Translator:
             self.delete_elements(name, tgt, line)
             return
         saved_pre = list(self.pre)
-        ex = self.expr(rhs)
+        if old.known and old.rank == 1 and nargs == 1:
+            self._vector_ctx = arith_chain(rhs)
+        try:
+            ex = self.expr(rhs)
+        finally:
+            self._vector_ctx = set()
         if not ex.t.known:
             return
         if ex.t.base in ("struct", "cell"):
@@ -979,7 +1092,13 @@ class Translator:
         if old.base == "char" or ex.t.base == "char":
             self.set_var(scope, name, CHAR, line)
         else:
-            if old.known and old.rank > 0:
+            def single(a):
+                return isinstance(a, A.Colon) or isinstance(a, A.Num) and a.text == "1"
+            if old.known and old.rank == 1 and nargs == 2 and name in scope.grow_vars \
+                    and not single(tgt.args[0 if old.orient == "row" else 1]):
+                # x(1, :) = ... and later x(k, :) = ...: x is a matrix built by rows
+                rank, orient = 2, ""
+            elif old.known and old.rank > 0:
                 rank = old.rank
                 orient = old.orient
             elif old.known and old.rank == 0 and old.base != "empty":
@@ -1055,7 +1174,15 @@ class Translator:
                 sub = self.char_subscript(v, args[0])
             finally:
                 self.end_ctx.pop()
-            return [f"{v}({sub}) = {rhs.code}"]
+            val = rhs.code
+            if rhs.t.base != "char":
+                n = self.to_int(self.to_num(rhs))
+                val = f"achar({n.code})" if n.t.rank == 0 else f"codes_to_char({n.code})"
+            if sub == ":":
+                return [f"{v}(:) = {val}"]
+            lo, hi = split_top(sub)[:2]
+            # like Octave, assigning past the end lengthens the string
+            return [f"call set_chars({v}, {lo}, {hi}, {val})"]
         elem = T(t.base)
         # x(end+1) = value  ->  x = [x, value]
         if t.rank == 1 and len(args) == 1 and self.is_end_plus(args[0]):
@@ -1085,9 +1212,27 @@ class Translator:
         val = rhs
         if rhs.t.base != t.base:
             val = self.to_base(rhs, t.base) if t.base != "bool" else self.to_bool(rhs)
+        if all(k == "scalar" for k in kinds) and val.t.rank > 0 and val.t.base in ("real", "int"):
+            # one element receives an array: Octave requires it to hold one value
+            val = Ex(f"scalar_of({val.code})", T(val.t.base))
         lines = []
-        if grow and all(k == "scalar" for k in kinds):
-            lines.append(f"call ensure_size({v}, {', '.join(subs)})")
+        if grow and all(k in ("scalar", "range", "vector") for k in kinds):
+            # the largest subscript in each dimension
+            bounds = []
+            for a, code, k in zip(args, subs, kinds):
+                if k == "scalar":
+                    bounds.append(code)
+                elif k == "range" and a.step is None:
+                    bounds.append(self.to_int(self.expr(a.stop)).code)
+                elif k == "vector":
+                    bounds.append(f"maxval({code})")
+                else:
+                    bounds = None
+                    break
+            if bounds is not None:
+                if t.rank == 1 and nd == 2:
+                    bounds = [self.vector_2d_sub(t, bounds, kinds, args)]
+                lines.append(f"call ensure_size({v}, {', '.join(bounds)})")
         if nd == 1 and kinds[0] == "mask":
             mask = subs[0]
             if rhs.t.rank == 0:
@@ -1099,7 +1244,12 @@ class Translator:
                                 f"{v} = reshape({val.code}, shape({v}))"]
             if kinds[0] == "scalar":
                 return lines + [f"call set_linear({v}, {subs[0]}, {val.code})"]
-            raise TranslateError("vector linear indexing of a matrix on the left of '='")
+            if t.base not in ("real", "int"):
+                raise TranslateError("vector linear indexing of a matrix on the left of '='")
+            code = val.code
+            if rhs.t.rank == 2:
+                code = f"reshape({code}, [size({code})])"
+            return lines + [f"call set_linear({v}, {range_to_vector(subs[0], kinds[0])}, {code})"]
         if t.rank == 1 and nd == 2:
             # x(1, j) on a vector
             sub = self.vector_2d_sub(t, subs, kinds, args)
@@ -1110,6 +1260,18 @@ class Translator:
         if rhs.t.rank == 2 and kinds.count("scalar") == 1 and nd == 2:
             val = Ex(f"reshape({val.code}, [size({val.code})])", vec(val.t.base))
         return lines + [f"{code} = {val.code}"]
+
+    def index_orient(self, a) -> str:
+        """Orientation of a vector subscript (a row unless it is a column)."""
+        if isinstance(a, A.Id):
+            _, t = self.lookup_var(a.name)
+            if t is not None and t.rank == 1:
+                return t.orient
+        if isinstance(a, A.Matrix):
+            return "row" if len(a.rows) == 1 else "col"
+        if isinstance(a, A.Postfix) and isinstance(a.operand, A.Matrix):
+            return "col" if len(a.operand.rows) == 1 else "row"
+        return "col"
 
     def vector_2d_sub(self, t: T, subs, kinds, args) -> str:
         """Subscript for x(i, j) when x is a vector: drop the singleton subscript."""
@@ -1231,8 +1393,12 @@ class Translator:
                         scope.modified_params.add(tg.name)
                     self.set_var(scope, tg.name, ot, st.line)
                     vt = scope.vars[tg.name]
-                    if vt == ot or (vt.base == ot.base and vt.rank == ot.rank):
-                        actuals.append(scope.fname(tg.name))
+                    fn = scope.fname(tg.name)
+                    # an output that is also passed as an input must not alias it
+                    aliased = any(re.search(rf"(?<![\w%]){re.escape(fn)}\b", c, re.I)
+                                  for c in argcodes)
+                    if (vt == ot or (vt.base == ot.base and vt.rank == ot.rank)) and not aliased:
+                        actuals.append(fn)
                         continue
                     tmp = self.temp_for(ot)
                     actuals.append(tmp)
@@ -1285,6 +1451,9 @@ class Translator:
         n = self.const_varargin_count(e, "isempty")
         if n is not None:
             return n == 0
+        v = self.const_type_test(e)
+        if v is not None:
+            return v
         if isinstance(e, A.BinOp) and e.op in ("&&", "||", "&", "|"):
             a, b = self.const_cond(e.left), self.const_cond(e.right)
             if e.op in ("&&", "&"):
@@ -1310,6 +1479,31 @@ class Translator:
         a, b = vals
         return {"==": a == b, "~=": a != b, "<": a < b, "<=": a <= b, ">": a > b,
                 ">=": a >= b}[e.op]
+
+    TYPE_TESTS = {
+        "ischar": lambda t: t.base == "char",
+        "isnumeric": lambda t: t.base in ("int", "real", "complex"),
+        "isreal": lambda t: t.base in ("int", "real", "bool", "char"),
+        "islogical": lambda t: t.base == "bool",
+        "iscell": lambda t: t.base == "cell",
+        "isstruct": lambda t: t.base == "struct",
+        "isa_function_handle": lambda t: t.base == "func",
+        "is_function_handle": lambda t: t.base == "func",
+    }
+
+    def const_type_test(self, e):
+        """ischar(p), isnumeric(p), ... of a parameter: its type is fixed by the
+        specialization, so the test is a constant."""
+        if not (isinstance(e, A.Index) and isinstance(e.base, A.Id)
+                and e.base.name in self.TYPE_TESTS and len(e.args) == 1
+                and isinstance(e.args[0], A.Id) and self.scope.kind == "func"
+                and e.args[0].name in self.scope.params
+                and self.lookup_var(e.base.name)[0] is None):
+            return None
+        t = self.scope.param_types.get(e.args[0].name)
+        if t is None or not t.known:
+            return None
+        return self.TYPE_TESTS[e.base.name](t)
 
     def const_varargin_count(self, e, *fns):
         """Number of extra arguments for fn(varargin) with fn in ``fns``."""
@@ -1430,7 +1624,8 @@ class Translator:
                 else:
                     s1 = self.to_num(stop).code
                 rng = f"{s0}, {s1}" + (f", {self.to_num(step).code}" if step is not None else "")
-                if vt.base == "int" and not self.body_assigns(st.body, var):
+                if vt.base == "int" and not self.body_assigns(st.body, var) \
+                        and not self.loop_var_read_outside(var):
                     self.flush_pre()
                     self.emit(f"do {v} = {rng}")
                     self.loop_body(st.body)
@@ -1463,6 +1658,34 @@ class Translator:
             self.emit("end do")
             return
         self.loop_over_vector(var, ex, st.body, st.line)
+
+    def loop_var_read_outside(self, var: str) -> bool:
+        """True if ``var`` may be read where a loop over it has finished: after a
+        completed Fortran do loop the variable is one step past Octave's last value."""
+        scope = self.scope
+        if var in scope.outputs or var in scope.globals or var in scope.persistents:
+            return True
+
+        def reads(node) -> bool:
+            if isinstance(node, list):
+                return any(reads(x) for x in node)
+            if isinstance(node, A.For) and node.var == var:
+                return reads(node.expr)       # the body sees the loop's own value
+            if isinstance(node, A.Id) and node.name == var:
+                return True
+            if isinstance(node, A.Assign):
+                return reads(node.expr) or any(
+                    reads(t) for t in node.targets if not isinstance(t, A.Id))
+            if isinstance(node, A.AnonFunc):
+                return any(isinstance(x, A.Id) and x.name == var for x in walk_nodes(node.body))
+            if isinstance(node, A.Node):
+                return any(reads(v) for v in vars(node).values()
+                           if isinstance(v, (A.Node, list, tuple)))
+            if isinstance(node, tuple):
+                return any(reads(x) for x in node)
+            return False
+
+        return reads(getattr(scope, "body", []))
 
     def loop_counter(self) -> str:
         if self.mode != "emit":
@@ -1578,7 +1801,8 @@ class Translator:
                 return Ex(e.text, INT, P_ATOM, lit=e.text)
             return Ex(real_literal(e.text), REAL)
         if isinstance(e, A.Str):
-            return Ex(fortran_string(e.value), CHAR, P_ATOM if "//" not in fortran_string(e.value) else P_CAT)
+            return Ex(fortran_string(e.value), CHAR1 if len(e.value) == 1 else CHAR,
+                      P_ATOM if "//" not in fortran_string(e.value) else P_CAT)
         if isinstance(e, A.Id):
             if e.name == "\0ex":
                 return self._held_ex
@@ -1710,6 +1934,10 @@ class Translator:
         if lt.rank == rt.rank == 1:
             if lt.orient == rt.orient:
                 return l, r, lt
+            if id(self._cur_binop) in self._vector_ctx:
+                # the result is stored in a vector: Octave accepts row op column
+                # there only for vectors of one element, so combine element-wise
+                return l, r, lt
             # column op row -> matrix
             if lt.orient == "col":
                 lc = f"spread({l.code}, 2, size({r.code}))"
@@ -1736,6 +1964,13 @@ class Translator:
         return T(base, t.rank, t.orient)
 
     def expr_binop(self, e: A.BinOp) -> Ex:
+        prev = self._cur_binop
+        try:
+            return self._expr_binop(e)
+        finally:
+            self._cur_binop = prev
+
+    def _expr_binop(self, e: A.BinOp) -> Ex:
         op = e.op
         if op in ("&&", "||"):
             l = self.cond_ex(e.left)
@@ -1747,6 +1982,7 @@ class Translator:
             return Ex(f"{paren(l, P_OR)} .or. {paren(r, P_OR + 1)}", BOOL, P_OR)
         l = self.expr(e.left)
         r = self.expr(e.right)
+        self._cur_binop = e
         if not (l.t.known and r.t.known):
             return unknown()
         if op in ("&", "|"):
@@ -1764,7 +2000,10 @@ class Translator:
                               P_NOT if op == "==" else P_ATOM)
             return self.compare(op, l, r)
         if l.t.base == "char" or r.t.base == "char":
-            raise TranslateError(f"operator '{op}' on character data is not supported")
+            if op in ("&&", "||", "&", "|"):
+                raise TranslateError(f"operator '{op}' on character data is not supported")
+            # arithmetic uses the character codes
+            l, r = (self.to_num(x) if x.t.base == "char" else x for x in (l, r))
         if op in ("+", "-"):
             l, r = self.arith_pair(l, r)
             l, r, st = self.broadcast(l, r, op)
@@ -1825,6 +2064,14 @@ class Translator:
 
     def power(self, l: Ex, r: Ex, op: str) -> Ex:
         l, r = self.to_num(l), self.to_num(r)
+        if l.lit is not None and r.lit is not None and l.t.base == r.t.base == "int" \
+                and 0 <= int(r.lit) <= 1100:
+            # fold n^k of integer literals; a value beyond 32 bits is a double
+            v = int(l.lit) ** int(r.lit)
+            if abs(v) < 2**31:
+                return Ex(str(v), INT, P_ATOM, lit=str(v))
+            if abs(v) < 10**300:
+                return Ex(real_literal(repr(float(v))), REAL)
         int_exp_ok = r.t.base == "int" and r.lit is not None
         if l.t.base == "int" and not int_exp_ok:
             l = self.to_real(l)
@@ -1869,15 +2116,20 @@ class Translator:
                 return Ex(f"dot_product({l.code}, {r.code})", T(base))
             if lt.orient == "col" and rt.orient == "row":
                 return Ex(f"outer({l.code}, {r.code})", mat(base))
-            raise TranslateError("matrix product of two vectors with the same orientation "
-                                 "(use .* for element-wise products)")
+            if base in ("real", "int"):
+                # legal in Octave only when the vectors have one element each
+                return Ex(f"scalar_product({self.to_real(l).code}, {self.to_real(r).code})",
+                          REAL)
+            raise TranslateError("matrix product of two complex vectors with the same "
+                                 "orientation")
         raise TranslateError("unsupported operands for '*'")
 
     def compare(self, op: str, l: Ex, r: Ex) -> Ex:
         fop = {"==": "==", "~=": "/=", "<": "<", "<=": "<=", ">": ">", ">=": ">="}[op]
+        if l.t.base == "char" and r.t.base == "char" and op not in ("==", "~="):
+            # compare character codes, element by element
+            return self.compare(op, self.to_num(l), self.to_num(r))
         if l.t.base == "char" and r.t.base == "char":
-            if op not in ("==", "~="):
-                raise TranslateError("ordering comparison of strings is not supported")
             # Octave compares element-wise; for whole strings this is the common intent
             return Ex(f"{paren(l, P_CAT)} {fop} {paren(r, P_CAT)}", BOOL, P_REL)
         if l.t.base == "bool" and r.t.base == "bool" and op in ("==", "~="):
@@ -2105,7 +2357,8 @@ class Translator:
                 sub = self.char_subscript(v, a)
             finally:
                 self.end_ctx.pop()
-            return Ex(f"{v}({sub})", CHAR)
+            one = not isinstance(a, A.Range)
+            return Ex(f"{v}({sub})", CHAR1 if one else CHAR)
         subs = []
         kinds = []
         for d, a in enumerate(args):
@@ -2143,7 +2396,9 @@ class Translator:
                 return Ex(f"pack({v}, {subs[0]})", T(t.base, 1, "col"))
             if k == "scalar":
                 return Ex(f"get_linear({v}, {subs[0]})", t.elem())
-            return Ex(f"get_linear({v}, {subs[0]})", T(t.base, 1, "col"))
+            # a matrix indexed by a vector takes the shape of the index
+            orient = "row" if k == "range" else self.index_orient(args[0])
+            return Ex(f"get_linear({v}, {range_to_vector(subs[0], k)})", T(t.base, 1, orient))
         subs = [f"find({s})" if k == "mask" else s for s, k in zip(subs, kinds)]
         code = f"{v}({', '.join(subs)})"
         s0, s1 = kinds[0] == "scalar", kinds[1] == "scalar"
@@ -2347,6 +2602,8 @@ class Translator:
                         continue
                     sc.vars[p] = t
                     sc.param_types[p] = t
+                    if t.rank == 1 and t.orient == "row" and reshapes_to_column(f.body, p):
+                        sc.vars[p] = T(t.base, 1, "col", t.target, t.item)
                 for o in f.outputs:
                     sc.assigned.add(o)
                 find_grow_vars(f.body, sc)

@@ -268,6 +268,55 @@ def test_exist():
     assert 'b = exist_file("f.txt")' in code
 
 
+def test_function_file_runs_its_first_function():
+    code = tr("function main_test()\n  disp(1)\nend\n")
+    assert "program t" in code and "call main_test()" in code
+
+
+def test_program_renamed_when_it_clashes_with_a_function():
+    code, _ = translate_source("function t()\n  disp(1)\nend\n", name="t")
+    assert "program t_main" in code
+
+
+def test_loop_variable_read_after_loop_keeps_last_value():
+    code = tr("function [x, it] = f(n)\n  x = 0;\n  for it = 1:n\n    x = x + 1;\n  end\nend\n"
+              "[a, b] = f(3);\ndisp(b)")
+    assert "it = k1" in code
+
+
+def test_handle_variable_reassigned():
+    code = tr("1;\nfunction y = g(f)\n  y = f(1);\nend\nf = @sin;\ndisp(g(f))\nf = @cos;\ndisp(g(f))")
+    assert code.count("end function g") == 2 and "f_h2" in code
+
+
+def test_character_arithmetic():
+    code = tr("s = 'abc';\nx = s + 1;\nc = s(2) - 'a';\nb = s >= 'b';\ndisp(x); disp(c); disp(b)")
+    assert "char_codes(s) + 1" in code
+    assert 'iachar(s(2:2)) - iachar("a")' in code
+
+
+def test_string_grows_on_assignment():
+    code = tr("s = 'ab';\ns(3) = 'c';\ndisp(s)")
+    assert 'call set_chars(s, 3, 3, "c")' in code
+
+
+def test_floor_of_large_value_stays_real():
+    code = tr("r = 1e10;\nr = floor(r / 7);\ndisp(r)")
+    assert "floor_r(r / 7" in code
+
+
+def test_integer_power_beyond_32_bits_is_real():
+    code = tr("x = 2^53;\nfprintf('%d\\n', x);")
+    assert "9007199254740992.0_dp" in code
+
+
+def test_new_builtins():
+    code = tr("m = magic(4);\nd = diag(m, 1);\nb = bitand(12, 10);\nz = fsolve(@(x) x^2 - 2, 1);\n"
+              "disp(d); disp(b); disp(z)")
+    assert "magic(4)" in code and "diag(m, 1)" in code and "iand(" in code
+    assert "fsolve(" in code
+
+
 @pytest.mark.parametrize("src, msg", [
     ("c = {1, 'a'};\nx = c{1};", "different types"),
     ("s.a = 1;\ns = 'abc';", "struct"),

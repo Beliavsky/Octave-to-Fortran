@@ -261,7 +261,7 @@ preallocated are grown with `ensure_size`.
   round fix mod rem nthroot factorial nchoosek gcd lcm isprime primes deg2rad rad2deg
   power`
 * Construction: `zeros ones eye rand randn randi linspace logspace colon repmat reshape
-  diag true false Inf NaN cat horzcat vertcat meshgrid`
+  diag` (with an offset) `magic true false Inf NaN cat horzcat vertcat meshgrid`
 * Reductions and statistics: `sum prod cumsum cumprod cummax cummin max min mean median
   mode std var skewness kurtosis quantile prctile corr corrcoef cov any all nnz numel
   length size rows columns isempty trapz diff`
@@ -271,11 +271,16 @@ preallocated are grown with `ensure_size`.
   intersect union fliplr flipud flip circshift isequal`
 * Polynomials and interpolation: `polyval polyfit interp1` (linear)
 * Functions of functions: `fzero` (Brent), `fminbnd` (Brent), `fminsearch`
-  (Nelder-Mead), `integral`/`quad`/`quadgk` (adaptive Gauss-Kronrod, infinite limits
+  (Nelder-Mead), `fsolve` (damped Newton with a finite-difference Jacobian; options are
+  ignored), `integral`/`quad`/`quadgk` (adaptive Gauss-Kronrod, infinite limits
   allowed), `arrayfun`, `feval`
+* Bits: `bitand bitor bitxor bitshift bitget`
+* Dates and times: `tic toc cputime clock now datevec datestr` (format 0), `version`
 * Strings and output: `disp display fprintf printf sprintf num2str int2str mat2str
   upper lower strtrim deblank strcat strrep strcmp strcmpi strfind str2num str2double
-  blanks dec2bin error warning assert format tic toc`
+  blanks dec2bin char error warning assert format`.  Arithmetic on characters uses their
+  codes (`s + 1`, `c - '0'`), `<`/`>` compare codes element by element, and assigning
+  past the end of a string lengthens it.
 * Type queries: `isscalar isvector isrow iscolumn ischar isnumeric islogical isreal
   isnan isinf isfinite double logical int32` (and the other integer types)
 
@@ -311,11 +316,18 @@ the line number:
 * `varargout`, `eval`, classes, function handles stored in structs or cells, cells of
   structs or of cells, 2-D cell arrays, dynamic field names `s.(name)`, and arrays of
   more than two dimensions;
-* character matrices, and arithmetic on characters;
-* a variable whose kind changes (for example numeric to string), and function handles
-  reassigned to different functions;
+* character matrices;
+* a variable whose kind changes (for example numeric to string) other than by a
+  conversion such as `x = char(x)`;
 * functions that are only defined, not called: types come from call sites, so translate
-  a script that calls them.
+  a script that calls them.  A function file run as a program (`octave NAME_test.m`)
+  works when its first function takes no arguments: the program calls it.
+
+A function-handle variable may be reassigned to different functions when each
+assignment is a statement of the same body (not inside a loop or `if`), and
+`x = x'`, `x = x(:)` and conversions such as `x = char(x)` give x a new type from that
+statement on.  A call of an undefined function in a statement becomes a run-time error,
+as in Octave, so code in a branch that is never taken does not stop the translation.
 
 Other differences:
 
@@ -337,6 +349,14 @@ Other differences:
   range, which is not tracked.
 * `eig` supports symmetric matrices only.  `max`, `min` and `sort` of complex values
   are not supported.
+* Shapes are static.  A variable used both as a vector (`t(1:n) = ...`) and as a
+  scalar (`t = a(k)`), or a function returning a row on one path and a column on
+  another, is given one shape.  A row vector combined with a column vector broadcasts
+  to a matrix, unless the result is stored in a vector, where Octave accepts it only for
+  one-element vectors.  The product of two vectors of the same orientation, and an
+  array stored in one element, are checked at run time to hold one element.
+* `fsolve` solves to near machine precision; Octave's stops at a tolerance of about
+  1e-6, so results agree to about 6 significant digits.
 
 ## Project layout
 
@@ -348,11 +368,13 @@ o2f/types.py          the type lattice used for inference
 o2f/translator.py     inference, specialization and Fortran generation
 o2f/builtins.py       translation of Octave library functions
 o2f/aggregates.py     structs and cell arrays
+o2f/rewrite.py        AST rewrites (reassigned handles, x = x', loop-variable declarations)
 o2f/fortran_lines.py  line continuation
 runtime/octave_rt.f90 Fortran runtime: display, printf, linear algebra, statistics, ...
 examples/             example scripts, function files and expected outputs
 tests/                pytest suite (parser, translation, end-to-end examples)
 tools/compare_octave.py  run scripts in Octave and in Fortran and diff the outputs
+tools/burkardt_corpus.py download John Burkardt's Octave codes, translate, compare
 ```
 
 ## Tests
@@ -365,6 +387,17 @@ The end-to-end tests translate each script in `examples/`, compile it with
 `gfortran -fcheck=all`, run it, and compare the output with `examples/expected/NAME.out`.
 After an intended change in output, check the new output and regenerate the baseline
 with `python tests/test_examples.py --update NAME`.
+
+## Testing on John Burkardt's codes
+
+`tools/burkardt_corpus.py` downloads libraries and their test drivers from
+[John Burkardt's Octave collection](https://people.sc.fsu.edu/~jburkardt/octave_src/octave_src.html)
+into `build/burkardt`, translates each `NAME_test.m`, and compares its output with
+Octave's (ignoring timestamps).  In its default set of 43 libraries, chosen from a
+sample of 88, 42 give output identical to Octave; `jacobi_eigenvalue` differs only in
+the round-off of a residual norm.  Most of the remaining differences in the sample come
+from random numbers, timings, round-off, files missing on the server, plotting, and the
+limitations above.
 
 ## Numerical code and attribution
 

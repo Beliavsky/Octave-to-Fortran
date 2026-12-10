@@ -18,16 +18,16 @@ RUNTIME_NAMES = {
     "sort", "find", "diag", "trace", "triu", "tril", "cross", "kron", "flip", "fliplr",
     "flipud", "diff", "unique", "ismember", "setdiff", "intersect", "union", "trapz",
     "polyval", "polyfit", "interp1", "factorial", "nchoosek", "gcd", "lcm", "isprime",
-    "primes", "fzero", "fminsearch", "fminbnd", "integral", "num2str", "mat2str",
+    "primes", "fzero", "fminsearch", "fminbnd", "integral", "fsolve", "num2str", "mat2str",
     "sprintf", "fprintf", "disp", "show", "oarg", "error_stop", "warning", "upper", "lower",
     "strrep", "strcmp", "strcmpi", "str2double", "strfind", "isnan", "isinf", "isfinite",
-    "tic", "toc", "toc_print", "cputime", "signum", "roots", "fft", "ifft", "angle", "nthroot", "log2", "log1p", "expm1",
+    "tic", "toc", "toc_print", "cputime", "datenum_now", "datevec", "datestr", "clock_vec", "signum", "roots", "fft", "ifft", "angle", "nthroot", "log2", "log1p", "expm1",
     "repmat", "ensure_size", "get_linear", "set_linear", "delete_elements", "delete_rows",
-    "delete_cols", "char_elems", "format_long", "format_short", "eig", "eig_sym", "chol",
+    "delete_cols", "char_elems", "char_codes", "codes_to_char", "set_chars", "scalar_of", "fsolve", "format_long", "format_short", "eig", "eig_sym", "chol",
     "svd", "matrix_rank", "cond", "isequal", "quantile", "prctile", "corr", "corrcoef",
     "dec2bin", "reverse_str", "fzero_sub", "fminsearch_sub", "fminbnd_sub", "sort_index",
     "fun_s_s", "fun_v_s", "octave_rt", "assert_true", "norm_mat", "cov", "dp", "cummax", "cummin",
-    "meshgrid_x", "meshgrid_y", "int2str", "skewness", "kurtosis", "circshift",
+    "meshgrid_x", "meshgrid_y", "magic", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
 }
 
 ELEMENTAL_REAL = {
@@ -576,7 +576,7 @@ def builtin(self, name: str, args: list):
 
     # ---- functions taking handles
     if name in ("fzero", "fminbnd", "integral", "quad", "quadgk", "quadl", "quadv", "fminsearch",
-                "fminunc", "arrayfun", "feval"):
+                "fminunc", "arrayfun", "feval", "fsolve"):
         return _handle_builtin(self, name, args)
     if name in NOOP_FUNCS:
         raise TranslateError(f"{name} does not return a value")
@@ -658,8 +658,31 @@ def builtin(self, name: str, args: list):
         return _ex("toc()", REAL)
     if name == "tic":
         return _ex("tic()", INT)
-    if name in ("cputime", "now"):
+    if name == "cputime":
         return _ex("cputime()", REAL)
+    if name == "now" and nargs == 0:
+        return _ex("datenum_now()", REAL)
+    if name == "clock" and nargs == 0:
+        return _ex("clock_vec()", vec("real", "row"))
+    if name == "datevec" and nargs == 1:
+        e = self.expr(args[0])
+        if not _need([e]):
+            return unknown()
+        if e.t.rank != 0:
+            return _ex(e.code, vec("real", "row"))
+        return _ex(f"datevec({self.to_real(e).code})", vec("real", "row"))
+    if name == "datestr" and nargs in (1, 2):
+        e = self.expr(args[0])
+        if not _need([e]):
+            return unknown()
+        if nargs == 2 and not (isinstance(args[1], A.Num) and float(args[1].text) == 0):
+            raise TranslateError("datestr: only format 0 is supported")
+        code = self.to_real(e).code
+        if e.t.rank == 0:
+            code = f"datevec({code})"
+        return _ex(f"datestr({code})", CHAR)
+    if name == "version" and nargs == 0:
+        return _ex('"6.2.0"', CHAR)
     if name == "nargin" or name == "nargout":
         raise TranslateError(f"{name} used outside a function")
     if name == "linspace":
@@ -738,7 +761,10 @@ def builtin(self, name: str, args: list):
         if x.t.base == "int":
             return x
         fn = "floor" if name == "floor" else "ceiling"
-        return _ex(f"{fn}({x.code})", T("int", x.t.rank, x.t.orient))
+        ex = _ex(f"{fn}({x.code})", T("int", x.t.rank, x.t.orient))
+        # where a real is needed, round in real arithmetic (no 32-bit overflow)
+        ex.as_real = f"{name}_r({x.code})"
+        return ex
     if name in ("round", "fix"):
         x = self.to_num(exs[0])
         if x.t.base == "int":
@@ -781,8 +807,7 @@ def builtin(self, name: str, args: list):
         if x.t.base == "bool":
             return self.to_real(x)
         if x.t.base == "char":
-            if x.t.rank == 0:
-                return _ex(f"real(iachar({x.code}), dp)", REAL)
+            return self.to_real(self.to_num(x))
         return x
     if name == "logical":
         return self.to_bool(exs[0])
@@ -792,10 +817,15 @@ def builtin(self, name: str, args: list):
             return x
         return _ex(f"nint({x.code})", T("int", x.t.rank, x.t.orient))
     if name == "char":
+        if exs[0].t.base == "char" and nargs == 1:
+            return exs[0]
         x = self.to_int(self.to_num(exs[0]))
+        if x.t.rank == 1 and nargs == 1:
+            return _ex(f"codes_to_char({x.code})", CHAR)
         if x.t.rank:
-            raise TranslateError("char of an array is not supported")
-        return _ex(f"achar({x.code})", CHAR)
+            raise TranslateError("char of a matrix (a character matrix) is not supported")
+        from .types import CHAR1
+        return _ex(f"achar({x.code})", CHAR1)
     if name in ("max", "min", "sort") and any(x.t.base == "complex" for x in exs):
         raise TranslateError(f"{name} of complex values is not supported")
     if name in ("max", "min"):
@@ -1014,13 +1044,30 @@ def builtin(self, name: str, args: list):
         return _ex(f"svd({x.code})", vec("real", "col"))
     if name == "diag":
         x = self.to_num(exs[0])
-        if nargs > 1:
-            raise TranslateError("diag with an offset is not supported")
+        k = f", {self.to_int(exs[1]).code}" if nargs > 1 else ""
         if x.t.rank == 1:
-            return _ex(f"diag({self.to_real(x).code})", mat("real"))
+            return _ex(f"diag({self.to_real(x).code}{k})", mat("real"))
         if x.t.rank == 2:
-            return _ex(f"diag({self.to_real(x).code})", vec("real", "col"))
+            return _ex(f"diag({self.to_real(x).code}{k})", vec("real", "col"))
+        if k:
+            return _ex(f"diag([{self.to_real(x).code}]{k})", mat("real"))
         return x
+    if name == "magic" and nargs == 1:
+        return _ex(f"magic({self.to_int(exs[0]).code})", mat("real"))
+    if name in ("bitget", "bitand", "bitor", "bitxor", "bitshift") and nargs == 2:
+        a, b = (self.to_num(e) for e in exs[:2])
+        if "complex" in (a.t.base, b.t.base):
+            raise TranslateError(f"{name} of complex values")
+        ia, ib = (f"int({e.code}, int64)" for e in (a, b))
+        rank = max(a.t.rank, b.t.rank)
+        rt = a.t if a.t.rank == rank else b.t
+        if name == "bitget":
+            # Octave's bitget returns a logical array
+            return _ex(f"btest({ia}, int({b.code}) - 1)", T("bool", rank, rt.orient))
+        op = {"bitand": "iand", "bitor": "ior", "bitxor": "ieor", "bitshift": "ishft"}[name]
+        if name == "bitshift":
+            ib = f"int({b.code})"
+        return _ex(f"real({op}({ia}, {ib}), dp)", T("real", rank, rt.orient))
     if name in ("triu", "tril"):
         x = self.to_real(self.to_num(exs[0]))
         k = f", {self.to_int(exs[1]).code}" if nargs > 1 else ""
@@ -1412,6 +1459,19 @@ def _handle_builtin(self, name: str, args: list):
         if proc == "?":
             return unknown()
         return _ex(f"fminsearch({proc}, {x0.code})", x0.t)
+    if name == "fsolve":
+        x0 = self.expr(rest[0])
+        if not x0.t.known:
+            return unknown()
+        x0 = self.to_real(x0)
+        if x0.t.rank == 2:
+            raise TranslateError("fsolve with a matrix starting point is not supported")
+        at = normalize_arg(x0.t)
+        proc = self.handle_arg(fnode, (at,), result_rank=x0.t.rank)
+        if proc == "?":
+            return unknown()
+        # options (optimset) are ignored
+        return _ex(f"fsolve({proc}, {x0.code})", x0.t)
     raise TranslateError(f"unsupported function {name}")
 
 

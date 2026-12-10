@@ -83,6 +83,7 @@ REAL = T("real")
 COMPLEX = T("complex")
 BOOL = T("bool")
 CHAR = T("char")
+CHAR1 = T("char", 0, "1")     # a string known to hold one character
 EMPTY = T("empty")
 
 
@@ -134,7 +135,7 @@ def join(a: T, b: T) -> T:
         raise TypeConflict("a variable holds both a function handle and data")
     if a.base == "char" or b.base == "char":
         if a.base == b.base:
-            return a
+            return a if a == b else CHAR
         raise TypeConflict("a variable holds both character and numeric data")
     base = join_base(a.base, b.base)
     rank = max(a.rank, b.rank)
