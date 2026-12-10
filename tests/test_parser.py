@@ -142,4 +142,16 @@ def test_syntax_errors():
     with pytest.raises(OctaveSyntaxError):
         tokenize("s = 'abc")
     with pytest.raises(OctaveSyntaxError):
-        parse("x = 3i;")
+        parse("x = 3ix;")
+
+
+def test_imaginary_literals():
+    e = first_expr("z = 2.5i;")
+    assert isinstance(e, A.Num) and e.is_imag
+    e = first_expr("z = 1e3j;")
+    assert e.is_imag
+
+
+def test_conjugate_and_plain_transpose():
+    assert first_expr("y = x';").op == "'"
+    assert first_expr("y = x.';").op == ".'"

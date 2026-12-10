@@ -17,8 +17,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-NUMERIC = ("bool", "int", "real")
-_BASE_ORDER = {"unknown": -1, "empty": 0, "bool": 1, "int": 2, "real": 3}
+NUMERIC = ("bool", "int", "real", "complex")
+_BASE_ORDER = {"unknown": -1, "empty": 0, "bool": 1, "int": 2, "real": 3, "complex": 4}
 
 
 @dataclass(frozen=True)
@@ -80,6 +80,7 @@ class T:
 UNKNOWN = T("unknown")
 INT = T("int")
 REAL = T("real")
+COMPLEX = T("complex")
 BOOL = T("bool")
 CHAR = T("char")
 EMPTY = T("empty")
@@ -172,6 +173,8 @@ def normalize_result(t: T) -> T:
 
 def cell_item(t: T) -> T:
     """Element type stored in a cell array (numbers are stored as reals)."""
+    if t.base == "complex":
+        raise TypeConflict("complex values in cell arrays are not supported")
     if t.base in ("int", "bool"):
         return T("real", t.rank, t.orient)
     if t.base == "empty":

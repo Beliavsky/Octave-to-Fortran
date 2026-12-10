@@ -17,8 +17,12 @@ class Num(Node):
     line: int = 0
 
     @property
+    def is_imag(self) -> bool:
+        return self.text[-1] in "ijIJ"
+
+    @property
     def is_int(self) -> bool:
-        if any(ch in self.text for ch in ".eEdD"):
+        if self.is_imag or any(ch in self.text for ch in ".eEdD"):
             return False
         return int(self.text) < 2**31
 

@@ -721,9 +721,10 @@ def component_decl(self, t: T, name: str) -> str:
         return f"type(cell_t), allocatable :: {name}(:)"
     if t.base == "char":
         return f"character(len=:), allocatable :: {name}"
-    ft = {"int": "integer", "real": "real(dp)", "bool": "logical"}[t.base]
+    ft = {"int": "integer", "real": "real(dp)", "bool": "logical", "complex": "complex(dp)"}[t.base]
     if t.rank == 0:
-        init = {"int": "0", "real": "0.0_dp", "bool": ".false."}[t.base]
+        init = {"int": "0", "real": "0.0_dp", "bool": ".false.",
+                "complex": "(0.0_dp, 0.0_dp)"}[t.base]
         return f"{ft} :: {name} = {init}"
     dims = "(:)" if t.rank == 1 else "(:,:)"
     return f"{ft}, allocatable :: {name}{dims}"

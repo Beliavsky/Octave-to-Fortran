@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from . import ast as A
-from .types import (BOOL, CHAR, EMPTY, INT, REAL, UNKNOWN, T, TypeConflict,
+from .types import (BOOL, CHAR, COMPLEX, EMPTY, INT, REAL, UNKNOWN, T, TypeConflict,
                     join, mat, normalize_arg, normalize_result, vec)
 
 MAX_PASSES = 40
@@ -289,6 +289,13 @@ def real_literal(text: str) -> str:
     elif t.endswith("."):
         t += "0"
     return t + "_dp"
+
+
+def complex_literal(re_text: str, im_text: str, re_neg: bool = False, im_neg: bool = False) -> str:
+    """Fortran complex constant such as (1.0_dp, -2.0_dp)."""
+    r = real_literal(re_text)
+    i = real_literal(im_text)
+    return f"({'-' if re_neg else ''}{r}, {'-' if im_neg else ''}{i})"
 
 
 def fortran_string(s: str) -> str:
@@ -648,7 +655,12 @@ class Translator:
             while isinstance(b, (A.Index, A.Field, A.CellIndex)):
                 b = b.base
             if isinstance(b, A.Id):
-                self.emit_show(b.name, self.var_ex(b.name))
+                ex = self.var_ex(b.name)
+                if (b is tgt and ex.t.base == "complex" and isinstance(rhs, A.Index)
+                        and isinstance(rhs.base, A.Id) and rhs.base.name == "complex"):
+                    # a value made by complex() keeps its zero imaginary part
+                    ex = Ex(ex.code + ", narrow=.false.", ex.t)
+                self.emit_show(b.name, ex)
 
     def needs_path(self, tgt: A.Index, rhs) -> bool:
         """x(i) = v that involves struct arrays or cell arrays."""
@@ -721,7 +733,8 @@ class Translator:
         return f"[{ft} ::]"
 
     def ftype_scalar(self, base: str) -> str:
-        return {"int": "integer", "real": "real(dp)", "bool": "logical"}.get(base, "real(dp)")
+        return {"int": "integer", "real": "real(dp)", "bool": "logical",
+                "complex": "complex(dp)"}.get(base, "real(dp)")
 
     # ------------------------------------------------------------ conversions
     def convert(self, ex: Ex, target: T) -> str:
@@ -731,6 +744,8 @@ class Translator:
         if target.base in ("char", "struct", "cell"):
             return code
         e2 = ex
+        if target.base == "complex" and t.base == "bool":
+            e2 = self.to_num(ex)
         if target.base in ("int", "real") and t.base == "bool":
             e2 = self.to_num(ex)
         elif target.base == "bool" and t.base in ("int", "real"):
@@ -755,10 +770,28 @@ class Translator:
             return f"sum({code})" if t.base != "bool" else f"any({code})"
         return code
 
+    def to_complex(self, ex: Ex) -> Ex:
+        t = ex.t
+        if t.base == "complex" or not t.known:
+            return ex
+        if t.base == "int" and ex.neg and re.fullmatch(r"-\d+", ex.code):
+            return Ex(f"(-{real_literal(ex.code[1:])}, 0.0_dp)", COMPLEX)
+        if t.base == "int" and ex.lit is None:
+            return Ex(f"cmplx({ex.code}, kind=dp)", T("complex", t.rank, t.orient))
+        r = self.to_real(ex)
+        if r.prec == P_ATOM and r.code.endswith("_dp") and not r.code.startswith("("):
+            return Ex(f"({r.code}, 0.0_dp)", COMPLEX)
+        if re.fullmatch(r"-[0-9.e-]+_dp", r.code):
+            return Ex(f"({r.code}, 0.0_dp)", COMPLEX)
+        return Ex(f"cmplx({r.code}, kind=dp)", T("complex", t.rank, t.orient))
+
     def to_real(self, ex: Ex) -> Ex:
         t = ex.t
         if t.base == "real" or not t.known:
             return ex
+        if t.base == "complex":
+            raise TranslateError("a complex value is used where a real value is needed "
+                                 "(use real(), imag() or abs())")
         if t.base == "int":
             if ex.lit is not None:
                 return Ex(real_literal(ex.lit), REAL, P_ATOM, lit=None)
@@ -781,6 +814,8 @@ class Translator:
         return ex
 
     def to_base(self, ex: Ex, base: str) -> Ex:
+        if base == "complex":
+            return self.to_complex(ex)
         if base == "real":
             return self.to_real(ex)
         if base == "int":
@@ -803,12 +838,14 @@ class Translator:
             return self.to_num(ex)
         if not ex.t.known:
             return ex
+        if ex.t.base == "complex":
+            raise TranslateError("a complex value is used as an index or count")
         raise TranslateError("expected an integer value")
 
     def to_bool(self, ex: Ex) -> Ex:
         if ex.t.base == "bool" or not ex.t.known:
             return ex
-        if ex.t.base in ("int", "real"):
+        if ex.t.base in ("int", "real", "complex"):
             zero = "0" if ex.t.base == "int" else "0.0_dp"
             return Ex(f"{paren(ex, P_ADD)} /= {zero}", T("bool", ex.t.rank, ex.t.orient), P_REL)
         raise TranslateError(f"expected a logical value, got {ex.t.base}")
@@ -1446,6 +1483,8 @@ class Translator:
     # ================================================================ expressions
     def expr(self, e) -> Ex:
         if isinstance(e, A.Num):
+            if e.is_imag:
+                return Ex(complex_literal("0", e.text[:-1]), COMPLEX)
             if e.is_int:
                 return Ex(e.text, INT, P_ATOM, lit=e.text)
             return Ex(real_literal(e.text), REAL)
@@ -1463,6 +1502,11 @@ class Translator:
             x = self.expr(e.operand)
             if not x.t.known:
                 return x
+            if x.t.base == "complex" and e.op == "'":
+                # conjugate transpose
+                if x.t.rank == 2:
+                    return Ex(f"conjg(transpose({x.code}))", x.t)
+                return Ex(f"conjg({x.code})", x.t.transposed())
             if x.t.rank == 2:
                 return Ex(f"transpose({x.code})", x.t)
             return Ex(x.code, x.t.transposed(), x.prec, x.neg, x.lit)
@@ -1511,6 +1555,8 @@ class Translator:
         "realmax": ("huge(1.0_dp)", REAL), "realmin": ("tiny(1.0_dp)", REAL),
         "true": (".true.", BOOL), "false": (".false.", BOOL), "e": ("exp(1.0_dp)", REAL),
         "intmax": ("huge(1)", INT), "flintmax": ("2.0_dp**53", REAL),
+        "i": ("(0.0_dp, 1.0_dp)", COMPLEX), "j": ("(0.0_dp, 1.0_dp)", COMPLEX),
+        "I": ("(0.0_dp, 1.0_dp)", COMPLEX), "J": ("(0.0_dp, 1.0_dp)", COMPLEX),
     }
 
     def expr_id(self, e: A.Id) -> Ex:
@@ -1535,9 +1581,32 @@ class Translator:
         """Bring two numeric operands to a common Fortran type."""
         l = self.to_num(l)
         r = self.to_num(r)
+        if l.t.base == "complex" or r.t.base == "complex":
+            return self.to_complex(l), self.to_complex(r)
         if l.t.base == "real" or r.t.base == "real":
             l, r = self.to_real(l), self.to_real(r)
         return l, r
+
+    def arith_base(self, l: Ex, r: Ex) -> str:
+        bases = (l.t.base, r.t.base)
+        if "complex" in bases:
+            return "complex"
+        return "real" if "real" in bases else "int"
+
+    def fold_complex(self, l: Ex, r: Ex, op: str):
+        """Fold a constant such as 1 + 2i into (1.0_dp, 2.0_dp)."""
+        import re as _re
+        m = _re.fullmatch(r"\(0\.0_dp, (-?[0-9.e-]+_dp)\)", r.code)
+        num = _re.fullmatch(r"-?\d+(\.\d*)?(e-?\d+)?(_dp)?", l.code)
+        if m and num and l.t.base in ("int", "real") and l.t.rank == 0:
+            re_text = l.code if l.code.endswith("_dp") else real_literal(l.code.lstrip("-"))
+            if not l.code.endswith("_dp") and l.code.startswith("-"):
+                re_text = "-" + re_text
+            im = m.group(1)
+            if op == "-":
+                im = im[1:] if im.startswith("-") else "-" + im
+            return Ex(f"({re_text}, {im})", COMPLEX)
+        return None
 
     def arith_pair(self, l: Ex, r: Ex):
         """Operands of + - * /: Fortran mixed-mode arithmetic promotes an integer
@@ -1604,13 +1673,16 @@ class Translator:
         if op in ("+", "-"):
             l, r = self.arith_pair(l, r)
             l, r, st = self.broadcast(l, r, op)
-            base = "real" if "real" in (l.t.base, r.t.base) else "int"
+            base = self.arith_base(l, r)
+            folded = self.fold_complex(l, r, op)
+            if folded is not None:
+                return folded
             code = f"{paren(l, P_ADD)} {op} {paren(r, P_ADD + (1 if op == '-' else 0), right=True)}"
             return Ex(code, self.shape_of(st, base), P_ADD, neg=l.neg)
         if op in (".*",) or (op == "*" and (l.t.rank == 0 or r.t.rank == 0)):
             l, r = self.arith_pair(l, r)
             l, r, st = self.broadcast(l, r, op)
-            base = "real" if "real" in (l.t.base, r.t.base) else "int"
+            base = self.arith_base(l, r)
             code = f"{paren(l, P_MUL)} * {paren(r, P_MUL, right=True)}"
             return Ex(code, self.shape_of(st, base), P_MUL)
         if op == "./" or (op == "/" and r.t.rank == 0):
@@ -1623,31 +1695,36 @@ class Translator:
                     l = self.to_real(l)
             l, r, st = self.broadcast(l, r, op)
             code = f"{paren(l, P_MUL)} / {paren(r, P_MUL + 1, right=True)}"
-            return Ex(code, self.shape_of(st, "real"), P_MUL)
+            return Ex(code, self.shape_of(st, "complex" if "complex" in (l.t.base, r.t.base)
+                                          else "real"), P_MUL)
         if op == ".\\" or (op == "\\" and l.t.rank == 0):
             return self.expr_binop(A.BinOp(op="./", left=e.right, right=e.left, line=e.line))
         if op == "*":
             return self.matmul(l, r)
         if op == "/":
-            # mrdivide: x / A = (A' \ x')'
-            l, r = self.to_real(self.to_num(l)), self.to_real(self.to_num(r))
+            # mrdivide: x / A = (A.' \ x.').'
+            l, r = self.lin_pair(l, r)
+            b = l.t.base
             if r.t.rank == 2 and l.t.rank == 2:
-                return Ex(f"transpose(solve(transpose({r.code}), transpose({l.code})))", mat("real"))
+                return Ex(f"transpose(solve(transpose({r.code}), transpose({l.code})))", mat(b))
             if r.t.rank == 2 and l.t.rank == 1:
-                return Ex(f"solve(transpose({r.code}), {l.code})", vec("real", "row"))
+                return Ex(f"solve(transpose({r.code}), {l.code})", vec(b, "row"))
             raise TranslateError("unsupported operand shapes for '/'")
         if op == "\\":
-            l, r = self.to_real(self.to_num(l)), self.to_real(self.to_num(r))
+            l, r = self.lin_pair(l, r)
             if l.t.rank == 2:
-                t = vec("real", "col") if r.t.rank == 1 else mat("real")
+                b = l.t.base
+                t = vec(b, "col") if r.t.rank == 1 else mat(b)
                 return Ex(f"solve({l.code}, {r.code})", t)
             raise TranslateError("unsupported operand shapes for '\\'")
         if op == ".^" or (op == "^" and l.t.rank == 0 and r.t.rank == 0):
             return self.power(l, r, op)
         if op == "^":
             if l.t.rank == 2 and r.t.rank == 0:
-                l = self.to_real(self.to_num(l))
-                return Ex(f"mpower({l.code}, {self.to_int(r).code})", mat("real"))
+                l = self.to_num(l)
+                if l.t.base != "complex":
+                    l = self.to_real(l)
+                return Ex(f"mpower({l.code}, {self.to_int(r).code})", mat(l.t.base))
             raise TranslateError("unsupported operand shapes for '^'")
         raise TranslateError(f"unsupported operator {op}")
 
@@ -1661,14 +1738,23 @@ class Translator:
         # x^2 with integer literal exponent stays x**2
         l2, r2, st = self.broadcast(l, r, op)
         base = "int" if l.t.base == "int" and r.t.base == "int" else "real"
+        if "complex" in (l.t.base, r.t.base):
+            base = "complex"
         if r.t.base == "real" and r.code == "0.5_dp":
             return Ex(f"sqrt({l2.code})", self.shape_of(st, "real"))
         code = f"{paren(l2, P_POW + 1)}**{paren(r2, P_POW + 1, right=True)}"
         return Ex(code, self.shape_of(st, base), P_POW)
 
+    def lin_pair(self, l: Ex, r: Ex):
+        """Operands of a linear solve: both real or both complex."""
+        l, r = self.to_num(l), self.to_num(r)
+        if "complex" in (l.t.base, r.t.base):
+            return self.to_complex(l), self.to_complex(r)
+        return self.to_real(l), self.to_real(r)
+
     def matmul(self, l: Ex, r: Ex) -> Ex:
         l, r = self.coerce_pair(l, r)
-        base = "real" if "real" in (l.t.base, r.t.base) else "int"
+        base = self.arith_base(l, r)
         lt, rt = l.t, r.t
         if lt.rank == 2 and rt.rank == 2:
             return Ex(f"matmul({l.code}, {r.code})", mat(base))
@@ -1682,6 +1768,9 @@ class Translator:
             return Ex(f"matmul({l.code}, {r.code})", vec(base, "row"))
         if lt.rank == 1 and rt.rank == 1:
             if lt.orient == "row" and rt.orient == "col":
+                if base == "complex":
+                    # dot_product would conjugate its first argument
+                    return Ex(f"sum({paren(l, P_MUL)} * {paren(r, P_MUL)})", T(base))
                 return Ex(f"dot_product({l.code}, {r.code})", T(base))
             if lt.orient == "col" and rt.orient == "row":
                 return Ex(f"outer({l.code}, {r.code})", mat(base))
@@ -1701,6 +1790,12 @@ class Translator:
             fop2 = ".eqv." if op == "==" else ".neqv."
             return Ex(f"{paren(l2, P_AND + 1)} {fop2} {paren(r2, P_AND + 1)}", self.shape_of(st, "bool"), 0)
         l, r = self.arith_pair(l, r)
+        if op not in ("==", "~=") and "complex" in (l.t.base, r.t.base):
+            # Octave orders complex numbers by their real parts
+            if l.t.base == "complex":
+                l = Ex(f"real({l.code})", T("real", l.t.rank, l.t.orient))
+            if r.t.base == "complex":
+                r = Ex(f"real({r.code})", T("real", r.t.rank, r.t.orient))
         l, r, st = self.broadcast(l, r, op)
         return Ex(f"{paren(l, P_ADD)} {fop} {paren(r, P_ADD)}", self.shape_of(st, "bool"), P_REL)
 
@@ -1725,6 +1820,14 @@ class Translator:
             x = self.to_num(x)
             if x.t.base == "char":
                 raise TranslateError("negation of character data")
+            m = re.fullmatch(r"\((-?)([0-9.e-]+_dp), (-?)([0-9.e-]+_dp)\)", x.code)
+            if m and x.t.base == "complex":
+                # fold -(a, b) into (-a, -b)
+                re_s = ("" if m.group(1) else "-") + m.group(2)
+                im_s = ("" if m.group(3) else "-") + m.group(4)
+                re_s = re_s.lstrip("-") if re_s.lstrip("-") == "0.0_dp" else re_s
+                im_s = im_s.lstrip("-") if im_s.lstrip("-") == "0.0_dp" else im_s
+                return Ex(f"({re_s}, {im_s})", x.t)
             lit = None
             code = f"-{paren(x, P_MUL)}"
             return Ex(code, x.t, P_ADD, neg=True, lit=lit)
@@ -1806,7 +1909,8 @@ class Translator:
                 return Ex(f"[{', '.join(x.code for x in allx)}]", T("struct", 1, "row", t0.target))
             raise TranslateError("concatenation of structs or cells with other values")
         bases = {x.t.base for x in allx}
-        base = "real" if "real" in bases else ("int" if "int" in bases else "bool")
+        base = ("complex" if "complex" in bases else "real" if "real" in bases
+                else "int" if "int" in bases else "bool")
         allx_conv = {id(x): self.to_base(x, base) if x.t.base != base else x for x in allx}
         rows = [[allx_conv[id(x)] for x in row] for row in rows]
         if len(rows) == 1 and len(rows[0]) == 1:
@@ -2557,7 +2661,7 @@ class Translator:
             if intent:
                 s += f", intent({intent})"
             return f"{s} :: {name}"
-        ft = {"int": "integer", "real": "real(dp)", "bool": "logical"}[base]
+        ft = {"int": "integer", "real": "real(dp)", "bool": "logical", "complex": "complex(dp)"}[base]
         dims = {0: "", 1: "(:)", 2: "(:,:)"}[t.rank if t.base != "empty" else 2]
         attrs = ""
         if t.rank > 0 or t.base == "empty":

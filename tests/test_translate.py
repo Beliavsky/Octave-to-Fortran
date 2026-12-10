@@ -194,6 +194,36 @@ def test_varargin():
     assert "r = varargin_1" in code
 
 
+def test_complex_literals_and_types():
+    code = tr("z = 3 + 4i;\nw = -2i;\nv = [1, 2i];\ndisp(abs(z) + abs(w)); disp(v)")
+    assert "complex(dp) :: z, w" in code
+    assert "z = (3.0_dp, 4.0_dp)" in code
+    assert "w = (0.0_dp, -2.0_dp)" in code
+    assert "v = [(1.0_dp, 0.0_dp), (0.0_dp, 2.0_dp)]" in code
+
+
+def test_complex_transposes_and_functions():
+    code = tr("v = [1+1i, 2];\na = v';\nb = v.';\nd = v*v';\n"
+              "disp(real(d) + imag(v(1)) + angle(v(2))); disp(conj(a)); disp(b)")
+    assert "a = conjg(v)" in code
+    assert "b = v\n" in code
+    assert "d = sum(v * conjg(v))" in code
+    assert "aimag(v(1))" in code
+    assert "atan2(aimag(v(2)), real(v(2)))" in code
+
+
+def test_sqrt_of_negative_constant_is_complex():
+    code = tr("s = sqrt(-4);\ndisp(s)")
+    assert "complex(dp) :: s" in code
+    assert "sqrt((-4.0_dp, 0.0_dp))" in code
+
+
+def test_complex_needs_explicit_real_part():
+    with pytest.raises(TranslateError) as exc:
+        tr("z = 1 + 2i;\nx = zeros(1, 3);\nx(floor(z)) = 1;")
+    assert "complex" in str(exc.value)
+
+
 @pytest.mark.parametrize("src, msg", [
     ("c = {1, 'a'};\nx = c{1};", "different types"),
     ("s.a = 1;\ns = 'abc';", "struct"),

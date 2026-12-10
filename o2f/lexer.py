@@ -246,8 +246,10 @@ def tokenize(src: str) -> list[Token]:
             # do not swallow the '.' of an element-wise operator: 1./x
             if text.endswith(".") and i + len(text) < n and src[i + len(text)] in "*/\\^'":
                 text = text[:-1]
-            if text[-1] in "ij":
-                raise OctaveSyntaxError("complex numbers are not supported", line)
+            # 3i, 2.5j, 1e3i: imaginary literals (kept in the token text)
+            if text[-1] in "ij" and i + len(text) < n and (src[i + len(text)].isalnum()
+                                                          or src[i + len(text)] == "_"):
+                raise OctaveSyntaxError(f"invalid number {src[i:i + len(text) + 1]!r}", line)
             toks.append(Token("NUM", text, line, sb))
             i += len(text)
             at_stmt_start = False

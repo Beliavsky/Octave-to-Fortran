@@ -468,7 +468,8 @@ class Parser:
                 e = A.Field(base=e, name=name, line=t.line)
             elif t.value in ("'", ".'"):
                 self.advance()
-                e = A.Postfix(op="'", operand=e, line=t.line)
+                # "'" is the conjugate transpose, ".'" the plain transpose
+                e = A.Postfix(op=t.value, operand=e, line=t.line)
             else:
                 break
         return e

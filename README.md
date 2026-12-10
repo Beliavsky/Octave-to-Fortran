@@ -178,6 +178,33 @@ copied to locals (`A = A_in`).  A row vector times a column vector became
   constants, and `varargin{1}` is the dummy itself.  `varargin{k}` with a variable `k`
   uses a cell array built on entry.  `f(varargin{:})` passes the extra arguments on.
 
+## Complex numbers
+
+A value is `complex(dp)` when it comes from an imaginary literal (`3i`, `2.5j`) or the
+unit `i`/`j` (when not used as a variable), or from `complex(a, b)`, `sqrt` or `log` of a
+negative constant, `roots`, `fft` or `ifft`.  Arithmetic follows from there.  A constant
+such as `1 - 2i` becomes `(1.0_dp, -2.0_dp)`.  `'` is the conjugate transpose
+(`conjg`) and `.'` the plain transpose, and `x'*y` becomes `sum(conjg(x) * y)`.
+Ordering comparisons use the real parts, as Octave does.
+
+Supported:
+* elementwise: `real imag conj abs angle arg iscomplex isreal`, and `sqrt exp log log10
+  log2 sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh` on complex arguments;
+* reductions: `sum prod mean cumsum cumprod norm dot`;
+* linear algebra: `\ inv det trace`, matrix powers;
+* `roots` (Aberth iteration), and `fft`/`ifft` (mixed-radix, any length);
+* `num2str`, `disp`, and display.
+
+Display follows Octave (`z =  3 + 4i`, aligned complex matrices, e-notation).  Like
+Octave, a complex result whose imaginary parts are all zero is shown as real.  `printf`
+uses only the real part, as Octave does.  A function without complex support stops the
+translation with a message, rather than producing invalid Fortran.
+
+`sqrt(x)` or `log(x)` of a negative *variable* stays real (giving NaN), because the sign
+isn't known at translation time.  Write `sqrt(complex(x, 0))` when a complex result is
+wanted.  Results that depend on round-off (the order of complex roots, last digits of
+`fft`) can differ from Octave's LAPACK/FFTW results.
+
 ## Mapping of Octave to Fortran
 
 | Octave | Fortran |
@@ -262,7 +289,6 @@ the line number:
 * `varargout`, `eval`, classes, function handles stored in structs or cells, cells of
   structs or of cells, 2-D cell arrays, dynamic field names `s.(name)`, and arrays of
   more than two dimensions;
-* complex numbers;
 * character matrices, and arithmetic on characters;
 * a variable whose kind changes (for example numeric to string), and function handles
   reassigned to different functions;
@@ -287,7 +313,8 @@ Other differences:
 * Only an unmodified range assigned to a variable (`x = 0:0.1:1`) gets Octave's wider
   range display.  Octave also keeps some arithmetic on ranges (`2*(0:0.1:1)`) as a
   range, which is not tracked.
-* `eig` supports symmetric matrices only.
+* `eig` supports symmetric matrices only.  `max`, `min` and `sort` of complex values
+  are not supported.
 
 ## Project layout
 

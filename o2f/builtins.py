@@ -7,7 +7,7 @@ imported into the class body), so ``self`` is the translator.
 from __future__ import annotations
 
 from . import ast as A
-from .types import BOOL, CHAR, INT, REAL, UNKNOWN, T, mat, normalize_arg, vec
+from .types import BOOL, CHAR, COMPLEX, INT, REAL, UNKNOWN, T, mat, normalize_arg, vec
 
 # public names of the Fortran runtime module (user variables are renamed
 # when they collide with these)
@@ -21,7 +21,7 @@ RUNTIME_NAMES = {
     "primes", "fzero", "fminsearch", "fminbnd", "integral", "num2str", "mat2str",
     "sprintf", "fprintf", "disp", "show", "oarg", "error_stop", "warning", "upper", "lower",
     "strrep", "strcmp", "strcmpi", "str2double", "strfind", "isnan", "isinf", "isfinite",
-    "tic", "toc", "toc_print", "cputime", "signum", "nthroot", "log2", "log1p", "expm1",
+    "tic", "toc", "toc_print", "cputime", "signum", "roots", "fft", "ifft", "angle", "nthroot", "log2", "log1p", "expm1",
     "repmat", "ensure_size", "get_linear", "set_linear", "delete_elements", "delete_rows",
     "delete_cols", "char_elems", "format_long", "format_short", "eig", "eig_sym", "chol",
     "svd", "matrix_rank", "cond", "isequal", "quantile", "prctile", "corr", "corrcoef",
@@ -314,6 +314,79 @@ def _columnwise(self, ex, dim, fn_scalar, result_base, dim_call=None):
     return _ex(code, T(result_base, 1, "row" if d == 1 else "col"))
 
 
+
+# library functions that accept complex arguments
+COMPLEX_OK = {
+    "abs", "sum", "prod", "mean", "cumsum", "cumprod", "numel", "length", "size", "isempty",
+    "rows", "columns", "num2str", "reshape", "fliplr", "flipud", "flip", "circshift", "find",
+    "any", "all", "nnz", "norm", "det", "inv", "trace", "dot", "double", "single", "isscalar",
+    "isvector", "ismatrix", "isrow", "iscolumn", "isnumeric", "ischar", "islogical", "isfloat",
+    "isa", "max", "min", "sort",
+}
+
+# intrinsics that accept complex arguments
+COMPLEX_ELEMENTAL = {"sqrt", "exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "sinh",
+                     "cosh", "tanh", "asinh", "acosh", "atanh"}
+
+
+def _neg_const(node) -> bool:
+    return isinstance(node, A.UnOp) and node.op == "-" and isinstance(node.operand, A.Num) \
+        and not node.operand.is_imag and float(node.operand.text.replace("d", "e")) > 0
+
+
+def _complex_builtin(self, name, args):
+    """Functions specific to complex numbers; None when ``name`` is not one."""
+    from .translator import P_MUL, Ex, paren, unknown, complex_literal
+    if name not in ("real", "imag", "conj", "angle", "arg", "complex", "iscomplex", "roots",
+                    "fft", "ifft", "isreal"):
+        return None
+    if name == "complex" and len(args) == 2:
+        a, b = (self.to_real(self.to_num(self.expr(x))) for x in args)
+        t = a.t if a.t.rank >= b.t.rank else b.t
+        return Ex(f"cmplx({a.code}, {b.code}, kind=dp)", T("complex", t.rank, t.orient))
+    exs = [self.expr(a) for a in args]
+    if any(not x.t.known for x in exs):
+        return unknown()
+    x = self.to_num(exs[0])
+    t = x.t
+    rt = T("real", t.rank, t.orient)
+    cplx = t.base == "complex"
+    if name == "iscomplex":
+        return Ex(".true." if cplx else ".false.", BOOL)
+    if name == "isreal":
+        if not cplx:
+            return Ex(".true." if t.base in ("int", "real", "bool", "char") else ".false.", BOOL)
+        # Octave narrows complex values whose imaginary parts are zero
+        code = f"aimag({x.code}) == 0.0_dp"
+        return Ex(code if t.rank == 0 else f"all({code})", BOOL)
+    if name == "real":
+        return Ex(f"real({x.code})", rt) if cplx else x
+    if name == "imag":
+        if cplx:
+            return Ex(f"aimag({x.code})", rt)
+        return Ex("0.0_dp" if t.rank == 0 else f"0.0_dp * {paren(self.to_real(x), P_MUL)}", rt)
+    if name == "conj":
+        return Ex(f"conjg({x.code})", t) if cplx else x
+    if name in ("angle", "arg"):
+        if cplx:
+            return Ex(f"atan2(aimag({x.code}), real({x.code}))", rt)
+        xr = self.to_real(x)
+        return Ex(f"atan2(0.0_dp, {xr.code})", rt)
+    if name == "roots":
+        xr = self.to_real(x) if not cplx else x
+        if cplx:
+            raise TranslateError("roots of a polynomial with complex coefficients is not supported")
+        return Ex(f"roots({xr.code})", T("complex", 1, "col"))
+    if name in ("fft", "ifft"):
+        if len(args) > 1:
+            raise TranslateError(f"{name} with a length argument is not supported")
+        xc = self.to_complex(x)
+        if t.rank == 2:
+            raise TranslateError(f"{name} of a matrix is not supported")
+        return Ex(f"{name}({xc.code})", T("complex", 1, t.orient or "row"))
+    return None
+
+
 def _need(exs):
     return all(x.t.known for x in exs)
 
@@ -326,6 +399,9 @@ def builtin(self, name: str, args: list):
     agg = self.aggregate_builtin(name, args, node)
     if agg is not None:
         return agg
+    cx = _complex_builtin(self, name, args)
+    if cx is not None:
+        return cx
     if name in ("numel", "length", "isempty") and nargs == 1 and isinstance(args[0], A.Id) \
             and args[0].name == "varargin" and self.scope.kind == "func" \
             and self.lookup_var("varargin")[0] is None:
@@ -459,10 +535,30 @@ def builtin(self, name: str, args: list):
     if not _need(exs):
         return unknown()
 
+    if any(x.t.base == "complex" for x in exs) and name not in ELEMENTAL_REAL \
+            and name not in COMPLEX_OK:
+        raise TranslateError(f"{name} of a complex value is not supported "
+                             "(use real(), imag() or abs() first)")
+
     # ---- element-wise math
     if name in ELEMENTAL_REAL:
         if nargs != 1:
             raise TranslateError(f"{name} expects one argument")
+        if exs[0].t.base == "complex" or (name in ("sqrt", "log") and _neg_const(args[0])):
+            # sqrt(-4) is 2i in Octave
+            xc = self.to_complex(self.to_num(exs[0]))
+            if name in COMPLEX_ELEMENTAL:
+                return _ex(f"{name}({xc.code})", xc.t)
+            if name in ("log10", "log2"):
+                b = "10.0_dp" if name == "log10" else "2.0_dp"
+                return _ex(f"log({xc.code})/log({b})", xc.t, P_MUL)
+            if name in ("isnan", "isinf", "isfinite"):
+                fn = {"isnan": "isnan", "isinf": "isinf", "isfinite": "isfinite"}[name]
+                code = f"{fn}(real({xc.code})) .or. {fn}(aimag({xc.code}))"
+                if name == "isfinite":
+                    code = f"{fn}(real({xc.code})) .and. {fn}(aimag({xc.code}))"
+                return _ex(code, T("bool", xc.t.rank, xc.t.orient), 2)
+            raise TranslateError(f"{name} of a complex value is not supported")
         x = self.to_real(self.to_num(exs[0]))
         fn = ELEMENTAL_REAL[name]
         base = "bool" if name in BOOL_RESULT else "real"
@@ -476,6 +572,8 @@ def builtin(self, name: str, args: list):
         return _ex(f"{fn}({x.code})", T(base, x.t.rank, x.t.orient))
     if name == "abs":
         x = self.to_num(exs[0])
+        if x.t.base == "complex":
+            return _ex(f"abs({x.code})", T("real", x.t.rank, x.t.orient))
         return _ex(f"abs({x.code})", x.t)
     if name == "sign":
         x = self.to_num(exs[0])
@@ -543,6 +641,8 @@ def builtin(self, name: str, args: list):
         if x.t.rank:
             raise TranslateError("char of an array is not supported")
         return _ex(f"achar({x.code})", CHAR)
+    if name in ("max", "min", "sort") and any(x.t.base == "complex" for x in exs):
+        raise TranslateError(f"{name} of complex values is not supported")
     if name in ("max", "min"):
         return _maxmin(self, name, args, exs)[0]
     if name in ("sum", "prod"):
@@ -564,6 +664,16 @@ def builtin(self, name: str, args: list):
     if name == "nnz":
         x = self.to_bool(exs[0])
         return _ex(f"count({x.code})", INT)
+    if name == "mean" and exs[0].t.base == "complex":
+        x = exs[0]
+        dim = _reduce_dim(self, args, 1)
+        if x.t.rank == 0:
+            return x
+        if x.t.rank == 1:
+            return _ex(f"sum({x.code}) / size({x.code})", COMPLEX, P_MUL)
+        d = dim or 1
+        return _ex(f"sum({x.code}, {d}) / size({x.code}, {d})",
+                   T("complex", 1, "row" if d == 1 else "col"), P_MUL)
     if name in ("mean", "median", "mode", "std", "var", "skewness", "kurtosis"):
         x = self.to_real(self.to_num(exs[0]))
         dim = None
@@ -587,6 +697,10 @@ def builtin(self, name: str, args: list):
             return x
         d = dim or 1
         return _ex(f"{name}({x.code}{extra}, dim={d})", T("real", 1, "row" if d == 1 else "col"))
+    if name in ("cumsum", "cumprod") and exs[0].t.base == "complex":
+        if exs[0].t.rank != 1:
+            raise TranslateError(f"{name} of a complex matrix is not supported")
+        return _ex(f"{name}({exs[0].code})", exs[0].t)
     if name in ("cumsum", "cumprod"):
         x = self.to_num(exs[0])
         if x.t.rank == 0:
@@ -693,6 +807,10 @@ def builtin(self, name: str, args: list):
     if name == "kron":
         a, b = self.to_real(exs[0]), self.to_real(exs[1])
         return _ex(f"kron({self.as_matrix(a)}, {self.as_matrix(b)})", mat("real"))
+    if name == "norm" and exs[0].t.base == "complex":
+        if nargs > 1 or exs[0].t.rank == 2:
+            raise TranslateError("only the 2-norm of a complex vector is supported")
+        return _ex(f"sqrt(sum(abs({exs[0].code})**2))", REAL)
     if name == "norm":
         x = self.to_real(self.to_num(exs[0]))
         p = args[1] if nargs > 1 else None
@@ -716,6 +834,11 @@ def builtin(self, name: str, args: list):
         if isinstance(p, A.Id) and p.name in ("Inf", "inf"):
             return _ex(f"maxval(sum(abs({x.code}), 2))", REAL)
         raise TranslateError("unsupported matrix norm")
+    if name in ("det", "inv", "trace") and exs[0].t.base == "complex":
+        x = exs[0]
+        if x.t.rank != 2:
+            raise TranslateError(f"{name} of a complex scalar or vector")
+        return _ex(f"{name}({x.code})", mat("complex") if name == "inv" else COMPLEX)
     if name in ("det", "inv", "trace", "chol", "matrix_rank", "rank", "cond", "pinv", "expm"):
         x = self.to_real(self.to_num(exs[0]))
         if x.t.rank == 0:
@@ -882,6 +1005,10 @@ def builtin(self, name: str, args: list):
         x = exs[0]
         if x.t.base == "char":
             return x
+        if x.t.base == "complex":
+            if x.t.rank or nargs > 1:
+                raise TranslateError("num2str of a complex array is not supported")
+            return _ex(f"num2str({x.code})", CHAR)
         x = self.to_num(x)
         if name == "int2str":
             x = self.to_real(x)

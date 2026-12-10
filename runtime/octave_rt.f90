@@ -73,9 +73,10 @@ public :: tic, toc, toc_print, cputime
 public :: put_line, struct_begin, struct_end, struct_disp_begin, struct_disp_end
 public :: struct_array_show, to_cell, cells, strjoin, strsplit, cat_str, cat_num, num2cell
 public :: cell_show_elem, cell_list, cell_append, cell_cat, cell_isempty
+public :: roots, fft, ifft
 
 interface oarg
-   module procedure oarg_r0, oarg_r1, oarg_r2, oarg_i0, oarg_i1, oarg_i2, oarg_c, oarg_cells
+   module procedure oarg_r0, oarg_r1, oarg_r2, oarg_i0, oarg_i1, oarg_i2, oarg_c, oarg_cells, oarg_z0, oarg_z1, oarg_z2
 end interface oarg
 
 interface to_cell
@@ -89,17 +90,17 @@ end interface cells
 
 interface show
    module procedure show_r0, show_r1, show_r2, show_i0, show_i1, show_i2, show_l0, show_l1, &
-                    show_l2, show_c, show_cell
+                    show_l2, show_c, show_cell, show_z0, show_z1, show_z2
 end interface show
 
 interface disp
    module procedure disp_r0, disp_r1, disp_r2, disp_i0, disp_i1, disp_i2, disp_l0, disp_l1, &
-                    disp_l2, disp_c, disp_cell
+                    disp_l2, disp_c, disp_cell, disp_z0, disp_z1, disp_z2
 end interface disp
 
 interface num2str
    module procedure num2str_r0, num2str_r1, num2str_i0, num2str_i1, num2str_l0, num2str_prec, &
-                    num2str_prec_1
+                    num2str_prec_1, num2str_z0
 end interface num2str
 
 interface mat2str
@@ -139,32 +140,48 @@ interface randi
 end interface randi
 
 interface row_mat
-   module procedure row_mat_r, row_mat_i, row_mat_l
+   module procedure row_mat_r, row_mat_i, row_mat_l, row_mat_z
 end interface row_mat
 
 interface col_mat
-   module procedure col_mat_r, col_mat_i, col_mat_l
+   module procedure col_mat_r, col_mat_i, col_mat_l, col_mat_z
 end interface col_mat
 
 interface hcat
-   module procedure hcat_r, hcat_i, hcat_l
+   module procedure hcat_r, hcat_i, hcat_l, hcat_z
 end interface hcat
 
 interface vcat
-   module procedure vcat_r, vcat_i, vcat_l
+   module procedure vcat_r, vcat_i, vcat_l, vcat_z
 end interface vcat
 
 interface outer
-   module procedure outer_r, outer_i
+   module procedure outer_r, outer_i, outer_z
 end interface outer
 
 interface solve
-   module procedure solve_v, solve_m
+   module procedure solve_v, solve_m, solve_zv, solve_zm
 end interface solve
 
 interface diag
    module procedure diag_v, diag_m
 end interface diag
+
+interface inv
+   module procedure inv_r, inv_z
+end interface inv
+
+interface det
+   module procedure det_r, det_z
+end interface det
+
+interface trace
+   module procedure trace_r, trace_z
+end interface trace
+
+interface mpower
+   module procedure mpower_r, mpower_z
+end interface mpower
 
 interface mean
    module procedure mean_1, mean_2
@@ -203,11 +220,11 @@ interface prctile
 end interface prctile
 
 interface cumsum
-   module procedure cumsum_r1, cumsum_i1, cumsum_r2, cumsum_i2
+   module procedure cumsum_r1, cumsum_i1, cumsum_r2, cumsum_i2, cumsum_z1
 end interface cumsum
 
 interface cumprod
-   module procedure cumprod_r1, cumprod_i1, cumprod_r2
+   module procedure cumprod_r1, cumprod_i1, cumprod_r2, cumprod_z1
 end interface cumprod
 
 interface sort
@@ -288,15 +305,15 @@ end interface isequal
 
 interface ensure_size
    module procedure ensure_size_r1, ensure_size_i1, ensure_size_l1, ensure_size_r2, &
-                    ensure_size_i2, ensure_size_l2, ensure_size_cell
+                    ensure_size_i2, ensure_size_l2, ensure_size_cell, ensure_size_z1, ensure_size_z2
 end interface ensure_size
 
 interface get_linear
-   module procedure get_linear_r0, get_linear_r1, get_linear_i0, get_linear_l0
+   module procedure get_linear_r0, get_linear_r1, get_linear_i0, get_linear_l0, get_linear_z0
 end interface get_linear
 
 interface set_linear
-   module procedure set_linear_r, set_linear_i, set_linear_l
+   module procedure set_linear_r, set_linear_i, set_linear_l, set_linear_z
 end interface set_linear
 
 interface delete_elements
@@ -2522,7 +2539,7 @@ function solve_m(a, b) result(x)
    end do
 end function solve_m
 
-function inv(a) result(r)
+function inv_r(a) result(r)
    real(dp), intent(in) :: a(:,:)
    real(dp), allocatable :: r(:,:)
    real(dp), allocatable :: lu(:,:), e(:)
@@ -2546,9 +2563,9 @@ function inv(a) result(r)
       call lu_solve(lu, piv, e)
       r(:, j) = e
    end do
-end function inv
+end function inv_r
 
-real(dp) function det(a)
+real(dp) function det_r(a)
    real(dp), intent(in) :: a(:,:)
    real(dp), allocatable :: lu(:,:)
    integer, allocatable :: piv(:)
@@ -2559,20 +2576,20 @@ real(dp) function det(a)
    lu = a
    allocate(piv(size(a, 1)))
    call lu_factor(lu, piv, sgn, singular)
-   det = sgn
+   det_r = sgn
    do i = 1, size(a, 1)
-      det = det * lu(i, i)
+      det_r = det_r * lu(i, i)
    end do
-end function det
+end function det_r
 
-function mpower(a, p) result(r)
+function mpower_r(a, p) result(r)
    real(dp), intent(in) :: a(:,:)
    integer, intent(in) :: p
    real(dp), allocatable :: r(:,:), b(:,:)
    integer :: k
    r = eye_1(size(a, 1))
    if (p < 0) then
-      b = inv(a)
+      b = inv_r(a)
    else
       b = a
    end if
@@ -2582,16 +2599,16 @@ function mpower(a, p) result(r)
       k = k / 2
       if (k > 0) b = matmul(b, b)
    end do
-end function mpower
+end function mpower_r
 
-real(dp) function trace(a)
+real(dp) function trace_r(a)
    real(dp), intent(in) :: a(:,:)
    integer :: i
-   trace = 0
+   trace_r = 0
    do i = 1, min(size(a, 1), size(a, 2))
-      trace = trace + a(i, i)
+      trace_r = trace_r + a(i, i)
    end do
-end function trace
+end function trace_r
 
 function diag_v(v) result(r)
    real(dp), intent(in) :: v(:)
@@ -4493,6 +4510,730 @@ logical function ismember_str(s, c)
    type(cell_t), intent(in) :: c(:)
    ismember_str = any(strcmp_cs(c, s))
 end function ismember_str
+
+! ====================================================================== complex numbers
+subroutine cplx_layout(z, rfw, ifw, rd, use_e, all_int)
+   ! Octave's field widths for complex values: the widths come from the largest
+   ! and smallest magnitudes among all real and imaginary parts
+   complex(dp), intent(in) :: z(:,:)
+   integer, intent(out) :: rfw, ifw, rd
+   logical, intent(out) :: use_e, all_int
+   real(dp) :: amax, amin, v
+   integer :: i, j, k, ld, digits
+   logical :: any_finite
+   amax = 0
+   amin = huge(1.0_dp)
+   all_int = .true.
+   any_finite = .false.
+   do j = 1, size(z, 2)
+      do i = 1, size(z, 1)
+         do k = 1, 2
+            if (k == 1) then
+               v = real(z(i, j))
+            else
+               v = aimag(z(i, j))
+            end if
+            if (isnan_e(v) .or. isinf_e(v)) cycle
+            any_finite = .true.
+            amax = max(amax, abs(v))
+            amin = min(amin, abs(v))
+            if (.not. is_int_disp(v)) all_int = .false.
+         end do
+      end do
+   end do
+   if (.not. any_finite) then
+      amax = 0
+      amin = 0
+   end if
+   if (amax >= 1.0e15_dp) all_int = .false.
+   use_e = .false.
+   rd = 0
+   if (all_int) then
+      digits = 1
+      if (amax > 0) digits = num_digits(amax)
+      rfw = digits + 1
+      ifw = digits
+      if (digits < out_prec + 2) return
+      all_int = .false.
+      use_e = .true.
+   end if
+   call real_format(amax, amin, ld, rd)
+   rfw = 1 + ld + 1 + rd
+   ifw = ld + 1 + rd
+   if (rfw >= out_prec + 5 .or. use_e) then
+      use_e = .true.
+      rd = out_prec - 1
+      rfw = out_prec + 6
+      ifw = out_prec + 5
+   end if
+end subroutine cplx_layout
+
+function cplx_part(v, rd, use_e, all_int) result(s)
+   real(dp), intent(in) :: v
+   integer, intent(in) :: rd
+   logical, intent(in) :: use_e, all_int
+   character(len=:), allocatable :: s
+   if (isnan_e(v) .or. isinf_e(v)) then
+      s = special_str(v)
+   else if (all_int) then
+      s = itoa(nint(v, int64))
+   else if (v == 0.0_dp) then
+      s = "0"
+   else if (use_e) then
+      s = fmt_exp(v, rd)
+   else
+      s = fmt_fixed(v, rd)
+   end if
+end function cplx_part
+
+function cplx_entry(z, rfw, ifw, rd, use_e, all_int) result(s)
+   complex(dp), intent(in) :: z
+   integer, intent(in) :: rfw, ifw, rd
+   logical, intent(in) :: use_e, all_int
+   character(len=:), allocatable :: s
+   character(len=3) :: sgn
+   ! the sign bit decides, so a negative zero shows as "- 0i" like in Octave
+   if (sign(1.0_dp, aimag(z)) < 0) then
+      sgn = " - "
+   else
+      sgn = " + "
+   end if
+   s = pad(cplx_part(real(z), rd, use_e, all_int), rfw, .false., .false.) // sgn // &
+       pad(cplx_part(abs(aimag(z)), rd, use_e, all_int), ifw, .false., .false.) // "i"
+end function cplx_entry
+
+function cplx_scalar_str(z) result(s)
+   complex(dp), intent(in) :: z
+   character(len=:), allocatable :: s
+   integer :: rfw, ifw, rd
+   logical :: use_e, all_int
+   call cplx_layout(reshape([z], [1, 1]), rfw, ifw, rd, use_e, all_int)
+   s = cplx_entry(z, rfw, ifw, rd, use_e, all_int)
+end function cplx_scalar_str
+
+subroutine print_cmatrix(z, with_header)
+   complex(dp), intent(in) :: z(:,:)
+   logical, intent(in) :: with_header
+   integer :: rfw, ifw, rd, colw, maxc, c0, c1, i, j, ncol
+   logical :: use_e, all_int
+   character(len=:), allocatable :: line
+   call cplx_layout(z, rfw, ifw, rd, use_e, all_int)
+   colw = 2 + rfw + 3 + ifw + 1
+   ncol = size(z, 2)
+   maxc = max(1, term_width / colw)
+   if (ncol <= maxc) maxc = ncol
+   c0 = 1
+   do while (c0 <= ncol)
+      c1 = min(ncol, c0 + maxc - 1)
+      if (maxc < ncol .and. with_header) then
+         if (c1 == c0) then
+            call put_line(" Column " // i2s(c0) // ":")
+         else if (c1 == c0 + 1 .and. c1 == ncol) then
+            call put_line(" Columns " // i2s(c0) // " and " // i2s(c1) // ":")
+         else
+            call put_line(" Columns " // i2s(c0) // " through " // i2s(c1) // ":")
+         end if
+         call put_line("")
+      end if
+      do i = 1, size(z, 1)
+         line = ""
+         do j = c0, c1
+            line = line // "  " // cplx_entry(z(i, j), rfw, ifw, rd, use_e, all_int)
+         end do
+         call put_line(line)
+      end do
+      if (c1 < ncol .and. with_header) call put_line("")
+      c0 = c1 + 1
+   end do
+end subroutine print_cmatrix
+
+subroutine show_z0(name, z, narrow)
+   ! a complex value whose imaginary part is zero is shown as real (Octave narrows
+   ! it), except a value made by complex()
+   character(len=*), intent(in) :: name
+   complex(dp), intent(in) :: z
+   logical, intent(in), optional :: narrow
+   logical :: nr
+   nr = .true.
+   if (present(narrow)) nr = narrow
+   if (aimag(z) == 0.0_dp .and. nr) then
+      call show_r0(name, real(z))
+   else
+      call put_line(name // " = " // cplx_scalar_str(z))
+   end if
+end subroutine show_z0
+
+subroutine show_z2(name, z, narrow)
+   character(len=*), intent(in) :: name
+   complex(dp), intent(in) :: z(:,:)
+   logical, intent(in), optional :: narrow
+   logical :: nr
+   nr = .true.
+   if (present(narrow)) nr = narrow
+   if (all(aimag(z) == 0.0_dp) .and. nr) then
+      call show_r2(name, real(z))
+      return
+   end if
+   if (size(z) == 1) then
+      call show_z0(name, z(1, 1), narrow)
+      return
+   end if
+   call put_line(name // " =")
+   call put_line("")
+   call print_cmatrix(z, .true.)
+   call put_line("")
+end subroutine show_z2
+
+subroutine show_z1(name, z, col, narrow)
+   character(len=*), intent(in) :: name
+   complex(dp), intent(in) :: z(:)
+   logical, intent(in), optional :: col, narrow
+   logical :: c, nr
+   c = .false.
+   if (present(col)) c = col
+   nr = .true.
+   if (present(narrow)) nr = narrow
+   if (all(aimag(z) == 0.0_dp) .and. nr) then
+      call show_r1(name, real(z), col)
+   else if (c) then
+      call show_z2(name, reshape(z, [size(z), 1]), narrow)
+   else
+      call show_z2(name, reshape(z, [1, size(z)]), narrow)
+   end if
+end subroutine show_z1
+
+subroutine disp_z0(z)
+   complex(dp), intent(in) :: z
+   if (aimag(z) == 0.0_dp) then
+      call disp_r0(real(z))
+   else
+      call put_line(cplx_scalar_str(z))
+   end if
+end subroutine disp_z0
+
+subroutine disp_z2(z)
+   complex(dp), intent(in) :: z(:,:)
+   if (all(aimag(z) == 0.0_dp)) then
+      call disp_r2(real(z))
+   else if (size(z) == 1) then
+      call disp_z0(z(1, 1))
+   else
+      call print_cmatrix(z, .true.)
+   end if
+end subroutine disp_z2
+
+subroutine disp_z1(z, col)
+   complex(dp), intent(in) :: z(:)
+   logical, intent(in), optional :: col
+   logical :: c
+   c = .false.
+   if (present(col)) c = col
+   if (c) then
+      call disp_z2(reshape(z, [size(z), 1]))
+   else
+      call disp_z2(reshape(z, [1, size(z)]))
+   end if
+end subroutine disp_z1
+
+function num2str_z0(z) result(s)
+   ! Octave: real part, sign, magnitude of the imaginary part, "i"
+   complex(dp), intent(in) :: z
+   character(len=:), allocatable :: s
+   s = num2str_r0(real(z))
+   if (aimag(z) < 0) then
+      s = s // "-"
+   else
+      s = s // "+"
+   end if
+   s = s // num2str_r0(abs(aimag(z))) // "i"
+end function num2str_z0
+
+! printf uses the real parts of complex arguments, as Octave does
+function oarg_z0(z) result(a)
+   complex(dp), intent(in) :: z
+   type(oarg_t) :: a
+   a%v = [real(z)]
+end function oarg_z0
+
+function oarg_z1(z) result(a)
+   complex(dp), intent(in) :: z(:)
+   type(oarg_t) :: a
+   a%v = real(z)
+end function oarg_z1
+
+function oarg_z2(z) result(a)
+   complex(dp), intent(in) :: z(:,:)
+   type(oarg_t) :: a
+   a%v = real(reshape(z, [size(z)]))
+end function oarg_z2
+
+function row_mat_z(v) result(r)
+   complex(dp), intent(in) :: v(:)
+   complex(dp), allocatable :: r(:,:)
+   r = reshape(v, [1, size(v)])
+end function row_mat_z
+
+function col_mat_z(v) result(r)
+   complex(dp), intent(in) :: v(:)
+   complex(dp), allocatable :: r(:,:)
+   r = reshape(v, [size(v), 1])
+end function col_mat_z
+
+function hcat_z(a, b) result(r)
+   complex(dp), intent(in) :: a(:,:), b(:,:)
+   complex(dp), allocatable :: r(:,:)
+   if (size(a) == 0) then
+      r = b
+      return
+   end if
+   if (size(b) == 0) then
+      r = a
+      return
+   end if
+   if (size(a, 1) /= size(b, 1)) call error_stop("horizontal dimensions mismatch")
+   allocate(r(size(a, 1), size(a, 2) + size(b, 2)))
+   r(:, 1:size(a, 2)) = a
+   r(:, size(a, 2)+1:) = b
+end function hcat_z
+
+function vcat_z(a, b) result(r)
+   complex(dp), intent(in) :: a(:,:), b(:,:)
+   complex(dp), allocatable :: r(:,:)
+   if (size(a) == 0) then
+      r = b
+      return
+   end if
+   if (size(b) == 0) then
+      r = a
+      return
+   end if
+   if (size(a, 2) /= size(b, 2)) call error_stop("vertical dimensions mismatch")
+   allocate(r(size(a, 1) + size(b, 1), size(a, 2)))
+   r(1:size(a, 1), :) = a
+   r(size(a, 1)+1:, :) = b
+end function vcat_z
+
+function outer_z(a, b) result(r)
+   complex(dp), intent(in) :: a(:), b(:)
+   complex(dp) :: r(size(a), size(b))
+   r = spread(a, 2, size(b)) * spread(b, 1, size(a))
+end function outer_z
+
+subroutine ensure_size_z1(x, n)
+   complex(dp), allocatable, intent(inout) :: x(:)
+   integer, intent(in) :: n
+   complex(dp), allocatable :: t(:)
+   if (.not. allocated(x)) allocate(x(0))
+   if (size(x) >= n) return
+   allocate(t(n))
+   t = (0.0_dp, 0.0_dp)
+   t(1:size(x)) = x
+   call move_alloc(t, x)
+end subroutine ensure_size_z1
+
+subroutine ensure_size_z2(x, m, n)
+   complex(dp), allocatable, intent(inout) :: x(:,:)
+   integer, intent(in) :: m, n
+   complex(dp), allocatable :: t(:,:)
+   if (.not. allocated(x)) allocate(x(0, 0))
+   if (size(x, 1) >= m .and. size(x, 2) >= n) return
+   allocate(t(max(m, size(x, 1)), max(n, size(x, 2))))
+   t = (0.0_dp, 0.0_dp)
+   t(1:size(x, 1), 1:size(x, 2)) = x
+   call move_alloc(t, x)
+end subroutine ensure_size_z2
+
+complex(dp) function get_linear_z0(a, k)
+   complex(dp), intent(in) :: a(:,:)
+   integer, intent(in) :: k
+   get_linear_z0 = a(mod(k - 1, size(a, 1)) + 1, (k - 1)/size(a, 1) + 1)
+end function get_linear_z0
+
+subroutine set_linear_z(a, k, v)
+   complex(dp), intent(inout) :: a(:,:)
+   integer, intent(in) :: k
+   complex(dp), intent(in) :: v
+   a(mod(k - 1, size(a, 1)) + 1, (k - 1)/size(a, 1) + 1) = v
+end subroutine set_linear_z
+
+function cumsum_z1(x) result(r)
+   complex(dp), intent(in) :: x(:)
+   complex(dp) :: r(size(x))
+   integer :: i
+   if (size(x) == 0) return
+   r(1) = x(1)
+   do i = 2, size(x)
+      r(i) = r(i - 1) + x(i)
+   end do
+end function cumsum_z1
+
+function cumprod_z1(x) result(r)
+   complex(dp), intent(in) :: x(:)
+   complex(dp) :: r(size(x))
+   integer :: i
+   if (size(x) == 0) return
+   r(1) = x(1)
+   do i = 2, size(x)
+      r(i) = r(i - 1) * x(i)
+   end do
+end function cumprod_z1
+
+! ---------------------------------------------------------------------- complex linear algebra
+subroutine lu_factor_z(a, piv, sgn, singular)
+   complex(dp), intent(inout) :: a(:,:)
+   integer, intent(out) :: piv(:)
+   real(dp), intent(out) :: sgn
+   logical, intent(out) :: singular
+   integer :: n, k, p, i
+   complex(dp) :: tmp(size(a, 2))
+   n = size(a, 1)
+   sgn = 1.0_dp
+   singular = .false.
+   do i = 1, n
+      piv(i) = i
+   end do
+   do k = 1, n
+      p = k - 1 + maxloc(abs(a(k:n, k)), 1)
+      if (abs(a(p, k)) == 0.0_dp) then
+         singular = .true.
+         cycle
+      end if
+      if (p /= k) then
+         tmp = a(k, :)
+         a(k, :) = a(p, :)
+         a(p, :) = tmp
+         i = piv(k)
+         piv(k) = piv(p)
+         piv(p) = i
+         sgn = -sgn
+      end if
+      a(k+1:n, k) = a(k+1:n, k) / a(k, k)
+      do i = k + 1, n
+         a(i, k+1:n) = a(i, k+1:n) - a(i, k) * a(k, k+1:n)
+      end do
+   end do
+end subroutine lu_factor_z
+
+subroutine lu_solve_z(lu, piv, b)
+   complex(dp), intent(in) :: lu(:,:)
+   integer, intent(in) :: piv(:)
+   complex(dp), intent(inout) :: b(:)
+   integer :: n, i
+   complex(dp) :: y(size(b))
+   n = size(b)
+   y = b(piv)
+   do i = 2, n
+      y(i) = y(i) - sum(lu(i, 1:i-1) * y(1:i-1))
+   end do
+   do i = n, 1, -1
+      y(i) = (y(i) - sum(lu(i, i+1:n) * y(i+1:n))) / lu(i, i)
+   end do
+   b = y
+end subroutine lu_solve_z
+
+function solve_zv(a, b) result(x)
+   complex(dp), intent(in) :: a(:,:), b(:)
+   complex(dp), allocatable :: x(:)
+   complex(dp), allocatable :: lu(:,:)
+   integer, allocatable :: piv(:)
+   real(dp) :: sgn
+   logical :: singular
+   if (size(a, 1) /= size(a, 2)) call error_stop("operator \: only square complex systems are supported")
+   if (size(a, 1) /= size(b)) call error_stop("operator \: nonconformant arguments")
+   lu = a
+   allocate(piv(size(a, 1)))
+   call lu_factor_z(lu, piv, sgn, singular)
+   if (singular) call warning("matrix singular to machine precision")
+   x = b
+   call lu_solve_z(lu, piv, x)
+end function solve_zv
+
+function solve_zm(a, b) result(x)
+   complex(dp), intent(in) :: a(:,:), b(:,:)
+   complex(dp), allocatable :: x(:,:)
+   integer :: j
+   allocate(x(size(a, 2), size(b, 2)))
+   do j = 1, size(b, 2)
+      x(:, j) = solve_zv(a, b(:, j))
+   end do
+end function solve_zm
+
+function inv_z(a) result(r)
+   complex(dp), intent(in) :: a(:,:)
+   complex(dp), allocatable :: r(:,:)
+   complex(dp), allocatable :: lu(:,:), e(:)
+   integer, allocatable :: piv(:)
+   real(dp) :: sgn
+   logical :: singular
+   integer :: n, j
+   n = size(a, 1)
+   if (n /= size(a, 2)) call error_stop("inverse: argument must be a square matrix")
+   lu = a
+   allocate(piv(n), r(n, n), e(n))
+   call lu_factor_z(lu, piv, sgn, singular)
+   if (singular) call warning("matrix singular to machine precision")
+   do j = 1, n
+      e = (0.0_dp, 0.0_dp)
+      e(j) = (1.0_dp, 0.0_dp)
+      call lu_solve_z(lu, piv, e)
+      r(:, j) = e
+   end do
+end function inv_z
+
+complex(dp) function det_z(a)
+   complex(dp), intent(in) :: a(:,:)
+   complex(dp), allocatable :: lu(:,:)
+   integer, allocatable :: piv(:)
+   real(dp) :: sgn
+   logical :: singular
+   integer :: i
+   lu = a
+   allocate(piv(size(a, 1)))
+   call lu_factor_z(lu, piv, sgn, singular)
+   det_z = sgn
+   do i = 1, size(a, 1)
+      det_z = det_z * lu(i, i)
+   end do
+end function det_z
+
+complex(dp) function trace_z(a)
+   complex(dp), intent(in) :: a(:,:)
+   integer :: i
+   trace_z = 0
+   do i = 1, min(size(a, 1), size(a, 2))
+      trace_z = trace_z + a(i, i)
+   end do
+end function trace_z
+
+function mpower_z(a, p) result(r)
+   complex(dp), intent(in) :: a(:,:)
+   integer, intent(in) :: p
+   complex(dp), allocatable :: r(:,:), b(:,:)
+   integer :: k
+   r = cmplx(eye_1(size(a, 1)), kind=dp)
+   if (p < 0) then
+      b = inv_z(a)
+   else
+      b = a
+   end if
+   k = abs(p)
+   do while (k > 0)
+      if (mod(k, 2) == 1) r = matmul(r, b)
+      k = k / 2
+      if (k > 0) b = matmul(b, b)
+   end do
+end function mpower_z
+
+! ---------------------------------------------------------------------- polynomial roots
+function roots(p_in) result(z)
+   ! roots of a real polynomial (highest power first) by the Aberth-Ehrlich
+   ! iteration, polished with Newton's method; sorted by decreasing real part
+   real(dp), intent(in) :: p_in(:)
+   complex(dp), allocatable :: z(:)
+   real(dp), allocatable :: p(:)
+   complex(dp), allocatable :: w(:)
+   complex(dp) :: f, df, ratio, s, tmp
+   integer :: lo, hi, n, nz, i, k, it
+   real(dp) :: rad, maxc
+   logical :: done
+   lo = 1
+   do while (lo <= size(p_in))
+      if (p_in(lo) /= 0) exit
+      lo = lo + 1
+   end do
+   hi = size(p_in)
+   nz = 0
+   do while (hi > lo)
+      if (p_in(hi) /= 0) exit
+      hi = hi - 1
+      nz = nz + 1
+   end do
+   if (lo > hi) then
+      allocate(z(0))
+      return
+   end if
+   p = p_in(lo:hi) / p_in(lo)
+   n = size(p) - 1
+   allocate(w(n))
+   if (n >= 1) then
+      ! initial points on a circle (Cauchy bound), slightly rotated
+      maxc = maxval(abs(p(2:)))
+      rad = 1.0_dp + maxc
+      rad = min(rad, 2.0_dp * maxval(abs(p(2:))**(1.0_dp / [(real(k, dp), k = 1, n)])) + 1.0e-3_dp)
+      do k = 1, n
+         w(k) = rad * exp(cmplx(0.0_dp, 2.0_dp * pi * (k - 0.75_dp) / n, kind=dp))
+      end do
+      do it = 1, 500
+         done = .true.
+         do k = 1, n
+            call poly_eval(p, w(k), f, df)
+            if (abs(f) == 0) cycle
+            ratio = f / df
+            s = 0
+            do i = 1, n
+               if (i /= k) s = s + 1.0_dp / (w(k) - w(i))
+            end do
+            tmp = ratio / (1.0_dp - ratio * s)
+            w(k) = w(k) - tmp
+            if (abs(tmp) > 1.0e-15_dp * max(1.0_dp, abs(w(k)))) done = .false.
+         end do
+         if (done) exit
+      end do
+      ! Newton polishing and clean-up of round-off imaginary parts
+      do k = 1, n
+         do it = 1, 3
+            call poly_eval(p, w(k), f, df)
+            if (abs(df) == 0) exit
+            w(k) = w(k) - f / df
+         end do
+         if (abs(aimag(w(k))) <= 1.0e-8_dp * max(1.0_dp, abs(w(k)))) then
+            w(k) = cmplx(real(w(k)), 0.0_dp, kind=dp)
+            call real_newton(p, w(k))
+         end if
+         if (abs(real(w(k)) - anint(real(w(k)))) <= 8 * epsilon(1.0_dp) * max(1.0_dp, abs(real(w(k))))) &
+            w(k) = cmplx(anint(real(w(k))), aimag(w(k)), kind=dp)
+         if (abs(aimag(w(k)) - anint(aimag(w(k)))) <= 8 * epsilon(1.0_dp) * max(1.0_dp, abs(w(k)))) &
+            w(k) = cmplx(real(w(k)), anint(aimag(w(k))), kind=dp)
+      end do
+      ! sort: decreasing real part, then decreasing imaginary part
+      do i = 2, n
+         tmp = w(i)
+         k = i - 1
+         do while (k >= 1)
+            if (real(w(k)) > real(tmp) .or. (real(w(k)) == real(tmp) .and. &
+                aimag(w(k)) >= aimag(tmp))) exit
+            w(k + 1) = w(k)
+            k = k - 1
+         end do
+         w(k + 1) = tmp
+      end do
+   end if
+   allocate(z(n + nz))
+   z(1:n) = w
+   z(n+1:) = (0.0_dp, 0.0_dp)
+contains
+   subroutine poly_eval(c, x, f, df)
+      real(dp), intent(in) :: c(:)
+      complex(dp), intent(in) :: x
+      complex(dp), intent(out) :: f, df
+      integer :: j
+      f = c(1)
+      df = 0
+      do j = 2, size(c)
+         df = df * x + f
+         f = f * x + c(j)
+      end do
+   end subroutine poly_eval
+   subroutine real_newton(c, x)
+      real(dp), intent(in) :: c(:)
+      complex(dp), intent(inout) :: x
+      real(dp) :: r, fr, dr
+      integer :: j, m
+      r = real(x)
+      do m = 1, 3
+         fr = c(1)
+         dr = 0
+         do j = 2, size(c)
+            dr = dr * r + fr
+            fr = fr * r + c(j)
+         end do
+         if (dr == 0 .or. fr == 0) exit
+         r = r - fr / dr
+      end do
+      x = cmplx(r, 0.0_dp, kind=dp)
+   end subroutine real_newton
+end function roots
+
+! ---------------------------------------------------------------------- discrete Fourier transform
+complex(dp) function twiddle(k, n, sgn)
+   ! exp(sgn * 2*pi*i*k/n), exact at multiples of a quarter turn
+   integer, intent(in) :: k, n, sgn
+   integer :: m
+   m = modulo(k, n)
+   if (mod(4 * m, n) == 0) then
+      select case (4 * m / n)
+      case (0)
+         twiddle = (1.0_dp, 0.0_dp)
+      case (1)
+         twiddle = cmplx(0.0_dp, real(sgn, dp), kind=dp)
+      case (2)
+         twiddle = (-1.0_dp, 0.0_dp)
+      case default
+         twiddle = cmplx(0.0_dp, -real(sgn, dp), kind=dp)
+      end select
+   else
+      twiddle = exp(cmplx(0.0_dp, sgn * 2.0_dp * pi * m / n, kind=dp))
+   end if
+end function twiddle
+
+recursive function dft_rec(x, sgn) result(y)
+   ! mixed-radix decimation in time; prime lengths use the direct sum
+   complex(dp), intent(in) :: x(:)
+   integer, intent(in) :: sgn
+   complex(dp) :: y(size(x))
+   complex(dp), allocatable :: sub(:,:)
+   integer :: n, p, m, r, k, q, j
+   n = size(x)
+   if (n <= 1) then
+      y = x
+      return
+   end if
+   p = 2
+   do while (p * p <= n)
+      if (mod(n, p) == 0) exit
+      p = p + 1
+   end do
+   if (p * p > n) p = n
+   if (p == n) then
+      do k = 0, n - 1
+         y(k + 1) = 0
+         do j = 0, n - 1
+            y(k + 1) = y(k + 1) + x(j + 1) * twiddle(j * k, n, sgn)
+         end do
+      end do
+      return
+   end if
+   m = n / p
+   allocate(sub(m, p))
+   do r = 0, p - 1
+      sub(:, r + 1) = dft_rec(x(r + 1:n:p), sgn)
+   end do
+   do q = 0, p - 1
+      do k = 0, m - 1
+         y(k + m*q + 1) = 0
+         do r = 0, p - 1
+            y(k + m*q + 1) = y(k + m*q + 1) + twiddle(r * (k + m*q), n, sgn) * sub(k + 1, r + 1)
+         end do
+      end do
+   end do
+end function dft_rec
+
+function fft(x) result(y)
+   complex(dp), intent(in) :: x(:)
+   complex(dp), allocatable :: y(:)
+   y = dft_rec(x, -1)
+end function fft
+
+function ifft(x) result(y)
+   ! inverse transform; the result is real when x is conjugate symmetric
+   complex(dp), intent(in) :: x(:)
+   complex(dp), allocatable :: y(:)
+   integer :: n, k
+   logical :: symmetric
+   n = size(x)
+   y = dft_rec(x, 1) / n
+   if (n == 0) return
+   symmetric = .true.
+   do k = 1, n - 1
+      if (abs(x(k + 1) - conjg(x(n - k + 1))) > 1.0e-12_dp * max(1.0_dp, maxval(abs(x)))) then
+         symmetric = .false.
+         exit
+      end if
+   end do
+   if (symmetric .and. abs(aimag(x(1))) <= 1.0e-12_dp * max(1.0_dp, maxval(abs(x)))) then
+      y = cmplx(real(y), 0.0_dp, kind=dp)
+   end if
+end function ifft
 
 ! ====================================================================== timing
 subroutine tic()
