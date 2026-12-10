@@ -20,6 +20,20 @@ real(dp), parameter, public :: nan = transfer(9221120237041090560_int64, 1.0_dp)
 integer, save :: out_prec = 5
 integer, parameter :: term_width = 80
 integer(int64), save :: tic_count = -1
+
+! ------------------------------------------------------------------ files
+! Octave file ids: 1 = stdout, 2 = stderr, 3.. = files(fid - 2).  Files opened
+! for reading are read into memory; files opened for writing use stream access
+! so that text is written exactly as given.
+type :: ofile_t
+   logical :: is_open = .false.
+   logical :: reading = .false.
+   integer :: unit = -1
+   integer :: pos = 1
+   character(len=:), allocatable :: name, buf
+end type ofile_t
+integer, parameter :: max_files = 64
+type(ofile_t), save :: files(max_files)
 ! indentation of displayed output (fields of structs, elements of cells)
 integer, save :: ind = 0
 
@@ -74,6 +88,9 @@ public :: put_line, struct_begin, struct_end, struct_disp_begin, struct_disp_end
 public :: struct_array_show, to_cell, cells, strjoin, strsplit, cat_str, cat_num, num2cell
 public :: cell_show_elem, cell_list, cell_append, cell_cat, cell_isempty
 public :: roots, fft, ifft
+public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, fscanf, sscanf
+public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
+public :: delete_file, fileread, show_line, fill_matrix
 
 interface oarg
    module procedure oarg_r0, oarg_r1, oarg_r2, oarg_i0, oarg_i1, oarg_i2, oarg_c, oarg_cells, oarg_z0, oarg_z1, oarg_z2
@@ -154,6 +171,18 @@ end interface hcat
 interface vcat
    module procedure vcat_r, vcat_i, vcat_l, vcat_z
 end interface vcat
+
+interface dlmwrite
+   module procedure dlmwrite_2, dlmwrite_1
+end interface dlmwrite
+
+interface csvwrite
+   module procedure csvwrite_2, csvwrite_1
+end interface csvwrite
+
+interface save_ascii
+   module procedure save_ascii_2, save_ascii_1, save_ascii_0
+end interface save_ascii
 
 interface outer
    module procedure outer_r, outer_i, outer_z
@@ -1100,23 +1129,24 @@ function sprintf(fmt, args) result(out)
    end do
 end function sprintf
 
-subroutine fprintf(fmt, args, unit)
+subroutine fprintf(fmt, args, fid)
+   ! fid: 1 standard output (default), 2 standard error, 3 or more a file from fopen
    character(len=*), intent(in) :: fmt
    type(oarg_t), intent(in), optional :: args(:)
-   integer, intent(in), optional :: unit
-   integer :: u
-   u = output_unit
-   if (present(unit)) u = unit
-   call put_text(u, sprintf(fmt, args))
+   integer, intent(in), optional :: fid
+   integer :: f
+   f = 1
+   if (present(fid)) f = fid
+   call file_write(f, sprintf(fmt, args))
 end subroutine fprintf
 
-subroutine fputs(s, unit)
+subroutine fputs(s, fid)
    character(len=*), intent(in) :: s
-   integer, intent(in), optional :: unit
-   integer :: u
-   u = output_unit
-   if (present(unit)) u = unit
-   call put_text(u, s)
+   integer, intent(in), optional :: fid
+   integer :: f
+   f = 1
+   if (present(fid)) f = fid
+   call file_write(f, s)
 end subroutine fputs
 
 subroutine put_text(u, s)
@@ -5234,6 +5264,618 @@ function ifft(x) result(y)
       y = cmplx(real(y), 0.0_dp, kind=dp)
    end if
 end function ifft
+
+! ====================================================================== files
+logical function on_windows()
+   character(len=32) :: v
+   integer :: st
+   call get_environment_variable("OS", v, status=st)
+   on_windows = st == 0 .and. v == "Windows_NT"
+end function on_windows
+
+function read_whole_file(name, ok) result(buf)
+   character(len=*), intent(in) :: name
+   logical, intent(out) :: ok
+   character(len=:), allocatable :: buf
+   integer :: u, ios, sz
+   logical :: ex
+   ok = .false.
+   buf = ""
+   inquire(file=name, exist=ex, size=sz)
+   if (.not. ex) return
+   open(newunit=u, file=name, access="stream", form="unformatted", status="old", &
+        action="read", iostat=ios)
+   if (ios /= 0) return
+   if (sz < 0) sz = 0
+   deallocate(buf)
+   allocate(character(len=sz) :: buf)
+   if (sz > 0) read(u, iostat=ios) buf
+   close(u)
+   ok = ios == 0
+end function read_whole_file
+
+subroutine fopen_sub(name, mode, fid, msg)
+   character(len=*), intent(in) :: name
+   character(len=*), intent(in), optional :: mode
+   integer, intent(out) :: fid
+   character(len=:), allocatable, intent(out) :: msg
+   character(len=:), allocatable :: m
+   integer :: k, u, ios
+   logical :: ok
+   fid = -1
+   msg = ""
+   m = "r"
+   if (present(mode)) m = mode
+   m = strrep(strrep(m, "b", ""), "t", "")
+   do k = 1, max_files
+      if (.not. files(k)%is_open) exit
+   end do
+   if (k > max_files) then
+      msg = "too many open files"
+      return
+   end if
+   files(k)%name = name
+   files(k)%pos = 1
+   if (m == "r") then
+      files(k)%buf = read_whole_file(name, ok)
+      if (.not. ok) then
+         msg = "No such file or directory"
+         return
+      end if
+      files(k)%reading = .true.
+   else
+      if (m(1:1) == "a") then
+         open(newunit=u, file=name, access="stream", form="unformatted", status="unknown", &
+              position="append", action="write", iostat=ios)
+      else
+         open(newunit=u, file=name, access="stream", form="unformatted", status="replace", &
+              action="write", iostat=ios)
+      end if
+      if (ios /= 0) then
+         msg = "cannot open file"
+         return
+      end if
+      files(k)%unit = u
+      files(k)%reading = .false.
+   end if
+   files(k)%is_open = .true.
+   fid = k + 2
+end subroutine fopen_sub
+
+integer function fopen(name, mode)
+   character(len=*), intent(in) :: name
+   character(len=*), intent(in), optional :: mode
+   character(len=:), allocatable :: msg
+   call fopen_sub(name, mode, fopen, msg)
+end function fopen
+
+logical function valid_fid(fid)
+   integer, intent(in) :: fid
+   valid_fid = .false.
+   if (fid < 3 .or. fid > max_files + 2) return
+   valid_fid = files(fid - 2)%is_open
+end function valid_fid
+
+subroutine fclose(fid)
+   integer, intent(in) :: fid
+   if (.not. valid_fid(fid)) return
+   associate (f => files(fid - 2))
+      if (.not. f%reading) close(f%unit)
+      f%is_open = .false.
+      f%unit = -1
+      if (allocated(f%buf)) deallocate(f%buf)
+   end associate
+end subroutine fclose
+
+subroutine fclose_all()
+   integer :: k
+   do k = 1, max_files
+      if (files(k)%is_open) call fclose(k + 2)
+   end do
+end subroutine fclose_all
+
+subroutine file_write(fid, s)
+   integer, intent(in) :: fid
+   character(len=*), intent(in) :: s
+   select case (fid)
+   case (1)
+      call put_text(output_unit, s)
+   case (2)
+      call put_text(error_unit, s)
+   case default
+      if (.not. valid_fid(fid)) call error_stop("fprintf: invalid stream number")
+      if (files(fid - 2)%reading) call error_stop("fprintf: file was opened for reading")
+      write(files(fid - 2)%unit) s
+   end select
+end subroutine file_write
+
+function read_line(fid, keep_newline, ok) result(line)
+   integer, intent(in) :: fid
+   logical, intent(in) :: keep_newline
+   logical, intent(out) :: ok
+   character(len=:), allocatable :: line
+   integer :: k, n
+   line = ""
+   ok = .false.
+   if (.not. valid_fid(fid)) call error_stop("fgetl: invalid stream number")
+   associate (f => files(fid - 2))
+      n = len(f%buf)
+      if (f%pos > n) return
+      k = index(f%buf(f%pos:), achar(10))
+      if (k == 0) then
+         line = f%buf(f%pos:)
+         f%pos = n + 1
+      else
+         if (keep_newline) then
+            line = f%buf(f%pos:f%pos + k - 1)
+         else
+            line = f%buf(f%pos:f%pos + k - 2)
+         end if
+         f%pos = f%pos + k
+      end if
+   end associate
+   ok = .true.
+end function read_line
+
+function fgetl(fid, ok) result(line)
+   ! next line without its newline; ok is false at the end of the file (where
+   ! Octave returns -1)
+   integer, intent(in) :: fid
+   logical, intent(out) :: ok
+   character(len=:), allocatable :: line
+   line = read_line(fid, .false., ok)
+end function fgetl
+
+function fgets(fid, ok) result(line)
+   integer, intent(in) :: fid
+   logical, intent(out) :: ok
+   character(len=:), allocatable :: line
+   line = read_line(fid, .true., ok)
+end function fgets
+
+subroutine show_line(name, line, ok)
+   ! display a line read by fgetl/fgets, or -1 at the end of the file
+   character(len=*), intent(in) :: name, line
+   logical, intent(in) :: ok
+   if (ok) then
+      call show_c(name, line)
+   else
+      call show_r0(name, -1.0_dp)
+   end if
+end subroutine show_line
+
+logical function feof(fid)
+   integer, intent(in) :: fid
+   feof = .false.
+   if (.not. valid_fid(fid)) return
+   if (files(fid - 2)%reading) feof = files(fid - 2)%pos > len(files(fid - 2)%buf)
+end function feof
+
+subroutine frewind(fid)
+   integer, intent(in) :: fid
+   if (valid_fid(fid)) files(fid - 2)%pos = 1
+end subroutine frewind
+
+logical function is_space(c)
+   character, intent(in) :: c
+   is_space = c == " " .or. c == achar(9) .or. c == achar(10) .or. c == achar(13) &
+              .or. c == achar(11) .or. c == achar(12)
+end function is_space
+
+subroutine scan_text(text, pos, fmt, nmax, vals)
+   ! a subset of scanf: numeric conversions (%d %i %u %f %g %e, %*... to skip),
+   ! whitespace and literal characters; the format is reused until the input
+   ! stops matching
+   character(len=*), intent(in) :: text, fmt
+   integer, intent(inout) :: pos
+   integer, intent(in) :: nmax
+   real(dp), allocatable, intent(out) :: vals(:)
+   character(len=:), allocatable :: f
+   integer :: n, i, j, start, nv, cycle_start
+   character :: conv
+   logical :: skip, progress
+   real(dp) :: x
+   f = escapes(fmt)
+   n = len(text)
+   allocate(vals(0))
+   nv = 0
+   if (len(f) == 0) return
+   do
+      cycle_start = pos
+      progress = .false.
+      i = 1
+      do while (i <= len(f))
+         if (is_space(f(i:i))) then
+            do while (pos <= n)
+               if (.not. is_space(text(pos:pos))) exit
+               pos = pos + 1
+            end do
+            i = i + 1
+            cycle
+         end if
+         if (f(i:i) /= "%") then
+            if (pos > n) return
+            if (text(pos:pos) /= f(i:i)) return
+            pos = pos + 1
+            i = i + 1
+            cycle
+         end if
+         ! a conversion
+         j = i + 1
+         skip = .false.
+         if (j <= len(f)) then
+            if (f(j:j) == "*") then
+               skip = .true.
+               j = j + 1
+            end if
+         end if
+         do while (j <= len(f))
+            if (index("0123456789lhL", f(j:j)) == 0) exit
+            j = j + 1
+         end do
+         if (j > len(f)) return
+         conv = f(j:j)
+         i = j + 1
+         if (conv == "%") then
+            if (pos > n) return
+            if (text(pos:pos) /= "%") return
+            pos = pos + 1
+            cycle
+         end if
+         if (index("dfgeiuFGE", conv) == 0) &
+            call error_stop("fscanf/sscanf: only numeric conversions are supported")
+         do while (pos <= n)
+            if (.not. is_space(text(pos:pos))) exit
+            pos = pos + 1
+         end do
+         if (pos > n) return
+         start = pos
+         call scan_number(text, pos, index("diu", conv) > 0, x)
+         if (pos == start) return
+         progress = .true.
+         if (.not. skip) then
+            vals = [vals, x]
+            nv = nv + 1
+            if (nmax >= 0 .and. nv >= nmax) return
+         end if
+      end do
+      if (.not. progress .or. pos == cycle_start .or. pos > n) return
+   end do
+end subroutine scan_text
+
+subroutine scan_number(text, pos, int_only, x)
+   ! read a number at text(pos:); pos is unchanged when there is none
+   character(len=*), intent(in) :: text
+   integer, intent(inout) :: pos
+   logical, intent(in) :: int_only
+   real(dp), intent(out) :: x
+   integer :: p, n, ios, digits0
+   logical :: any_digit
+   n = len(text)
+   p = pos
+   x = 0
+   if (p <= n) then
+      if (text(p:p) == "+" .or. text(p:p) == "-") p = p + 1
+   end if
+   if (.not. int_only .and. p + 2 <= n) then
+      if (lower(text(p:p+2)) == "inf" .or. lower(text(p:p+2)) == "nan") then
+         if (lower(text(p:p+2)) == "nan") then
+            x = nan
+         else
+            x = inf
+            if (text(pos:pos) == "-") x = -inf
+         end if
+         pos = p + 3
+         return
+      end if
+   end if
+   any_digit = .false.
+   digits0 = p
+   do while (p <= n)
+      if (index("0123456789", text(p:p)) == 0) exit
+      p = p + 1
+      any_digit = .true.
+   end do
+   if (.not. int_only .and. p <= n) then
+      if (text(p:p) == ".") then
+         p = p + 1
+         do while (p <= n)
+            if (index("0123456789", text(p:p)) == 0) exit
+            p = p + 1
+            any_digit = .true.
+         end do
+      end if
+   end if
+   if (.not. any_digit) return
+   if (.not. int_only .and. p <= n) then
+      if (text(p:p) == "e" .or. text(p:p) == "E" .or. text(p:p) == "d" .or. text(p:p) == "D") then
+         block
+            integer :: q
+            q = p + 1
+            if (q <= n) then
+               if (text(q:q) == "+" .or. text(q:q) == "-") q = q + 1
+            end if
+            if (q <= n) then
+               if (index("0123456789", text(q:q)) > 0) then
+                  p = q
+                  do while (p <= n)
+                     if (index("0123456789", text(p:p)) == 0) exit
+                     p = p + 1
+                  end do
+               end if
+            end if
+         end block
+      end if
+   end if
+   read(text(pos:p-1), *, iostat=ios) x
+   if (ios == 0) pos = p
+end subroutine scan_number
+
+function fscanf(fid, fmt, nmax) result(v)
+   integer, intent(in) :: fid
+   character(len=*), intent(in) :: fmt
+   integer, intent(in), optional :: nmax
+   real(dp), allocatable :: v(:)
+   integer :: m
+   m = -1
+   if (present(nmax)) m = nmax
+   if (.not. valid_fid(fid)) call error_stop("fscanf: invalid stream number")
+   associate (f => files(fid - 2))
+      call scan_text(f%buf, f%pos, fmt, m, v)
+   end associate
+end function fscanf
+
+function sscanf(text, fmt, nmax) result(v)
+   character(len=*), intent(in) :: text, fmt
+   integer, intent(in), optional :: nmax
+   real(dp), allocatable :: v(:)
+   integer :: m, pos
+   m = -1
+   if (present(nmax)) m = nmax
+   pos = 1
+   call scan_text(text, pos, fmt, m, v)
+end function sscanf
+
+subroutine split_lines(buf, lines, nl)
+   ! line start/end positions (CR before LF removed)
+   character(len=*), intent(in) :: buf
+   integer, allocatable, intent(out) :: lines(:,:)
+   integer, intent(out) :: nl
+   integer :: i, start, e
+   allocate(lines(2, max(1, count([(buf(i:i) == achar(10), i = 1, len(buf))]) + 1)))
+   nl = 0
+   start = 1
+   do i = 1, len(buf) + 1
+      if (i > len(buf)) then
+         if (start > len(buf)) exit
+      else if (buf(i:i) /= achar(10)) then
+         cycle
+      end if
+      e = i - 1
+      if (e >= start) then
+         if (buf(e:e) == achar(13)) e = e - 1
+      end if
+      nl = nl + 1
+      lines(:, nl) = [start, e]
+      start = i + 1
+   end do
+end subroutine split_lines
+
+function load_matrix(name) result(a)
+   ! numeric text file: one row per line, numbers separated by blanks or commas;
+   ! blank lines and lines starting with % or # are skipped
+   character(len=*), intent(in) :: name
+   real(dp), allocatable :: a(:,:)
+   character(len=:), allocatable :: buf, line
+   integer, allocatable :: lines(:,:)
+   real(dp), allocatable :: row(:), all_vals(:)
+   integer :: nl, k, nrows, ncols, pos
+   logical :: ok
+   buf = read_whole_file(name, ok)
+   if (.not. ok) call error_stop("load: unable to find file " // name)
+   call split_lines(buf, lines, nl)
+   allocate(all_vals(0))
+   nrows = 0
+   ncols = -1
+   do k = 1, nl
+      line = trim(adjustl(buf(lines(1, k):lines(2, k))))
+      if (len(line) == 0) cycle
+      if (line(1:1) == "%" .or. line(1:1) == "#") cycle
+      pos = 1
+      call scan_text(strrep(line, ",", " "), pos, "%f", -1, row)
+      if (ncols < 0) ncols = size(row)
+      if (size(row) /= ncols) call error_stop("load: " // name // ": rows have different lengths")
+      all_vals = [all_vals, row]
+      nrows = nrows + 1
+   end do
+   if (ncols < 0) ncols = 0
+   a = transpose(reshape(all_vals, [ncols, nrows]))
+end function load_matrix
+
+function dlmread(name, delim) result(a)
+   ! delimited numeric file; empty fields are 0 and short rows are padded with 0
+   character(len=*), intent(in) :: name
+   character(len=*), intent(in), optional :: delim
+   real(dp), allocatable :: a(:,:)
+   character(len=:), allocatable :: buf, line, d, field
+   integer, allocatable :: lines(:,:)
+   type(oarg_t), allocatable :: rows(:)
+   integer :: nl, k, i, start, ncols, pos
+   real(dp) :: x
+   logical :: ok
+   buf = read_whole_file(name, ok)
+   if (.not. ok) call error_stop("dlmread: unable to open file " // name)
+   call split_lines(buf, lines, nl)
+   allocate(rows(nl))
+   ncols = 0
+   do k = 1, nl
+      line = buf(lines(1, k):lines(2, k))
+      allocate(rows(k)%v(0))
+      if (present(delim)) then
+         d = escapes(delim)
+      else if (index(line, ",") > 0) then
+         d = ","
+      else if (index(line, achar(9)) > 0) then
+         d = achar(9)
+      else
+         d = " "
+      end if
+      if (d == " ") then
+         pos = 1
+         call scan_text(line, pos, "%f", -1, rows(k)%v)
+      else
+         start = 1
+         do
+            i = index(line(start:), d)
+            if (i == 0) then
+               field = line(start:)
+            else
+               field = line(start:start + i - 2)
+            end if
+            field = trim(adjustl(field))
+            x = 0
+            if (len(field) > 0) then
+               pos = 1
+               call scan_number(field, pos, .false., x)
+            end if
+            rows(k)%v = [rows(k)%v, x]
+            if (i == 0) exit
+            start = start + i + len(d) - 1
+         end do
+      end if
+      ncols = max(ncols, size(rows(k)%v))
+   end do
+   allocate(a(nl, ncols))
+   a = 0
+   do k = 1, nl
+      a(k, 1:size(rows(k)%v)) = rows(k)%v
+   end do
+end function dlmread
+
+function csvread(name) result(a)
+   character(len=*), intent(in) :: name
+   real(dp), allocatable :: a(:,:)
+   a = dlmread(name, ",")
+end function csvread
+
+subroutine write_text_file(name, text)
+   character(len=*), intent(in) :: name, text
+   integer :: u, ios
+   open(newunit=u, file=name, access="stream", form="unformatted", status="replace", &
+        action="write", iostat=ios)
+   if (ios /= 0) call error_stop("unable to open file " // name // " for writing")
+   write(u) text
+   close(u)
+end subroutine write_text_file
+
+subroutine dlmwrite_2(name, a, delim)
+   ! values with %.16g, like Octave; Windows line endings on Windows
+   character(len=*), intent(in) :: name
+   real(dp), intent(in) :: a(:,:)
+   character(len=*), intent(in), optional :: delim
+   character(len=:), allocatable :: text, d, eol
+   integer :: i, j
+   d = ","
+   if (present(delim)) d = escapes(delim)
+   eol = achar(10)
+   if (on_windows()) eol = achar(13) // achar(10)
+   text = ""
+   do i = 1, size(a, 1)
+      do j = 1, size(a, 2)
+         if (j > 1) text = text // d
+         text = text // fmt_g(a(i, j), 16, .false.)
+      end do
+      text = text // eol
+   end do
+   call write_text_file(name, text)
+end subroutine dlmwrite_2
+
+subroutine dlmwrite_1(name, a, delim)
+   character(len=*), intent(in) :: name
+   real(dp), intent(in) :: a(:)
+   character(len=*), intent(in), optional :: delim
+   call dlmwrite_2(name, reshape(a, [1, size(a)]), delim)
+end subroutine dlmwrite_1
+
+subroutine csvwrite_2(name, a)
+   character(len=*), intent(in) :: name
+   real(dp), intent(in) :: a(:,:)
+   call dlmwrite_2(name, a, ",")
+end subroutine csvwrite_2
+
+subroutine csvwrite_1(name, a)
+   character(len=*), intent(in) :: name
+   real(dp), intent(in) :: a(:)
+   call dlmwrite_2(name, reshape(a, [1, size(a)]), ",")
+end subroutine csvwrite_1
+
+subroutine save_ascii_2(name, a)
+   ! save -ascii: " %.8e" for each value, one row per line
+   character(len=*), intent(in) :: name
+   real(dp), intent(in) :: a(:,:)
+   character(len=:), allocatable :: text
+   integer :: i, j
+   text = ""
+   do i = 1, size(a, 1)
+      do j = 1, size(a, 2)
+         text = text // " " // fmt_exp(a(i, j), 8)
+      end do
+      text = text // achar(10)
+   end do
+   call write_text_file(name, text)
+end subroutine save_ascii_2
+
+subroutine save_ascii_1(name, a)
+   character(len=*), intent(in) :: name
+   real(dp), intent(in) :: a(:)
+   call save_ascii_2(name, reshape(a, [1, size(a)]))
+end subroutine save_ascii_1
+
+subroutine save_ascii_0(name, a)
+   character(len=*), intent(in) :: name
+   real(dp), intent(in) :: a
+   call save_ascii_2(name, reshape([a], [1, 1]))
+end subroutine save_ascii_0
+
+function fill_matrix(v, m, n) result(a)
+   ! values in column order into an m-row matrix (n columns, or as many as
+   ! needed), padded with zeros, as fscanf(fid, fmt, [m n]) does
+   real(dp), intent(in) :: v(:)
+   integer, intent(in) :: m
+   integer, intent(in), optional :: n
+   real(dp), allocatable :: a(:,:)
+   integer :: nc
+   if (present(n)) then
+      nc = n
+   else
+      nc = (size(v) + m - 1) / max(m, 1)
+   end if
+   allocate(a(m, nc))
+   a = 0
+   a = reshape(v(1:min(size(v), m*nc)), [m, nc], pad=[0.0_dp])
+end function fill_matrix
+
+integer function exist_file(name)
+   character(len=*), intent(in) :: name
+   logical :: ex
+   inquire(file=name, exist=ex)
+   exist_file = merge(2, 0, ex)
+end function exist_file
+
+subroutine delete_file(name)
+   character(len=*), intent(in) :: name
+   integer :: u, ios
+   open(newunit=u, file=name, status="old", iostat=ios)
+   if (ios == 0) close(u, status="delete")
+end subroutine delete_file
+
+function fileread(name) result(text)
+   character(len=*), intent(in) :: name
+   character(len=:), allocatable :: text
+   logical :: ok
+   text = read_whole_file(name, ok)
+   if (.not. ok) call error_stop("fileread: cannot open file " // name)
+end function fileread
 
 ! ====================================================================== timing
 subroutine tic()

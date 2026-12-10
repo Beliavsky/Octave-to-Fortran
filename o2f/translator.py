@@ -127,6 +127,7 @@ class Scope:
         self.persistents: dict[str, object] = {}   # name -> initial literal (or None)
         self.varargin_count = 0
         self.varargin_cell = None     # element type when varargin is packed into a cell
+        self.line_vars: dict[str, str] = {}   # fgetl/fgets variable -> its "line was read" flag
         self.nargin: int = 0
         self.nargout: int = 0
         self.uses_ans = False
@@ -164,8 +165,28 @@ class Scope:
         return name
 
 
+def load_target(st):
+    """Variable created by "load file.txt" or load('file.txt') without an output."""
+    from pathlib import PurePath
+    fname = None
+    if isinstance(st, A.Command) and st.words[0] == "load":
+        files = [w for w in st.words[1:] if not w.startswith("-")]
+        fname = files[0].strip("'\"") if files else None
+    elif isinstance(st, A.ExprStmt) and isinstance(st.expr, A.Index) \
+            and isinstance(st.expr.base, A.Id) and st.expr.base.name == "load" \
+            and st.expr.args and isinstance(st.expr.args[0], A.Str):
+        fname = st.expr.args[0].value
+    if fname is None:
+        return None
+    stem = re.sub(r"\W", "_", PurePath(fname).stem)
+    return stem if stem and stem[0].isalpha() else "x" + stem
+
+
 def collect_assigned(stmts: list, out: set):
     for st in stmts:
+        lt = load_target(st)
+        if lt:
+            out.add(lt)
         if isinstance(st, A.Assign):
             for tg in st.targets:
                 b = tg
@@ -535,6 +556,49 @@ class Translator:
             sc.assigned.add(n)
             sc.reserve(self.persistent_flag(n))
 
+    def load_statement(self, fname: str, st):
+        if fname.lower().endswith(".mat"):
+            raise TranslateError("loading .mat files is not supported (use a text file)")
+        var = load_target(st)
+        self.assign_whole(var, A.Index(base=A.Id(name="load"), args=[A.Str(value=fname)]),
+                          st.line)
+
+    def save_statement(self, words: list):
+        opts = [x for x in words if x.startswith("-")]
+        rest = [x for x in words if not x.startswith("-")]
+        if "-ascii" not in opts:
+            raise TranslateError("only 'save -ascii FILE VAR' is supported")
+        if len(rest) != 2:
+            raise TranslateError("save -ascii is supported with one file and one variable")
+        fname, var = rest
+        x = self.var_ex(var)
+        if not x.t.known:
+            return
+        x = self.to_real(self.to_num(x))
+        code = f"col_mat({x.code})" if x.t.rank == 1 and x.t.orient == "col" else x.code
+        self.emit(f"call save_ascii({fortran_string(fname)}, {code})")
+
+    def line_flag(self, name: str) -> str:
+        """Logical variable recording that fgetl/fgets into ``name`` read a line."""
+        sc = self.scope
+        flag = sc.line_vars.get(name)
+        if flag is None:
+            base = sc.fname(name).rstrip("_") + "_ok"
+            flag = base
+            k = 2
+            while flag.lower() in sc.taken:
+                flag = f"{base}{k}"
+                k += 1
+            sc.taken.add(flag.lower())
+            sc.temps[flag] = BOOL
+            sc.line_vars[name] = flag
+        return flag
+
+    def is_line_var(self, node) -> Optional[str]:
+        if isinstance(node, A.Id) and node.name in self.scope.line_vars:
+            return self.scope.line_vars[node.name]
+        return None
+
     def persistent_flag(self, name: str) -> str:
         """Name of the flag recording that persistent variable ``name`` was set."""
         return self.scope.fname(name).rstrip("_") + "_set"
@@ -552,6 +616,15 @@ class Translator:
         if cmd == "disp":
             self.emit(f"call disp({fortran_string(' '.join(w[1:]))})")
             return
+        if cmd == "load":
+            files = [x for x in w[1:] if not x.startswith("-")]
+            if not files:
+                raise TranslateError("load needs a file name")
+            self.load_statement(files[0].strip("'\""), st)
+            return
+        if cmd == "save":
+            self.save_statement([x.strip("'\"") for x in w[1:]])
+            return
         self.emit(f"! {' '.join(w)}")
 
     # ------------------------------------------------------------ expression statements
@@ -566,6 +639,9 @@ class Translator:
             name, args = e.base.name, e.args
         elif isinstance(e, A.Id):
             name = e.name
+        if name == "load" and load_target(st) and self.lookup_var("load")[0] is None:
+            self.load_statement(args[0].value, st)
+            return
         if name is not None and self.lookup_var(name)[0] is None:
             if name in self.functions:
                 f = self.functions[name]
@@ -621,6 +697,9 @@ class Translator:
 
     def emit_show(self, name: str, ex: Ex, is_range: bool = False):
         if not ex.t.known or ex.t.base == "func":
+            return
+        if name in self.scope.line_vars and ex.t.base == "char":
+            self.emit(f'call show_line("{name}", {ex.code}, {self.scope.line_vars[name]})')
             return
         col = ", col=.true." if ex.t.rank == 1 and ex.t.orient == "col" else ""
         if (is_range or name in self.scope.range_vars) and ex.t.base == "real" and ex.t.rank == 1:
@@ -699,6 +778,16 @@ class Translator:
         if isinstance(rhs, (A.AnonFunc, A.FuncHandle)):
             uid = self.register_handle(rhs)
             self.set_var(scope, name, T("func", target=uid), line)
+            return
+        if isinstance(rhs, A.Index) and isinstance(rhs.base, A.Id) \
+                and rhs.base.name in ("fgetl", "fgets") and self.lookup_var(rhs.base.name)[0] is None:
+            if len(rhs.args) != 1:
+                raise TranslateError(f"{rhs.base.name} with a length argument is not supported")
+            fid = self.to_int(self.expr(rhs.args[0]))
+            self.set_var(scope, name, CHAR, line)
+            flag = self.line_flag(name)
+            self.flush_pre()
+            self.emit(f"{scope.fname(name)} = {rhs.base.name}({fid.code}, {flag})")
             return
         if isinstance(rhs, A.Matrix) and not rhs.rows:
             # x = []
@@ -1667,6 +1756,12 @@ class Translator:
                 return Ex(f"{paren(lb, P_AND)} .and. {paren(rb, P_AND + 1)}", self.shape_of(st, "bool"), P_AND)
             return Ex(f"{paren(lb, P_OR)} .or. {paren(rb, P_OR + 1)}", self.shape_of(st, "bool"), P_OR)
         if op in ("==", "~=", "<", "<=", ">", ">="):
+            for a, b in ((e.left, e.right), (e.right, e.left)):
+                flag = self.is_line_var(a)
+                if flag and op in ("==", "~=") and not isinstance(b, A.Str):
+                    # fgetl returned -1 at the end of the file
+                    return Ex(f".not. {flag}" if op == "==" else flag, BOOL,
+                              P_NOT if op == "==" else P_ATOM)
             return self.compare(op, l, r)
         if l.t.base == "char" or r.t.base == "char":
             raise TranslateError(f"operator '{op}' on character data is not supported")

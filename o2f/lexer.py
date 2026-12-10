@@ -35,7 +35,7 @@ COMMAND_WORDS = {
     "format", "clc", "clear", "close", "hold", "more", "pkg", "warning",
     "figure", "graphics_toolkit", "clearvars", "disp", "echo", "diary",
     "page_screen_output", "page_output_immediately", "grid", "axis",
-    "drawnow", "beep",
+    "drawnow", "beep", "load", "save",
 }
 
 OPERATORS = [

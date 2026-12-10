@@ -205,6 +205,28 @@ isn't known at translation time.  Write `sqrt(complex(x, 0))` when a complex res
 wanted.  Results that depend on round-off (the order of complex roots, last digits of
 `fft`) can differ from Octave's LAPACK/FFTW results.
 
+## File input and output
+
+* `fopen` (modes `r`, `w`, `a`; returns -1 on failure; `[fid, msg] = fopen(...)`), `fclose`
+  (also `fclose('all')`), `fprintf(fid, ...)`, `fputs`, `fgetl`, `fgets`, `feof`, `frewind`.
+  File ids 1 and 2 are standard output and standard error.
+* `fscanf` and `sscanf` with numeric conversions (`%d %f %g %e`, `%*f` to skip, literal
+  separators).  The format is reused until the input stops matching, as in Octave, and the
+  size argument works (`[m Inf]`, `[m n]`, a count).
+* `load` and `save -ascii` for numeric text files, in function or command syntax
+  (`load data.txt` creates `data`); `dlmread`, `csvread`, `dlmwrite`, `csvwrite`;
+  `fileread`, `exist`, `delete`.
+
+`fgetl` returns -1 at the end of a file.  The translator gives each variable assigned
+from `fgetl`/`fgets` a logical flag, so the usual loops translate directly:
+`while ischar(line)` becomes `do while (line_ok)` and `if line == -1` becomes
+`if (.not. line_ok)`.  Files written by `fprintf`, `dlmwrite`, `csvwrite` and
+`save -ascii` are byte-for-byte the same as Octave's, including CRLF line endings for
+`dlmwrite`/`csvwrite` on Windows.
+
+Not supported: `.mat` files, `textscan`, `%s`/`%c` conversions in `fscanf`, `fread`/`fwrite`,
+`fseek`/`ftell`, and reading from standard input.
+
 ## Mapping of Octave to Fortran
 
 | Octave | Fortran |

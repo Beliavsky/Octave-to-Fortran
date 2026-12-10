@@ -1,0 +1,23 @@
+D =
+
+    1.0000   20.5000    3.0000
+    2.0000   21.2500    4.0000
+    3.0000   19.7500    5.0000
+
+column means: 2         20.5            4
+header = # id temperature count
+weighted total 245.25
+count total 12
+M =
+
+    1.0000   20.5000    3.0000
+    2.0000   21.2500    4.0000
+    3.0000   19.7500    5.0000
+
+xfileio_vals =
+
+   20.500   21.250   19.750
+
+file exists: 2
+after delete: 0
+f = -1

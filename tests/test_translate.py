@@ -224,10 +224,56 @@ def test_complex_needs_explicit_real_part():
     assert "complex" in str(exc.value)
 
 
+def test_file_writing():
+    code = tr("fid = fopen('out.txt', 'w');\nfprintf(fid, '%d\\n', 5);\nfputs(fid, 'x');\n"
+              "fclose(fid);\nfprintf(2, 'warning\\n');\ndlmwrite('m.txt', [1 2; 3 4]);")
+    assert 'fid = fopen("out.txt", "w")' in code
+    assert 'call fprintf("%d\\n", [oarg(5)], fid=fid)' in code
+    assert 'call fputs("x", fid=fid)' in code
+    assert "call fclose(fid)" in code
+    assert 'call fprintf("warning\\n", fid=2)' in code
+    assert 'call dlmwrite("m.txt", real(reshape(' in code
+
+
+def test_fgetl_loops_use_a_flag():
+    code = tr("fid = fopen('in.txt');\nline = fgetl(fid);\nwhile ischar(line)\n"
+              "  disp(line)\n  line = fgetl(fid);\nend\nfclose(fid);")
+    assert "line = fgetl(fid, line_ok)" in code
+    assert "do while (line_ok)" in code
+    code = tr("fid = fopen('in.txt');\nwhile true\n s = fgetl(fid);\n if s == -1, break; end\n"
+              " disp(s)\nend")
+    assert "if (.not. s_ok) then" in code
+
+
+def test_reading_numbers():
+    code = tr("A = load('a.txt');\nB = dlmread('b.csv', ';');\nC = csvread('c.csv');\n"
+              "v = sscanf('1 2', '%d');\nfid = fopen('d.txt');\nM = fscanf(fid, '%f', [2 Inf]);\n"
+              "disp(A); disp(B); disp(C); disp(v); disp(M)")
+    assert 'A = load_matrix("a.txt")' in code
+    assert 'B = dlmread("b.csv", ";")' in code
+    assert 'C = csvread("c.csv")' in code
+    assert 'v = sscanf("1 2", "%d")' in code
+    assert 'M = fill_matrix(fscanf(fid, "%f"), 2)' in code
+
+
+def test_load_and_save_command_syntax():
+    code = tr("x = [1 2 3];\nsave -ascii vals.txt x\nload vals.txt\ndisp(vals)")
+    assert 'call save_ascii("vals.txt", real(x, dp))' in code
+    assert 'vals = load_matrix("vals.txt")' in code
+
+
+def test_exist():
+    code = tr("x = 1;\na = exist('x');\nb = exist('f.txt', 'file');\ndisp(a + b)")
+    assert "a = 1" in code
+    assert 'b = exist_file("f.txt")' in code
+
+
 @pytest.mark.parametrize("src, msg", [
     ("c = {1, 'a'};\nx = c{1};", "different types"),
     ("s.a = 1;\ns = 'abc';", "struct"),
     ("y = no_such_function(1);", "unsupported function"),
+    ("load data.mat", ".mat"),
+    ("fid = fopen('a.txt');\nc = fscanf(fid, '%s');", "numeric conversions"),
     ("x = 1;\nx = 'abc';", "character"),
 ])
 def test_errors(src, msg):

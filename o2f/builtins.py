@@ -42,7 +42,8 @@ BOOL_RESULT = {"isnan", "isinf", "isfinite", "isprime"}
 
 STATEMENT_BUILTINS = {
     "disp", "display", "fprintf", "printf", "puts", "fputs", "fdisp", "error", "warning", "tic",
-    "rng", "format", "fflush", "assert", "input", "keyboard", "beep",
+    "rng", "format", "fflush", "assert", "input", "keyboard", "beep", "fclose", "frewind",
+    "dlmwrite", "csvwrite", "save", "delete",
 }
 
 
@@ -122,11 +123,23 @@ def statement_builtin(self, name: str, args: list, printed: bool):
         unit = ""
         if name in ("fprintf", "fputs") and args:
             first = args[0]
-            if isinstance(first, A.Num) or (isinstance(first, A.Id) and first.name in ("stdout", "stderr")):
-                fid = first.text if isinstance(first, A.Num) else ("1" if first.name == "stdout" else "2")
+            if isinstance(first, A.Id) and first.name in ("stdout", "stderr") \
+                    and self.lookup_var(first.name)[0] is None:
+                fid = "1" if first.name == "stdout" else "2"
                 args = args[1:]
-                if fid == "2":
-                    unit = ", unit=error_unit"
+            elif isinstance(first, A.Str):
+                fid = "1"
+            else:
+                fx = self.expr(first)
+                if not fx.t.known:
+                    return
+                if fx.t.base == "char":
+                    fid = "1"
+                else:
+                    fid = self.to_int(fx).code
+                    args = args[1:]
+            if fid != "1":
+                unit = f", fid={fid}"
         if not args:
             return
         if name in ("puts", "fputs"):
@@ -229,6 +242,46 @@ def statement_builtin(self, name: str, args: list, printed: bool):
         raise TranslateError(f"{name} (interactive input) is not supported")
     if name == "fflush":
         self.emit("flush(output_unit)")
+        return
+    if name in ("fclose", "frewind"):
+        if not args:
+            raise TranslateError(f"{name} needs a file id")
+        if name == "fclose" and _is_str(args[0]) and args[0].value == "all":
+            self.emit("call fclose_all()")
+            return
+        fid = self.to_int(self.expr(args[0]))
+        self.flush_pre()
+        self.emit(f"call {name}({fid.code})")
+        return
+    if name in ("dlmwrite", "csvwrite"):
+        if len(args) < 2:
+            raise TranslateError(f"{name} needs a file name and a matrix")
+        fname = self.expr(args[0])
+        x = self.expr(args[1])
+        if not (fname.t.known and x.t.known):
+            return
+        x = self.to_real(self.to_num(x))
+        code = f"col_mat({x.code})" if x.t.rank == 1 and x.t.orient == "col" else x.code
+        if x.t.rank == 0:
+            code = f"[{x.code}]"
+        extra = ""
+        if name == "dlmwrite" and len(args) > 2:
+            if not _is_str(args[2]) or len(args) > 3:
+                raise TranslateError("dlmwrite is supported with a delimiter argument only")
+            from .translator import fortran_string
+            extra = f", {fortran_string(args[2].value)}"
+        self.flush_pre()
+        self.emit(f"call {name}({fname.code}, {code}{extra})")
+        return
+    if name == "save":
+        if not all(_is_str(a) for a in args):
+            raise TranslateError("save needs literal arguments")
+        self.save_statement([a.value for a in args])
+        return
+    if name == "delete":
+        f = self.expr(args[0])
+        self.flush_pre()
+        self.emit(f"call delete_file({f.code})")
         return
     if name in NOOP_FUNCS:
         self.emit(f"! {name}(...) omitted")
@@ -387,6 +440,105 @@ def _complex_builtin(self, name, args):
     return None
 
 
+def _io_builtin(self, name, args):
+    """File input/output functions used as values; None when ``name`` is not one."""
+    from .translator import Ex, unknown, fortran_string
+    if name == "class" and len(args) == 1:
+        flag = self.is_line_var(args[0])
+        if flag is not None:
+            return Ex(f'trim(merge("char  ", "double", {flag}))', CHAR)
+        x = self.expr(args[0])
+        if not x.t.known:
+            return unknown()
+        cls = {"int": "double", "real": "double", "complex": "double", "bool": "logical",
+               "char": "char", "cell": "cell", "struct": "struct", "func": "function_handle",
+               "empty": "double"}[x.t.base]
+        return Ex(fortran_string(cls), CHAR)
+    if name not in ("fopen", "fclose", "feof", "fscanf", "sscanf", "load", "dlmread", "csvread",
+                    "exist", "fileread", "fgetl", "fgets", "ischar", "isnumeric"):
+        return None
+    if name in ("ischar", "isnumeric") and len(args) == 1:
+        flag = self.is_line_var(args[0])
+        if flag is None:
+            return None
+        return Ex(flag if name == "ischar" else f".not. {flag}", BOOL, 10 if name == "ischar" else 3)
+    if name in ("ischar", "isnumeric"):
+        return None
+    if name == "exist":
+        a = args[0]
+        kind = args[1].value if len(args) > 1 and _is_str(args[1]) else ""
+        if _is_str(a) and kind in ("", "var"):
+            if self.lookup_var(a.value)[0] is not None:
+                return Ex("1", INT)
+            if kind == "var":
+                return Ex("0", INT)
+            if a.value in self.functions:
+                return Ex("2", INT)
+        if kind == "builtin":
+            return Ex("5", INT)
+        x = self.expr(a)
+        if not x.t.known:
+            return unknown()
+        return Ex(f"exist_file({x.code})", INT)
+    exs = [self.expr(a) for a in args]
+    if any(not x.t.known for x in exs):
+        return unknown()
+    if name == "fopen":
+        if not exs or exs[0].t.base != "char":
+            raise TranslateError("fopen needs a file name")
+        mode = f", {exs[1].code}" if len(exs) > 1 else ""
+        if len(exs) > 2:
+            raise TranslateError("fopen with an architecture or encoding is not supported")
+        return Ex(f"fopen({exs[0].code}{mode})", INT)
+    if name == "fclose":
+        if _is_str(args[0]) and args[0].value == "all":
+            self.pre.append("call fclose_all()")
+        else:
+            self.pre.append(f"call fclose({self.to_int(exs[0]).code})")
+        return Ex("0", INT)
+    if name == "feof":
+        return Ex(f"feof({self.to_int(exs[0]).code})", BOOL)
+    if name in ("fgetl", "fgets"):
+        # used inside an expression: the end-of-file flag goes to a temporary
+        flag = self.temp_for(BOOL)
+        return Ex(f"{name}({self.to_int(exs[0]).code}, {flag})", CHAR)
+    if name == "fileread":
+        return Ex(f"fileread({exs[0].code})", CHAR)
+    if name in ("fscanf", "sscanf"):
+        if len(exs) < 2 or exs[1].t.base != "char":
+            raise TranslateError(f"{name} needs a format string")
+        if _is_str(args[1]) and any(c in args[1].value for c in ("%s", "%c", "%[")):
+            raise TranslateError(f"{name}: only numeric conversions are supported")
+        src = self.to_int(exs[0]).code if name == "fscanf" else exs[0].code
+        call = f"{name}({src}, {exs[1].code}"
+        if len(args) == 2:
+            return Ex(call + ")", vec("real", "col"))
+        size = args[2]
+        if isinstance(size, A.Matrix) and len(size.rows) == 1 and len(size.rows[0]) == 2:
+            m = self.to_int(self.expr(size.rows[0][0])).code
+            nn = size.rows[0][1]
+            if isinstance(nn, A.Id) and nn.name in ("Inf", "inf"):
+                return Ex(f"fill_matrix({call}), {m})", mat("real"))
+            n = self.to_int(self.expr(nn)).code
+            return Ex(f"fill_matrix({call}, {m}*{n}), {m}, {n})", mat("real"))
+        n = self.expr(size)
+        if isinstance(size, A.Id) and size.name in ("Inf", "inf"):
+            return Ex(call + ")", vec("real", "col"))
+        return Ex(f"{call}, {self.to_int(n).code})", vec("real", "col"))
+    if name == "load":
+        if _is_str(args[0]) and args[0].value.lower().endswith(".mat"):
+            raise TranslateError("loading .mat files is not supported (use a text file)")
+        return Ex(f"load_matrix({exs[0].code})", mat("real"))
+    if name in ("dlmread", "csvread"):
+        if name == "dlmread" and len(exs) > 2:
+            raise TranslateError("dlmread with a range or offsets is not supported")
+        extra = f", {exs[1].code}" if name == "dlmread" and len(exs) > 1 else ""
+        if name == "csvread" and len(exs) > 1:
+            raise TranslateError("csvread with offsets is not supported")
+        return Ex(f"{name}({exs[0].code}{extra})", mat("real"))
+    return None
+
+
 def _need(exs):
     return all(x.t.known for x in exs)
 
@@ -402,6 +554,9 @@ def builtin(self, name: str, args: list):
     cx = _complex_builtin(self, name, args)
     if cx is not None:
         return cx
+    io = _io_builtin(self, name, args)
+    if io is not None:
+        return io
     if name in ("numel", "length", "isempty") and nargs == 1 and isinstance(args[0], A.Id) \
             and args[0].name == "varargin" and self.scope.kind == "func" \
             and self.lookup_var("varargin")[0] is None:
@@ -1152,6 +1307,12 @@ def builtin_multi(self, name: str, args: list, nout: int):
                           _ex(f"spread({y.code}, 2, size({x.code}))", mat("real"))])
     if name == "find" and nout == 2:
         raise TranslateError("[r, c] = find(A) is not supported")
+    if name == "fopen":
+        fx = [self.expr(a) for a in args]
+        if any(not x.t.known for x in fx):
+            return ("exprs", [unknown()] * nout)
+        mode = [fx[1].code] if len(fx) > 1 else ['"r"']
+        return ("call", "fopen_sub", [fx[0].code] + mode, [INT, CHAR])
     if name == "deal":
         if len(exs) == 1:
             return ("exprs", [exs[0]] * nout)
