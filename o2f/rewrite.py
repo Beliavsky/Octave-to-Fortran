@@ -54,6 +54,27 @@ ALIASES: dict = {}     # new variable name -> Octave name (for display)
 
 
 def split_handle_vars(body: list, protected=()) -> None:
+    # a handle assigned whole at its first mention inside a loop body, and not used
+    # after the loop: the loop gets its own variable
+    used0 = {n.name for n in _walk(body) if isinstance(n, A.Id)}
+    for k, st in enumerate(body):
+        if not isinstance(st, (A.For, A.While)):
+            continue
+        names = {s2.targets[0].name for s2 in _walk(st.body) if isinstance(s2, A.Assign)
+                 and len(s2.targets) == 1 and isinstance(s2.targets[0], A.Id) and _is_handle(s2.expr)}
+        for name in names:
+            if name in protected or not _first_use_is_whole_assign(st.body, name):
+                continue
+            if any(isinstance(n, A.Id) and n.name == name for n in _walk(body[k + 1:])):
+                continue
+            if not any(isinstance(n, A.Id) and n.name == name for n in _walk(body[:k])):
+                continue          # only the loop uses it: nothing to keep apart
+            new = f"{name}_loop"
+            while new in used0:
+                new += "_"
+            used0.add(new)
+            ALIASES[new] = name
+            _rename(st.body, name, new)
     top = {}
     for st in body:
         if isinstance(st, A.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], A.Id) \
@@ -122,17 +143,161 @@ def drop_loop_var_inits(body: list, protected=()) -> None:
         body[:] = rest
 
 
+def spline_pp_rewrite(body: list) -> None:
+    """pp = spline(x, y) ... ppval(pp, z): the second becomes spline(x, y, z), and the
+    first is dropped when pp has no other use."""
+    import copy
+    for k, st in enumerate(list(body)):
+        if not (isinstance(st, A.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], A.Id)
+                and isinstance(st.expr, A.Index) and isinstance(st.expr.base, A.Id)
+                and st.expr.base.name == "spline" and len(st.expr.args) == 2):
+            continue
+        name = st.targets[0].name
+        rest = body[body.index(st) + 1:]
+        other = False
+        for n in _walk(rest):
+            if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name == "ppval" \
+                    and len(n.args) == 2 and isinstance(n.args[0], A.Id) and n.args[0].name == name:
+                n.base = A.Id("spline", n.line)
+                n.args = [copy.deepcopy(st.expr.args[0]), copy.deepcopy(st.expr.args[1]), n.args[1]]
+        for n in _walk(rest):
+            if isinstance(n, A.Id) and n.name == name:
+                other = True
+        if not other:
+            body.remove(st)
+
+
+EXPENSIVE_FOR_PLOTS = {"delaunay", "delaunayn", "convhull", "convhulln", "voronoi", "hsv2rgb", "interp1"}
+
+
+def drop_plot_only_values(body: list) -> None:
+    """x = delaunay(...) (and the like) whose x is used only as an argument of
+    graphics calls, which are not translated: drop the computation."""
+    from .translator import NOOP_FUNCS
+    for st in list(body):
+        if not (isinstance(st, A.Assign) and len(st.targets) == 1
+                and isinstance(st.targets[0], A.Id) and isinstance(st.expr, A.Index)
+                and isinstance(st.expr.base, A.Id) and st.expr.base.name in EXPENSIVE_FOR_PLOTS
+                and not st.printed):
+            continue
+        name = st.targets[0].name
+        ok, used = True, False
+        graphics_ids = set()
+        for n in _walk(body):
+            if isinstance(n, (A.Index, A.ExprStmt)):
+                call = n.expr if isinstance(n, A.ExprStmt) else n
+                if isinstance(call, A.Index) and isinstance(call.base, A.Id) \
+                        and call.base.name in NOOP_FUNCS:
+                    for m in _walk(call.args):
+                        if isinstance(m, A.Id) and m.name == name:
+                            graphics_ids.add(id(m))
+                            used = True
+        for n in _walk(body):
+            if isinstance(n, A.Id) and n.name == name and id(n) not in graphics_ids \
+                    and n is not st.targets[0]:
+                ok = False
+                break
+            if isinstance(n, A.Assign) and n is not st and any(
+                    isinstance(t, A.Id) and t.name == name for t in n.targets):
+                ok = False
+                break
+        if ok and used:
+            body.remove(st)
+    for st in body:
+        for v in vars(st).values():
+            if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
+                drop_plot_only_values(v)
+            elif isinstance(v, list):
+                for x in v:
+                    if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
+                        drop_plot_only_values(x[1])
+
+
+def complex_eig_rewrite(body: list) -> None:
+    """eig(A) in a function that also takes imag(...), or whose result is only
+    displayed: eigenvalues as complex values (a nonsymmetric A may have complex ones;
+    a complex vector with zero imaginary parts displays as a real one)."""
+    for n in _walk(body):
+        if isinstance(n, A.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], A.Id) \
+                and isinstance(n.expr, A.Index) and isinstance(n.expr.base, A.Id) \
+                and n.expr.base.name == "eig" and len(n.expr.args) == 1:
+            name = n.targets[0].name
+            uses = [m for m in _walk(body) if isinstance(m, A.Id) and m.name == name
+                    and m is not n.targets[0]]
+            shown = {id(m) for st in _walk(body) if isinstance(st, A.ExprStmt)
+                     and isinstance(st.expr, A.Index) and isinstance(st.expr.base, A.Id)
+                     and st.expr.base.name in ("disp", "display") and len(st.expr.args) == 1
+                     and isinstance(st.expr.args[0], A.Id) for m in [st.expr.args[0]]}
+            assigns = [m for m in _walk(body) if isinstance(m, A.Assign) and any(
+                isinstance(t, A.Id) and t.name == name for t in m.targets)]
+            if uses and len(assigns) == 1 and all(id(m) in shown for m in uses):
+                n.expr.base.name = "o2f_eig_c"
+    if not any(isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name == "imag"
+               for n in _walk(body)):
+        return
+    for n in _walk(body):
+        if isinstance(n, A.Assign) and len(n.targets) == 1 and isinstance(n.expr, A.Index) \
+                and isinstance(n.expr.base, A.Id) and n.expr.base.name == "eig" \
+                and len(n.expr.args) == 1:
+            n.expr.base.name = "o2f_eig_c"
+
+
+def fminbnd_output_rewrite(body: list) -> None:
+    """[x, fx, flag, output] = fminbnd(...) whose output is used only as
+    output.iterations: a plain variable holding the iteration count."""
+    for st in _walk(body):
+        if isinstance(st, A.Assign) and len(st.targets) == 4 and isinstance(st.expr, A.Index) \
+                and isinstance(st.expr.base, A.Id) and st.expr.base.name == "fminbnd" \
+                and isinstance(st.targets[3], A.Id):
+            name = st.targets[3].name
+            fields = [n for n in _walk(body) if isinstance(n, A.Field)
+                      and isinstance(n.base, A.Id) and n.base.name == name]
+            ids = [n for n in _walk(body) if isinstance(n, A.Id) and n.name == name]
+            if fields and all(f.name == "iterations" for f in fields) \
+                    and len(ids) == len(fields) + 1:
+                new = f"{name}_iterations"
+                st.targets[3] = A.Id(new, st.line)
+                for n in _walk(body):
+                    for k, v in vars(n).items():
+                        if isinstance(v, A.Field) and isinstance(v.base, A.Id) \
+                                and v.base.name == name:
+                            setattr(n, k, A.Id(new, v.line))
+                        elif isinstance(v, list):
+                            for i, x in enumerate(v):
+                                if isinstance(x, A.Field) and isinstance(x.base, A.Id) \
+                                        and x.base.name == name:
+                                    v[i] = A.Id(new, x.line)
+
+
 def split_program(prog) -> None:
     ALIASES.clear()
+    fminbnd_output_rewrite(prog.body)
+    for f in prog.functions.values():
+        fminbnd_output_rewrite(f.body)
+    complex_eig_rewrite(prog.body)
+    for f in prog.functions.values():
+        complex_eig_rewrite(f.body)
+    drop_plot_only_values(prog.body)
+    for f in prog.functions.values():
+        drop_plot_only_values(f.body)
+    spline_pp_rewrite(prog.body)
+    for f in prog.functions.values():
+        spline_pp_rewrite(f.body)
     split_handle_vars(prog.body)
     drop_loop_var_inits(prog.body)
     split_reorientations(prog.body)
+    split_loop_reorientations(prog.body)
     for f in prog.functions.values():
         split_handle_vars(f.body, protected=set(f.params) | set(f.outputs))
         drop_loop_var_inits(f.body, protected=set(f.params) | set(f.outputs))
         glob = {n for st in _walk(f.body) if isinstance(st, A.Global) for n in st.names}
-        if "varargin" not in f.params:
-            split_reorientations(f.body, f.params, f.outputs, protected=glob)
+        # a global that this function overwrites before reading it can have its
+        # earlier (local) shapes kept apart like any variable
+        free_globals = {g for g in glob if _first_use_is_whole_assign(f.body, g)}
+        split_reorientations(f.body, f.params, f.outputs,
+                             protected=(glob - free_globals) | {"varargin"})
+        split_branch_reorientations(f.body, set(f.outputs) | glob | {"varargin"})
+        split_loop_reorientations(f.body, set(f.params) | set(f.outputs) | glob | {"varargin"})
     prog.aliases = dict(ALIASES)
 
 
@@ -141,17 +306,52 @@ CONVERSIONS = {"char", "double", "num2str", "str2double", "str2num", "int2str", 
                "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"}
 
 
-def _reorient_target(st):
-    """Name x if ``st`` is x = x', x = x.', x = x(:) or x = x(:)'."""
+# x = f(x, ...) with these f may change the number of dimensions of x
+SHAPE_REDUCERS = {"sum", "prod", "any", "all", "max", "min"}
+
+
+# functions whose results are numbers whatever their arguments held
+NUMERIC_OF = {"mod", "rem", "real"}
+
+
+def _reorient_target(st, params=()):
+    """Name x if ``st`` is x = x', x = x.', x = x(:) or x = x(:)', or reassigns a
+    parameter x without using its value (x may then hold another kind of value)."""
     if not (isinstance(st, A.Assign) and st.op == "=" and len(st.targets) == 1
             and isinstance(st.targets[0], A.Id)):
         return None
     name = st.targets[0].name
     e = st.expr
+    if name in params and not any(isinstance(n, A.Id) and n.name == name for n in _walk(e)):
+        return name
+    if isinstance(e, A.Str):
+        # x = 'text' replaces whatever x held (often a number before)
+        return name
+    if isinstance(e, A.Index) and isinstance(e.base, A.Id) and e.base.name == "complex":
+        # x = complex(..., x...) makes x complex from here on
+        return name
+    if isinstance(e, A.Index) and isinstance(e.base, A.Id) and e.base.name in NUMERIC_OF \
+            and any(isinstance(n, A.Id) and n.name == name for n in _walk(e.args)):
+        # x = mod(real(x - 32), p) and the like give numbers (x may have been text)
+        return name
     if isinstance(e, A.Index) and isinstance(e.base, A.Id) and e.base.name in CONVERSIONS \
             and len(e.args) == 1:
+        # x = char(x + 32) and the like: x holds another kind of value from here on
+        return name if any(isinstance(n, A.Id) and n.name == name
+                           for n in _walk(e.args[0])) else None
+    if isinstance(e, A.Index) and isinstance(e.base, A.Id) and e.base.name in SHAPE_REDUCERS \
+            and e.args and isinstance(e.args[0], A.Id) and e.args[0].name == name \
+            and not any(isinstance(n, A.Id) and n.name == name for n in _walk(e.args[1:])):
+        # x = sum(x, 2) and the like: a matrix x becomes a vector
+        return name
+    if isinstance(e, A.Index) and isinstance(e.base, A.Id) \
+            and e.base.name in ("reshape", "squeeze") and e.args:
+        # x = reshape(x, ...) may change the number of dimensions
         e2 = e.args[0]
-        return name if isinstance(e2, A.Id) and e2.name == name else None
+        if isinstance(e2, A.Id) and e2.name == name and not any(
+                isinstance(n, A.Id) and n.name == name for n in _walk(e.args[1:])):
+            return name
+        return None
     if isinstance(e, A.Postfix):
         e = e.operand
     if isinstance(e, A.Index) and len(e.args) == 1 and isinstance(e.args[0], A.Colon):
@@ -159,6 +359,15 @@ def _reorient_target(st):
     if isinstance(e, A.Id) and e.name == name and e is not st.expr:
         return name
     return None
+
+
+def _fresh_name(name: str, used: set) -> str:
+    """name_0, name_1, ... (the first unused; within Fortran's 63 characters)."""
+    base = ALIASES.get(name, name)[:50]
+    k = 0
+    while f"{base}_{k}" in used:
+        k += 1
+    return f"{base}_{k}"
 
 
 def _rename(node, old, new):
@@ -192,14 +401,55 @@ def split_reorientations(body: list, params=None, outputs=(), protected=()) -> N
     """``x = x'`` gives x the other orientation from that statement on: give
     the earlier x its own name so that each variable has one orientation."""
     used = {n.name for n in _walk(body) if isinstance(n, A.Id)} | set(params or [])
-    for i, st in enumerate(list(body)):
-        name = _reorient_target(st)
+    glob = {n for st in _walk(body) if isinstance(st, A.Global) for n in st.names}
+    todo = []
+    for st in list(body):
+        name = _reorient_target(st, params or ())
+        if name is not None:
+            todo.append((name, st))
+        elif isinstance(st, A.Assign) and st.op == "=" and len(st.targets) == 1 \
+                and isinstance(st.targets[0], A.Id) and st.targets[0].name not in (params or ()) \
+                and st.targets[0].name not in glob and not any(
+                    isinstance(n, A.Id) and n.name == st.targets[0].name for n in _walk(st.expr)):
+            # x = expr replaces x whole: the x assigned earlier gets its own name, so
+            # that each can have its own shape
+            nm = st.targets[0].name
+            k = body.index(st)
+            if any(isinstance(s2, A.Assign) and any(
+                    isinstance(t, A.Id) and t.name == nm
+                    or isinstance(t, A.Index) and isinstance(t.base, A.Id) and t.base.name == nm
+                    for t in s2.targets)
+                    or isinstance(s2, A.For) and s2.var == nm
+                    for s2 in _walk(body[:k])):
+                todo.append((nm, st))
+        elif isinstance(st, A.For) and st.var not in (params or ()) and st.var not in glob \
+                and not any(isinstance(n, A.Id) and n.name == st.var for n in _walk(st.expr)):
+            # for x = ...: the loop replaces x; an x assigned whole earlier (i = find(..))
+            # gets its own name
+            k = body.index(st)
+            if any(isinstance(s2, A.Assign) and len(s2.targets) == 1
+                   and isinstance(s2.targets[0], A.Id) and s2.targets[0].name == st.var
+                   for s2 in body[:k]) and not any(
+                    isinstance(s2, A.For) and s2.var == st.var for s2 in _walk(body[:k])):
+                todo.append((st.var, st))
+        elif isinstance(st, A.Assign) and len(st.targets) > 1:
+            # [x, ...] = f(...) replaces x whole: the earlier x may have another shape
+            k = body.index(st)
+            earlier = {t.name for s2 in _walk(body[:k]) if isinstance(s2, A.Assign)
+                       for t in s2.targets if isinstance(t, A.Id)}
+            for t in st.targets:
+                if isinstance(t, A.Id) and t.name in earlier and t.name not in (params or ()) \
+                        and t.name not in glob:
+                    todo.append((t.name, st))
+    for name, st in todo:
+        if name is not None and params and name in params and name not in (outputs or ()) \
+                and not any(isinstance(n, A.Id) and n.name == name for n in _walk(body[:body.index(st)])) \
+                and not any(isinstance(n, A.Id) and n.name == name for n in _walk(st.expr)):
+            continue          # a parameter replaced before any use: nothing to keep apart
         if name is None or name in protected:
             continue
         k = body.index(st)
-        new = f"{name}_0"
-        while new in used:
-            new += "_"
+        new = _fresh_name(name, used)
         used.add(new)
         ALIASES[new] = name
         earlier = body[:k]
@@ -215,3 +465,229 @@ def split_reorientations(body: list, params=None, outputs=(), protected=()) -> N
                 return a
             _insert_before_returns(earlier, copy)
             body[:k] = earlier
+
+
+def split_loop_reorientations(body: list, protected=()) -> None:
+    """``x = x'`` inside a loop body whose x is assigned whole at its first mention
+    there (so no value carries over between iterations): the earlier x of the body
+    gets its own name, as split_reorientations does for straight-line code."""
+    used = {n.name for n in _walk(body) if isinstance(n, A.Id)}
+    loops = [n for n in _walk(body) if isinstance(n, (A.For, A.While))]
+    for loop in loops:
+        lb = loop.body
+        for st in list(lb):
+            name = _reorient_target(st)
+            if name is None or name in protected or (isinstance(loop, A.For) and loop.var == name):
+                continue
+            k = lb.index(st)
+            if k == 0 or not _first_use_is_whole_assign(lb, name):
+                continue
+            if any(isinstance(n, (A.Break, A.Continue, A.Return)) for n in _walk(lb[:k])):
+                continue
+            new = _fresh_name(name, used)
+            used.add(new)
+            ALIASES[new] = name
+            _rename(lb[:k], name, new)
+            _rename(st.expr, name, new)
+
+
+def _first_use_is_whole_assign(body: list, name: str) -> bool:
+    """The first statement mentioning ``name`` assigns it whole without reading it."""
+    for st in body:
+        if isinstance(st, A.Global):
+            continue
+        mentions = any(isinstance(n, A.Id) and n.name == name for n in _walk(st)) \
+            or isinstance(st, A.For) and st.var == name
+        if not mentions:
+            continue
+        return isinstance(st, A.Assign) and len(st.targets) == 1 \
+            and isinstance(st.targets[0], A.Id) and st.targets[0].name == name \
+            and not any(isinstance(n, A.Id) and n.name == name for n in _walk(st.expr))
+    return False
+
+
+def split_branch_reorientations(body: list, protected=()) -> None:
+    """In a branch of a top-level if, x = x(:) (or x') gives x another shape until the
+    end of the branch: when x is not used after the if, the reshaped x gets its own
+    name there."""
+    used = {n.name for n in _walk(body) if isinstance(n, A.Id)}
+    for k, st in enumerate(body):
+        if not isinstance(st, A.If):
+            continue
+        later = {n.name for n in _walk(body[k + 1:]) if isinstance(n, A.Id)}
+        branches = [b for _, b in st.clauses] + ([st.else_body] if st.else_body else [])
+        for b in branches:
+            for i, s2 in enumerate(b):
+                name = _reorient_target(s2)
+                if name is None or name in later or name in protected:
+                    continue
+                new = _fresh_name(name, used)
+                used.add(new)
+                ALIASES[new] = name
+                s2.targets[0].name = new
+                _rename(b[i + 1:], name, new)
+                break
+    # a variable local to each branch (assigned whole at its first mention there, not
+    # used before or after the if): its own name in each branch, so that each can
+    # have its own type
+    for k, st in enumerate(body):
+        if not isinstance(st, A.If):
+            continue
+        before = {n.name for n in _walk(body[:k]) if isinstance(n, A.Id)}
+        later = {n.name for n in _walk(body[k + 1:]) if isinstance(n, A.Id)}
+        conds = {n.name for c, _ in st.clauses for n in _walk(c) if isinstance(n, A.Id)}
+        branches = [b for _, b in st.clauses] + ([st.else_body] if st.else_body else [])
+        names = {}
+        for bi, b in enumerate(branches):
+            for n in _walk(b):
+                if isinstance(n, A.Id):
+                    names.setdefault(n.name, set()).add(bi)
+        for name, where in names.items():
+            if len(where) < 2 or name in before or name in later or name in conds \
+                    or name in protected:
+                continue
+            if not all(_first_use_is_whole_assign(branches[bi], name) for bi in where):
+                continue
+            for bi in sorted(where)[1:]:
+                new = _fresh_name(name, used)
+                used.add(new)
+                ALIASES[new] = name
+                _rename(branches[bi], name, new)
+
+
+def _dead_nargin_clause(cond, nargs: int) -> bool:
+    """cond is nargin < m (or m > nargin) with m <= nargs: false for this call."""
+    if not isinstance(cond, A.BinOp):
+        return False
+    l, r, op = cond.left, cond.right, cond.op
+    if op == ">":
+        l, r, op = r, l, "<"
+    if op == "<" and isinstance(l, A.Id) and l.name == "nargin" and isinstance(r, A.Num) \
+            and r.is_int:
+        return int(float(r.text)) <= nargs
+    if op == "<=" and isinstance(l, A.Id) and l.name == "nargin" and isinstance(r, A.Num) \
+            and r.is_int:
+        return int(float(r.text)) < nargs
+    return False
+
+
+def propagate_string_params(prog) -> bool:
+    """A function called from one place only, with a string literal for a parameter
+    that it assigns only in branches dead for that call (if nargin < m): use the
+    literal for the parameter (so that str2func(['@(x,y)', p]) becomes literal)."""
+    nodes = [prog.body] + [f.body for f in prog.functions.values()]
+    calls = {}
+    handles = set()
+    bases = {id(n.base) for n in _walk(nodes) if isinstance(n, A.Index)}
+    for n in _walk(nodes):
+        if id(n) in bases:
+            continue
+        if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name in prog.functions:
+            calls.setdefault(n.base.name, []).append(n)
+        elif isinstance(n, A.FuncHandle):
+            handles.add(n.name)
+        elif isinstance(n, A.Id) and n.name in prog.functions:
+            calls.setdefault(n.name, []).append(None)       # a call without parentheses
+    changed = False
+    for fname, cl in calls.items():
+        f = prog.functions[fname]
+        if len(cl) != 1 or cl[0] is None or fname in handles or "varargin" in f.params:
+            continue
+        call = cl[0]
+        if any(call is n for n in _walk(f.body)):
+            continue          # recursive
+        nargs = len(call.args)
+        for k, a in enumerate(call.args):
+            if k >= len(f.params) or not isinstance(a, A.Str):
+                continue
+            pname = f.params[k]
+            # every assignment to the parameter must lie in a dead nargin branch
+            live_assign = False
+
+            def scan(stmts, dead):
+                nonlocal live_assign
+                for st in stmts:
+                    if isinstance(st, A.If):
+                        for cond, body in st.clauses:
+                            scan(body, dead or _dead_nargin_clause(cond, nargs))
+                        if st.else_body:
+                            scan(st.else_body, dead)
+                        continue
+                    if isinstance(st, A.Assign) and any(
+                            isinstance(t, A.Id) and t.name == pname
+                            or isinstance(t, A.Index) and isinstance(t.base, A.Id)
+                            and t.base.name == pname for t in st.targets) and not dead:
+                        live_assign = True
+                    for v in vars(st).values():
+                        if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
+                            scan(v, dead)
+            scan(f.body, False)
+            if live_assign:
+                continue
+            if any(isinstance(n, (A.Index, A.CellIndex)) and isinstance(n.base, A.Id)
+                   and n.base.name == pname for n in _walk(f.body)):
+                continue          # indexed: keep it a variable
+            lit = a.value
+            f.body = _transform_reads(f.body, pname, lit)
+            changed = True
+    return changed
+
+
+def _transform_reads(stmts, pname, lit):
+    """Replace reads of variable pname (not assignment targets) by the literal."""
+    def fix(node):
+        if isinstance(node, list):
+            return [fix(x) for x in node]
+        if isinstance(node, tuple):
+            return tuple(fix(x) for x in node)
+        if not isinstance(node, A.Node):
+            return node
+        if isinstance(node, A.Id) and node.name == pname:
+            return A.Str(lit, node.line)
+        for k, v in vars(node).items():
+            if k == "targets":
+                continue
+            if isinstance(v, (A.Node, list, tuple)):
+                setattr(node, k, fix(v))
+        return node
+    return fix(stmts)
+
+
+def _str2func_node(n):
+    """str2func('name') or str2func('@(x) ...') with a literal argument."""
+    if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name == "str2func" \
+            and len(n.args) >= 1 and isinstance(n.args[0], A.Matrix) \
+            and len(n.args[0].rows) == 1 and n.args[0].rows[0] \
+            and all(isinstance(x, A.Str) for x in n.args[0].rows[0]):
+        n.args[0] = A.Str("".join(x.value for x in n.args[0].rows[0]), n.line)
+    if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name == "str2func" \
+            and len(n.args) >= 1 and isinstance(n.args[0], A.Str):
+        text = n.args[0].value.strip()
+        if text.startswith("@"):
+            from .parser import parse
+            prog = parse(f"__h = {text};")
+            e = prog.body[0].expr
+            return e
+        return A.FuncHandle(name=text, line=n.line)
+    return None
+
+
+def _transform(node, fn):
+    """Replace, bottom-up, every node for which fn returns a node."""
+    if isinstance(node, list):
+        return [_transform(x, fn) for x in node]
+    if isinstance(node, tuple):
+        return tuple(_transform(x, fn) for x in node)
+    if not isinstance(node, A.Node):
+        return node
+    for k, v in vars(node).items():
+        if isinstance(v, (A.Node, list, tuple)):
+            setattr(node, k, _transform(v, fn))
+    r = fn(node)
+    return node if r is None else r
+
+
+def literal_rewrites(prog) -> None:
+    prog.body = _transform(prog.body, _str2func_node)
+    for f in prog.functions.values():
+        f.body = _transform(f.body, _str2func_node)

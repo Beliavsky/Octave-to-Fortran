@@ -6,6 +6,8 @@ imported into the class body), so ``self`` is the translator.
 
 from __future__ import annotations
 
+import re
+
 from . import ast as A
 from .types import BOOL, CHAR, COMPLEX, INT, REAL, UNKNOWN, T, mat, normalize_arg, vec
 
@@ -17,7 +19,7 @@ RUNTIME_NAMES = {
     "inv", "det", "mpower", "mean", "median", "std", "var", "mode", "cumsum", "cumprod",
     "sort", "find", "diag", "trace", "triu", "tril", "cross", "kron", "flip", "fliplr",
     "flipud", "diff", "unique", "ismember", "setdiff", "intersect", "union", "trapz",
-    "polyval", "polyfit", "interp1", "factorial", "nchoosek", "gcd", "lcm", "isprime",
+    "polyval", "polyfit", "interp1", "o2f_scalar_of", "o2f_eig_c", "spconvert", "rgb2gray", "datenum", "factorial", "nchoosek", "gcd", "lcm", "isprime",
     "primes", "fzero", "fminsearch", "fminbnd", "integral", "fsolve", "num2str", "mat2str",
     "sprintf", "fprintf", "disp", "show", "oarg", "error_stop", "warning", "upper", "lower",
     "strrep", "strcmp", "strcmpi", "str2double", "strfind", "isnan", "isinf", "isfinite",
@@ -27,8 +29,46 @@ RUNTIME_NAMES = {
     "svd", "matrix_rank", "cond", "isequal", "quantile", "prctile", "corr", "corrcoef",
     "dec2bin", "reverse_str", "fzero_sub", "fminsearch_sub", "fminbnd_sub", "sort_index",
     "fun_s_s", "fun_v_s", "octave_rt", "assert_true", "norm_mat", "cov", "dp", "cummax", "cummin",
-    "meshgrid_x", "meshgrid_y", "magic", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
+    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "spconvert_m", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
 }
+
+
+
+_OCTAVE_FUNCTIONS = None
+
+
+def knows_function(name: str) -> bool:
+    """True if Octave 6 has a function of this name (o2f/octave_functions.txt)."""
+    global _OCTAVE_FUNCTIONS
+    if _OCTAVE_FUNCTIONS is None:
+        from pathlib import Path as _P
+        path = _P(__file__).resolve().parent / "octave_functions.txt"
+        try:
+            _OCTAVE_FUNCTIONS = {ln.strip() for ln in path.read_text().splitlines()
+                                 if ln.strip() and not ln.startswith("#")}
+        except OSError:
+            _OCTAVE_FUNCTIONS = set()
+    return name in _OCTAVE_FUNCTIONS or not _OCTAVE_FUNCTIONS
+
+
+def _runtime_public_names() -> set:
+    """Every public name of the runtime module (user names must not clash)."""
+    import re as _re
+    from pathlib import Path as _P
+    path = _P(__file__).resolve().parent.parent / "runtime" / "octave_rt.f90"
+    names = set()
+    try:
+        text = path.read_text()
+    except OSError:
+        return names
+    for m in _re.finditer(r"^public ::(.*(?:&\s*\n.*)*)$", text, _re.M):
+        for w in _re.split(r"[,&\s]+", m.group(1)):
+            if w:
+                names.add(w.lower())
+    return names
+
+
+RUNTIME_NAMES |= _runtime_public_names()
 
 ELEMENTAL_REAL = {
     "sqrt": "sqrt", "exp": "exp", "log": "log", "log10": "log10", "log2": "log2",
@@ -37,13 +77,14 @@ ELEMENTAL_REAL = {
     "atanh": "atanh", "gamma": "gamma", "erf": "erf", "erfc": "erfc", "gammaln": "log_gamma",
     "lgamma": "log_gamma", "log1p": "log1p", "expm1": "expm1", "isnan": "isnan",
     "isinf": "isinf", "isfinite": "isfinite", "factorial": "factorial", "isprime": "isprime",
+    "sind": "sind", "cosd": "cosd", "tand": "tand", "asind": "asind", "acosd": "acosd", "atand": "atand", "sec": "sec", "csc": "csc", "cot": "cot", "sech": "sech", "csch": "csch", "coth": "coth", "asec": "asec", "acsc": "acsc", "acot": "acot", "asech": "asech", "acsch": "acsch", "acoth": "acoth", "cbrt": "cbrt",
 }
 BOOL_RESULT = {"isnan", "isinf", "isfinite", "isprime"}
 
 STATEMENT_BUILTINS = {
     "disp", "display", "fprintf", "printf", "puts", "fputs", "fdisp", "error", "warning", "tic",
     "rng", "format", "fflush", "assert", "input", "keyboard", "beep", "fclose", "frewind",
-    "dlmwrite", "csvwrite", "save", "delete",
+    "dlmwrite", "csvwrite", "save", "delete", "o2f_formula_register", "system", "unix", "dos",
 }
 
 
@@ -82,8 +123,32 @@ def _printf_args(self, args: list) -> str:
             raise TranslateError("cannot print a function handle")
         if ex.t.base == "struct":
             raise TranslateError("cannot print a struct with printf")
+        if ex.as_real is not None:
+            ex = self.to_real(ex)       # floor/ceil of a large value: no 32-bit overflow
         items.append(f"oarg({ex.code})")
     return "[" + ", ".join(items) + "]"
+
+
+def _fread_args(self, args):
+    """fid, count code (-1 for Inf) of fread(fid [, n [, precision]]) for bytes."""
+    fid = self.to_int(self.expr(args[0])).code
+    n = "-1"
+    if len(args) >= 2:
+        a = args[1]
+        if isinstance(a, A.Id) and a.name in ("Inf", "inf"):
+            n = "-1"
+        else:
+            ex = self.expr(a)
+            if ex.t.rank != 0:
+                raise TranslateError("fread: only a scalar count is supported")
+            n = self.to_int(ex).code
+    if len(args) == 3:
+        if not (_is_str(args[2]) and args[2].value in ("uchar", "uint8", "char", "uint8=>char",
+                                                       "*char", "char=>char", "*uint8")):
+            raise TranslateError("fread: only byte precisions are supported")
+    if len(args) > 3:
+        raise TranslateError("fread: skip and machine format are not supported")
+    return fid, n
 
 
 def _fmt_call(self, fmt_node, args: list) -> str:
@@ -155,15 +220,26 @@ def statement_builtin(self, name: str, args: list, printed: bool):
         return
     if name == "error":
         if not args:
-            raise TranslateError("error() needs a message")
+            self.emit('call error_stop("Invalid call to error")')
+            return
         a = list(args)
+        if len(a) == 1 and isinstance(a[0], A.Index) and isinstance(a[0].base, A.Id) \
+                and a[0].base.name == "message" and a[0].args:
+            a = list(a[0].args)          # error(message(id_or_text, ...))
         if len(a) > 1 and _is_str(a[0]) and ":" in a[0].value and " " not in a[0].value \
                 and _is_str(a[1]):
             a = a[1:]            # error(identifier, fmt, ...)
         if len(a) == 1:
             ex = self.expr(a[0])
             self.flush_pre()
-            self.emit(f"call error_stop({ex.code})")
+            m = re.fullmatch(r'error_value\(("[^"]*")\)', ex.code)
+            if m:
+                # the message itself fails to evaluate: that is the error
+                self.emit(f"call error_stop({m.group(1)})")
+            elif ex.t.base != "char":
+                self.emit(f"call error_stop(num2str({ex.code}))")
+            else:
+                self.emit(f"call error_stop({ex.code})")
         else:
             code = _fmt_call(self, a[0], a[1:])
             self.flush_pre()
@@ -178,6 +254,10 @@ def statement_builtin(self, name: str, args: list, printed: bool):
             a = a[1:]
         if len(a) == 1:
             ex = self.expr(a[0])
+            if ex.t.base != "char":
+                # warning(state): restores a saved state; warnings are not switched off here
+                self.emit("! warning(state) ignored")
+                return
             self.emit(f"call warning({ex.code})")
         elif a:
             self.emit(f"call warning(sprintf({_fmt_call(self, a[0], a[1:])}))")
@@ -212,9 +292,12 @@ def statement_builtin(self, name: str, args: list, printed: bool):
             return
         raise TranslateError(f"{name}(...) used as a statement")
     if name == "format":
-        arg = args[0].value.lower() if args and _is_str(args[0]) else "short"
+        words = [a.value.lower() for a in args if _is_str(a)] or ["short"]
+        arg = "".join(words)
         if arg in ("long", "short"):
             self.emit(f"call format_{arg}()")
+        elif arg in ("longe", "shorte"):
+            self.emit(f"call format_{arg[:-1]}_e()")
         return
     if name == "assert":
         if len(args) == 1:
@@ -237,6 +320,14 @@ def statement_builtin(self, name: str, args: list, printed: bool):
         c = self.cond(args[0])
         msg = self.expr(args[1])
         self.emit(f"if (.not. ({c})) call error_stop({msg.code})")
+        return
+    if name == "input" and args:
+        ex = self.expr(A.Index(A.Id("input"), list(args)))
+        if not ex.t.known:
+            return
+        tmp = self.temp_for(ex.t)
+        self.flush_pre()
+        self.emit(f"{tmp} = {ex.code}")
         return
     if name in ("input", "keyboard"):
         raise TranslateError(f"{name} (interactive input) is not supported")
@@ -274,14 +365,57 @@ def statement_builtin(self, name: str, args: list, printed: bool):
         self.emit(f"call {name}({fname.code}, {code}{extra})")
         return
     if name == "save":
+        if args and not _is_str(args[0]) and all(_is_str(a) for a in args[1:]):
+            # save(filename, 'x', '-ascii') with a computed file name
+            f = self.expr(args[0])
+            if f.t.known and f.t.base != "char":
+                raise TranslateError("save needs a file name")
+            self.save_statement(["\0file"] + [a.value for a in args[1:]], fname_code=f.code)
+            return
         if not all(_is_str(a) for a in args):
             raise TranslateError("save needs literal arguments")
         self.save_statement([a.value for a in args])
+        return
+    if name in ("system", "unix", "dos") and args:
+        cmd = self.expr(args[0])
+        self.flush_pre()
+        self.emit(f"call execute_command_line({cmd.code})")
+        return
+    if name == "o2f_formula_register":
+        two = len(args) > 1
+        argtypes = (CHAR, REAL, REAL) if two else (CHAR, REAL)
+        try:
+            proc = self.handle_arg(args[0], argtypes, result_rank=0)
+        except TranslateError:
+            # a function named in a string returns an array: formulas made at run
+            # time cannot call the program's functions
+            return
+        if proc != "?":
+            self.emit(f"call formula_set_hook{'2' if two else ''}({proc})")
         return
     if name == "delete":
         f = self.expr(args[0])
         self.flush_pre()
         self.emit(f"call delete_file({f.code})")
+        return
+    if name == "addpath" and args and all(_is_str(a) for a in args) \
+            and self.scope.kind == "func" \
+            and self.scope.name.split("#")[0] == getattr(self.program, "entry_function", None):
+        # Octave warns about a directory that does not exist, naming this call
+        fname = self.scope.name.split("#")[0]
+        f = self.functions.get(fname)
+        line = self.current_line
+        col = 1
+        src = getattr(f, "src_lines", None)
+        if src and 0 < line <= len(src):
+            k = src[line - 1].find("addpath")
+            if k >= 0:
+                col = k + 1
+        self.flush_pre()
+        for a in args:
+            if a.value.startswith("-"):
+                continue
+            self.emit(f'call addpath_warn("{a.value}", "{fname}", {line}, {col})')
         return
     if name in NOOP_FUNCS:
         self.emit(f"! {name}(...) omitted")
@@ -313,7 +447,14 @@ def _dims_from_args(self, args: list):
         else:
             ex = self.expr(a)
             if ex.t.rank == 1:
-                return 2, "", [f"{self.to_int(ex).code}(1)", f"{self.to_int(ex).code}(2)"]
+                code = self.to_int(ex).code
+                if not re.fullmatch(r"\w+", code):
+                    tmp = self.temp_for(vec("int"))
+                    self.pre.append(f"{tmp} = {code}")
+                    code = tmp
+                # more than two dimensions fold into the second (the element count and
+                # linear indexing stay those of Octave's N-D array)
+                return 2, "", [f"{code}(1)", f"product({code}(2:))"]
             if isinstance(a, A.Num) and a.text == "1":
                 return 0, "", []
             n = self.to_int(ex).code
@@ -322,8 +463,15 @@ def _dims_from_args(self, args: list):
 
     def one(x):
         return isinstance(x, A.Num) and x.text == "1"
-    mc = self.to_int(self.expr(m)).code
-    nc = self.to_int(self.expr(n)).code
+
+    def dim(x):
+        ex = self.to_num(self.expr(x))
+        if ex.t.rank > 0:
+            # a size that is an array (one element in Octave)
+            ex = _ex(f"scalar_of({self.to_real(ex).code})", REAL)
+        return self.to_int(ex).code
+    mc = dim(m)
+    nc = dim(n)
     if one(m) and one(n):
         return 0, "", []
     if one(m):
@@ -370,11 +518,11 @@ def _columnwise(self, ex, dim, fn_scalar, result_base, dim_call=None):
 
 # library functions that accept complex arguments
 COMPLEX_OK = {
-    "abs", "sum", "prod", "mean", "cumsum", "cumprod", "numel", "length", "size", "isempty",
+    "abs", "ndims", "poly", "sum", "prod", "mean", "cumsum", "cumprod", "numel", "length", "size", "isempty",
     "rows", "columns", "num2str", "reshape", "fliplr", "flipud", "flip", "circshift", "find",
     "any", "all", "nnz", "norm", "det", "inv", "trace", "dot", "double", "single", "isscalar",
     "isvector", "ismatrix", "isrow", "iscolumn", "isnumeric", "ischar", "islogical", "isfloat",
-    "isa", "max", "min", "sort",
+    "isa", "max", "min", "sort", "sparse", "full", "issparse",
 }
 
 # intrinsics that accept complex arguments
@@ -393,6 +541,12 @@ def _complex_builtin(self, name, args):
     if name not in ("real", "imag", "conj", "angle", "arg", "complex", "iscomplex", "roots",
                     "fft", "ifft", "isreal"):
         return None
+    if name == "complex" and len(args) == 1:
+        a = self.to_num(self.expr(args[0]))
+        if a.t.base == "complex":
+            return a
+        a = self.to_real(a)
+        return Ex(f"cmplx({a.code}, 0.0_dp, kind=dp)", T("complex", a.t.rank, a.t.orient))
     if name == "complex" and len(args) == 2:
         a, b = (self.to_real(self.to_num(self.expr(x))) for x in args)
         t = a.t if a.t.rank >= b.t.rank else b.t
@@ -428,14 +582,22 @@ def _complex_builtin(self, name, args):
     if name == "roots":
         xr = self.to_real(x) if not cplx else x
         if cplx:
-            raise TranslateError("roots of a polynomial with complex coefficients is not supported")
+            return Ex(f"roots_c({x.code})", T("complex", 1, "col"))
         return Ex(f"roots({xr.code})", T("complex", 1, "col"))
     if name in ("fft", "ifft"):
-        if len(args) > 1:
-            raise TranslateError(f"{name} with a length argument is not supported")
+        if len(args) > 2:
+            raise TranslateError(f"{name} with a dimension argument is not supported")
         xc = self.to_complex(x)
         if t.rank == 2:
-            raise TranslateError(f"{name} of a matrix is not supported")
+            # each column
+            n = self.to_int(self.to_num(self.expr(args[1]))).code if len(args) == 2 else "-1"
+            inv = ".true." if name == "ifft" else ".false."
+            return Ex(f"fft_cols({xc.code}, {n}, {inv})", T("complex", 2))
+        if len(args) == 2:
+            # fft(x, n): x padded with zeros or truncated to n values
+            n = self.to_int(self.to_num(self.expr(args[1]))).code
+            code = xc.code if t.rank == 1 else f"[{xc.code}]"
+            return Ex(f"{name}(fit_length_z({code}, {n}))", T("complex", 1, t.orient or "row"))
         return Ex(f"{name}({xc.code})", T("complex", 1, t.orient or "row"))
     return None
 
@@ -468,6 +630,13 @@ def _io_builtin(self, name, args):
         a = args[0]
         kind = args[1].value if len(args) > 1 and _is_str(args[1]) else ""
         if _is_str(a) and kind in ("", "var"):
+            sc = self.scope
+            if sc.kind == "func" and getattr(sc, "spec", None) is not None \
+                    and a.value not in sc.params and (a.value in sc.spec.func.params
+                                                      or a.value in sc.outputs):
+                # a parameter not passed, or an output: not set when the function
+                # starts (where exist(...) is asked)
+                return Ex("0", INT)
             if self.lookup_var(a.value)[0] is not None:
                 return Ex("1", INT)
             if kind == "var":
@@ -507,6 +676,9 @@ def _io_builtin(self, name, args):
     if name in ("fscanf", "sscanf"):
         if len(exs) < 2 or exs[1].t.base != "char":
             raise TranslateError(f"{name} needs a format string")
+        if name == "fscanf" and _is_str(args[1]) and args[1].value.strip() == "%s" \
+                and len(args) == 3 and isinstance(args[2], A.Num) and args[2].text == "1":
+            return Ex(f"fscan_word({self.to_int(exs[0]).code})", CHAR)
         if _is_str(args[1]) and any(c in args[1].value for c in ("%s", "%c", "%[")):
             raise TranslateError(f"{name}: only numeric conversions are supported")
         src = self.to_int(exs[0]).code if name == "fscanf" else exs[0].code
@@ -533,10 +705,37 @@ def _io_builtin(self, name, args):
         if name == "dlmread" and len(exs) > 2:
             raise TranslateError("dlmread with a range or offsets is not supported")
         extra = f", {exs[1].code}" if name == "dlmread" and len(exs) > 1 else ""
+        if name == "csvread" and len(exs) == 3:
+            # csvread(file, r, c): the data from row r+1 and column c+1 on
+            m = self.temp_for(mat("real"))
+            self.pre.append(f"{m} = csvread({exs[0].code})")
+            r, c = self.to_int(exs[1]).code, self.to_int(exs[2]).code
+            return Ex(f"{m}({r} + 1:, {c} + 1:)", mat("real"))
         if name == "csvread" and len(exs) > 1:
             raise TranslateError("csvread with offsets is not supported")
         return Ex(f"{name}({exs[0].code}{extra})", mat("real"))
     return None
+
+
+def _min_max_source(self, e):
+    """'min' or 'max' if variable e is assigned only x = min(v) / max(v) (one argument)
+    in the current function, else None."""
+    from .translator import walk_nodes
+    if not isinstance(e, A.Id):
+        return None
+    sc = self.scope
+    body = self.program.body if sc.kind == "main" else (sc.spec.func.body if sc.spec else [])
+    kinds = set()
+    for n in walk_nodes(body):
+        if isinstance(n, A.Assign) and any(isinstance(t, A.Id) and t.name == e.name
+                                           for t in n.targets):
+            x = n.expr
+            if len(n.targets) == 1 and isinstance(x, A.Index) and isinstance(x.base, A.Id) \
+                    and x.base.name in ("min", "max") and len(x.args) == 1:
+                kinds.add(x.base.name)
+            else:
+                return None
+    return kinds.pop() if len(kinds) == 1 else None
 
 
 def _need(exs):
@@ -544,7 +743,19 @@ def _need(exs):
 
 
 def builtin(self, name: str, args: list):
-    from .translator import P_ADD, P_MUL, P_REL, Ex, paren, unknown, NOOP_FUNCS
+    try:
+        return _builtin(self, name, args)
+    except IndexError:
+        if not args and knows_function(name):
+            # Octave fails when the call is made
+            self.warn(f"{name} called without arguments: the program stops if the call is made")
+            from .translator import Ex
+            return Ex(f'invalid_call("{name}")', REAL)
+        raise TranslateError(f"{name}: too few arguments") from None
+
+
+def _builtin(self, name: str, args: list):
+    from .translator import P_ADD, P_AND, P_MUL, P_REL, Ex, paren, unknown, NOOP_FUNCS
     args = self.expand_args(args)
     nargs = len(args)
     node = getattr(self, "_call_node", None)
@@ -578,10 +789,220 @@ def builtin(self, name: str, args: list):
     if name in ("fzero", "fminbnd", "integral", "quad", "quadgk", "quadl", "quadv", "fminsearch",
                 "fminunc", "arrayfun", "feval", "fsolve"):
         return _handle_builtin(self, name, args)
+    if name == "hist" and 1 <= nargs <= 2:
+        fn, argc = _hist_args(self, args)
+        tmp = self.temp_for(vec("real", "row"))
+        tmp2 = self.temp_for(vec("real", "row"))
+        self.pre.append(f"call {fn}({', '.join(argc)}, {tmp}, {tmp2})")
+        return _ex(tmp, vec("real", "row"))
+    if name in ("fprintf", "printf") and nargs >= 1:
+        # n = fprintf(...): the number of bytes written
+        a = list(args)
+        unit = ""
+        if name == "fprintf" and not _is_str(a[0]):
+            fx = self.expr(a[0])
+            if fx.t.base != "char":
+                fid = self.to_int(fx).code
+                a = a[1:]
+                if fid != "1":
+                    unit = f", fid={fid}"
+        if not a:
+            return _ex("0", INT)
+        code = _fmt_call(self, a[0], a[1:])
+        tmp = self.temp_for(CHAR)
+        self.pre.append(f"{tmp} = sprintf({code})")
+        self.pre.append(f"call fputs({tmp}{unit})")
+        return _ex(f"len({tmp})", INT)
+    if name == "convhull" and nargs == 1:
+        p_ = self.to_real(self.to_num(self.expr(args[0])))
+        if p_.t.rank != 2:
+            raise TranslateError("convhull needs a matrix of points")
+        return _ex(f"convhull2({p_.code}(:, 1), {p_.code}(:, 2))", vec("real", "col"))
+    if name == "convhull" and nargs == 2:
+        x, y = (self.to_real(self.to_num(self.expr(a))) for a in args)
+        x, y = (_ex(f"reshape({e.code}, [size({e.code})])", vec("real", "col"))
+                if e.t.rank == 2 else e for e in (x, y))
+        if x.t.rank != 1 or y.t.rank != 1:
+            raise TranslateError("convhull needs vectors of coordinates")
+        return _ex(f"convhull2({x.code}, {y.code})", vec("real", "col"))
+    if name == "fread" and 1 <= nargs <= 3:
+        fid, n = _fread_args(self, args)
+        tmp = self.temp_for(vec("real", "col"))
+        cnt = self.temp_for(REAL)
+        self.pre.append(f"call fread_sub({fid}, {n}, {tmp}, {cnt})")
+        return _ex(tmp, vec("real", "col"))
+    if name == "input" and nargs in (1, 2):
+        pr = self.expr(args[0])
+        if pr.t.base != "char":
+            raise TranslateError("input needs a prompt string")
+        if nargs == 2:
+            if not (_is_str(args[1]) and args[1].value == "s"):
+                raise TranslateError("input: only the 's' option is supported")
+            return _ex(f"input_str({pr.code})", CHAR)
+        return _ex(f"input_num({pr.code})", REAL)
+    if name == "imread" and nargs >= 1:
+        # images are not read: fails as Octave does for a missing file
+        f = self.expr(args[0])
+        if f.t.base != "char":
+            raise TranslateError("imread needs a file name")
+        return _ex(f"imread_stub({f.code})", mat("real"))
+    if name in ("bwlabeln", "bwlabel") and nargs in (1, 2):
+        x = self.to_real(self.to_num(self.expr(args[0])))
+        conn = self.to_int(self.expr(args[1])).code if nargs == 2 else "0"
+        if x.t.rank == 3:
+            return _ex(f"bwlabel3({x.code}, {conn})", T("real", 3))
+        if x.t.rank != 2:
+            raise TranslateError(f"{name} needs a matrix")
+        return _ex(f"bwlabel2({x.code}, {conn})", mat("real"))
+    if name == "bsxfun" and nargs == 3 and isinstance(args[0], A.FuncHandle):
+        # bsxfun(@op, a, b): Octave's broadcasting does the same
+        ops = {"plus": "+", "minus": "-", "times": ".*", "rdivide": "./", "ldivide": ".\\",
+               "power": ".^", "eq": "==", "ne": "~=", "lt": "<", "le": "<=", "gt": ">", "ge": ">=",
+               "and": "&", "or": "|"}
+        h = args[0].name
+        if h in ops:
+            return self.expr(A.BinOp(ops[h], args[1], args[2]))
+        if h in ("max", "min", "atan2", "hypot", "mod", "rem"):
+            return self.expr(A.Index(A.Id(h), [args[1], args[2]]))
+        raise TranslateError(f"bsxfun(@{h}, ...) is not supported")
+    if name == "bitcmp" and nargs == 2:
+        # the complement of x in n bits
+        x = self.to_real(self.to_num(self.expr(args[0])))
+        n = self.to_real(self.to_num(self.expr(args[1])))
+        return _ex(f"(2.0_dp**({n.code}) - 1.0_dp - ({x.code}))", x.t)
+    if name == "etime" and nargs == 2:
+        a, b = (self.to_real(self.to_num(self.expr(x))) for x in args)
+        return _ex(f"etime_v({a.code}, {b.code})", REAL)
+    if name == "isspace" and nargs == 1:
+        x = self.expr(args[0])
+        if x.t.base != "char" or x.t.rank != 0:
+            raise TranslateError("isspace is supported for a string")
+        c = f"char_codes({x.code})"
+        return _ex(f"({c} == 32 .or. ({c} >= 9 .and. {c} <= 13))", T("bool", 1, "row"))
+    if name == "strjust" and nargs in (1, 2):
+        x = self.expr(args[0])
+        mode = args[1].value if nargs == 2 and _is_str(args[1]) else "right"
+        if x.t.base != "char" or x.t.rank != 0 or mode not in ("left", "right"):
+            raise TranslateError("strjust is supported for a string, 'left' or 'right'")
+        # leading (trailing) blanks move to the other end
+        return _ex(f"{'adjustl' if mode == 'left' else 'adjustr'}({x.code})", CHAR)
+    if name == "perms" and nargs == 1:
+        v = self.to_real(self.to_num(self.expr(args[0])))
+        if v.t.rank == 0:
+            v = _ex(f"[{v.code}]", vec("real"))
+        return _ex(f"perms_m({v.code})", mat("real"))
+    if name == "peaks" and nargs <= 1:
+        n = self.to_int(self.expr(args[0])).code if nargs == 1 else "49"
+        return _ex(f"peaks_m({n})", mat("real"))
+    if name == "nargchk" and nargs >= 3:
+        lo, hi, na = (self.to_real(self.to_num(self.expr(a))) for a in args[:3])
+        return _ex(f"nargchk_s({lo.code}, {hi.code}, {na.code})", CHAR)
+    if name == "sub2ind" and nargs == 3:
+        # i + (j - 1) * dims(1), element by element
+        d = args[0]
+        if isinstance(d, A.Matrix) and len(d.rows) == 1 and len(d.rows[0]) >= 1:
+            m = d.rows[0][0]
+        else:
+            m = A.Index(d, [A.Num("1")])
+        e = A.BinOp("+", args[1], A.BinOp(".*", A.BinOp("-", args[2], A.Num("1")), m))
+        return self.expr(e)
+    if name == "accumarray" and nargs in (2, 3):
+        exs = [self.expr(a) for a in args]
+        if any(not e.t.known for e in exs):
+            return unknown()
+        k, v = (self.to_real(self.to_num(e)) for e in exs[:2])
+        if k.t.rank == 2 or v.t.rank == 2:
+            if self.mode == "emit":
+                raise TranslateError("accumarray is supported with a vector of subscripts")
+            return _ex("[real(dp) ::]", vec("real", "col"))
+        k, v = (_ex(f"[{e.code}]", vec("real")) if e.t.rank == 0 else e for e in (k, v))
+        n = "0"
+        if nargs == 3:
+            sz = args[2]
+            if isinstance(sz, A.Matrix) and len(sz.rows) == 1 and len(sz.rows[0]) == 2 \
+                    and isinstance(sz.rows[0][1], A.Num) and sz.rows[0][1].text == "1":
+                n = self.to_int(self.expr(sz.rows[0][0])).code
+            else:
+                raise TranslateError("accumarray is supported with a size [n, 1]")
+        return _ex(f"accum_sum({k.code}, {v.code}, {n})", vec("real", "col"))
+    if name in ("delaunay", "delaunayn", "dsearchn", "dsearch"):
+        exs = [self.expr(a) for a in args]
+        if any(not e.t.known for e in exs):
+            return unknown()
+    if name == "delaunay" and nargs == 2:
+        x, y = (self.to_real(self.to_num(e)) for e in exs[:2])
+        x, y = (_ex(f"reshape({e.code}, [size({e.code})])", vec("real", "col"))
+                if e.t.rank == 2 else e for e in (x, y))
+        return _ex(f"delaunay2({x.code}, {y.code})", mat("real"))
+    if name in ("delaunay", "delaunayn") and nargs == 1:
+        p = self.to_real(self.to_num(exs[0]))
+        if p.t.rank != 2:
+            raise TranslateError(f"{name} needs a matrix of points")
+        return _ex(f"delaunayn_m({p.code})", mat("real"))
+    if name == "dsearchn" and nargs in (2, 3):
+        x = self.to_real(self.to_num(exs[0]))
+        xi = self.to_real(self.to_num(exs[-1]))
+        x, xi = (_ex(f"reshape({e.code}, [size({e.code}), 1])", mat("real")) if e.t.rank == 1
+                 else _ex(f"reshape([{e.code}], [1, 1])", mat("real")) if e.t.rank == 0 else e
+                 for e in (x, xi))
+        return _ex(f"dsearchn_m({x.code}, {xi.code})", vec("real", "col"))
+    if name == "dsearch" and nargs == 5:
+        cols = [self.to_real(self.to_num(exs[i])) for i in (0, 1, 3, 4)]
+        cols = [_ex(f"[{c.code}]", vec("real")) if c.t.rank == 0 else
+                _ex(f"reshape({c.code}, [size({c.code})])", vec("real")) if c.t.rank == 2 else c
+                for c in cols]
+        x = f"reshape([{cols[0].code}, {cols[1].code}], [size({cols[0].code}), 2])"
+        xi = f"reshape([{cols[2].code}, {cols[3].code}], [size({cols[2].code}), 2])"
+        return _ex(f"dsearchn_m({x}, {xi})", vec("real", "col"))
+    if name == "warning" and nargs >= 1 and _is_str(args[0]) \
+            and args[0].value in ("off", "on", "query"):
+        # the saved state: a placeholder, since warnings are not switched here
+        return _ex("0.0_dp", REAL)
     if name in NOOP_FUNCS:
+        if name in ("plot", "plot3", "fill", "fill3", "patch", "axes", "figure", "line", "text",
+                    "surf", "mesh", "contour", "bar", "scatter", "scatter3", "semilogx", "semilogy",
+                    "loglog", "title", "xlabel", "ylabel", "legend", "colorbar", "image",
+                    "imagesc", "quiver", "trisurf", "trimesh", "triplot", "subplot", "gca", "gcf",
+                    "axis", "hist", "histogram", "area", "stairs", "stem", "errorbar", "polar", "getframe",
+                    "pie", "rectangle", "annotation", "light", "colormap", "jet", "hsv",
+                    "gray", "contrast", "hot", "cool", "parula", "prism", "bone", "copper", "pink",
+                    "uicontrol", "uimenu", "uipanel", "axes"):
+            # a graphics handle: drawing is not translated
+            return _ex("0.0_dp", REAL)
         raise TranslateError(f"{name} does not return a value")
 
     # ---- constructors with size arguments
+    if name in ("zeros", "ones") and len([a for a in args if not _is_str(a)]) == 3:
+        d3 = [self.to_int(self.to_num(self.expr(a))).code for a in args if not _is_str(a)]
+        return _ex(f"{name}3({', '.join(d3)})", T("real", 3))
+    if name in ("zeros", "ones") and len(args) == 1 and isinstance(args[0], A.Index) \
+            and isinstance(args[0].base, A.Id) and args[0].base.name == "size" \
+            and len(args[0].args) == 1:
+        # zeros(size(A)) with A three-dimensional
+        ex = self.expr(args[0].args[0])
+        if ex.t.rank == 3:
+            v = ex.code
+            return _ex(f"{name}3(size({v}, 1), size({v}, 2), size({v}, 3))", T("real", 3))
+    if name in ("zeros", "ones") and len(args) == 1 and isinstance(args[0], A.Matrix) \
+            and len(args[0].rows) == 1:
+        # zeros([size(A), p]): three dimensions known from the literal's parts
+        parts = []
+        for el in args[0].rows[0]:
+            if isinstance(el, A.Index) and isinstance(el.base, A.Id) and el.base.name == "size" \
+                    and len(el.args) == 1:
+                ex = self.expr(el.args[0])
+                if ex.t.rank != 2:
+                    parts = None
+                    break
+                parts += [f"size({ex.code}, 1)", f"size({ex.code}, 2)"]
+            else:
+                ex = self.expr(el)
+                if ex.t.rank != 0:
+                    parts = None
+                    break
+                parts.append(self.to_int(self.to_num(ex)).code)
+        if parts is not None and len(parts) == 3:
+            return _ex(f"{name}3({', '.join(parts)})", T("real", 3))
     if name in ("zeros", "ones"):
         return _array_ctor(self, name, args, "real", "0.0_dp" if name == "zeros" else "1.0_dp")
     if name in ("rand", "randn"):
@@ -606,8 +1027,135 @@ def builtin(self, name: str, args: list):
         if rank == 0:
             return _ex("1.0_dp", REAL)
         if rank == 1:
+            if orient == "col":
+                return _ex(f"eye({dims[0]}, 1)", mat("real"))
             return _ex(f"eye(1, {dims[0]})", mat("real"))
         return _ex(f"eye({', '.join(dims)})", mat("real"))
+    if name == "datenum" and 1 <= nargs <= 6 and not _is_str(args[0]):
+        xs = [self.expr(a) for a in args]
+        if not all(x.t.known for x in xs):
+            return unknown()
+        xs = [self.to_real(self.to_num(x)) for x in xs]
+        if nargs == 1:
+            v = xs[0]
+            if v.t.rank == 0:
+                return v                          # a date number already
+            if v.t.rank == 1:
+                return _ex(f"datenum_v({v.code})", REAL)
+            raise TranslateError("datenum of a matrix is not supported")
+        if any(x.t.rank for x in xs):
+            raise TranslateError("datenum with array arguments is not supported")
+        parts = [x.code for x in xs] + ["1.0_dp"] * 0
+        while len(parts) < 3:
+            parts.append("1.0_dp")
+        while len(parts) < 6:
+            parts.append("0.0_dp")
+        return _ex(f"datenum_ymd({', '.join(parts)})", REAL)
+    if name == "rgb2gray" and nargs == 1:
+        x = self.expr(args[0])
+        if not x.t.known:
+            return unknown()
+        x = self.to_real(self.to_num(x))
+        if x.t.rank == 3:
+            v = x.code
+            return _ex(f"(0.298936021293775_dp * {v}(:, :, 1) + 0.587043074451121_dp * {v}(:, :, 2)"
+                       f" + 0.114020904255103_dp * {v}(:, :, 3))", mat("real"))
+        return x
+    if name == "spconvert" and nargs == 1:
+        x = self.expr(args[0])
+        if not x.t.known:
+            return unknown()
+        return _ex(f"spconvert_m({self.as_matrix(self.to_real(self.to_num(x)))})", mat("real"))
+    if name == "o2f_eig_c" and nargs == 1:
+        x = self.expr(args[0])
+        if not x.t.known:
+            return unknown()
+        if x.t.base == "complex":
+            return _ex(f"cmplx(eig_herm({x.code}), 0.0_dp, kind=dp)", vec("complex", "col"))
+        x = self.to_real(self.to_num(x))
+        return _ex(f"eig_c({self.as_matrix(x)})", vec("complex", "col"))
+    if name == "o2f_scalar_of" and nargs == 1:
+        # internal: the one value of a one-element array (for handles that must
+        # return a scalar)
+        x = self.expr(args[0])
+        if not x.t.known:
+            return unknown()
+        x = self.to_real(self.to_num(x))
+        if x.t.rank == 0:
+            return x
+        return _ex(f"scalar_of({x.code})", REAL)
+    if name == "pinv" and nargs == 1:
+        x = self.to_real(self.to_num(self.expr(args[0])))
+        if not _need([x]):
+            return unknown()
+        return _ex(f"pinv_m({self.as_matrix(x)})", mat("real"))
+    if name == "expint" and nargs == 1:
+        x = self.to_real(self.to_num(self.expr(args[0])))
+        if not _need([x]):
+            return unknown()
+        return _ex(f"expint_e1({x.code})", x.t)
+    if name == "betainc" and nargs == 3:
+        x, a, b = (self.to_real(self.to_num(self.expr(v))) for v in args)
+        if not _need([x, a, b]):
+            return unknown()
+        r = max((x, a, b), key=lambda v: v.t.rank)
+        return _ex(f"betainc_r({x.code}, {a.code}, {b.code})", r.t)
+    if name == "besselk" and nargs == 2:
+        nu, x = (self.to_real(self.to_num(self.expr(a))) for a in args)
+        if not _need([nu, x]):
+            return unknown()
+        if nu.t.rank != 0:
+            raise TranslateError("besselk with an array of orders is not supported")
+        return _ex(f"besselk_nu({nu.code}, {x.code})", x.t)
+    if name == "besseli" and nargs == 2:
+        nu, x = (self.to_real(self.to_num(self.expr(a))) for a in args)
+        if not _need([nu, x]):
+            return unknown()
+        if nu.t.rank != 0:
+            raise TranslateError("besseli with an array of orders is not supported")
+        return _ex(f"besseli_nu({nu.code}, {x.code})", x.t)
+    if name in ("besselj", "bessely") and nargs == 2:
+        nu, x = self.expr(args[0]), self.to_real(self.to_num(self.expr(args[1])))
+        if not _need([nu, x]):
+            return unknown()
+        if nu.t.rank != 0:
+            raise TranslateError(f"{name} with an array of orders is not supported")
+        if nu.t.base == "real" and name == "besselj":
+            return _ex(f"besselj_nu({nu.code}, {x.code})", x.t)
+        if nu.t.base == "real":
+            # an integer order is required by the Fortran intrinsics
+            n = f"order_int({nu.code})"
+        else:
+            n = self.to_int(nu).code
+        fn = "bessel_jn" if name == "besselj" else "bessel_yn"
+        return _ex(f"{fn}({n}, {x.code})", x.t)
+    if name == "odeset":
+        # odeset('RelTol', r, 'AbsTol', a, 'MaxStep', m, 'InitialStep', h): those four,
+        # as a vector (NaN where not given); other options are ignored
+        keys = {"reltol": 0, "abstol": 1, "maxstep": 2, "initialstep": 3}
+        vals = ["nan"] * 4
+        ignored = []
+        for k in range(0, nargs - 1, 2):
+            if not _is_str(args[k]):
+                ignored.append("?")
+                continue
+            key = args[k].value.lower()
+            if key in keys:
+                vals[keys[key]] = self.to_real(self.to_num(self.expr(args[k + 1]))).code
+            else:
+                ignored.append(args[k].value)
+        if ignored:
+            self.warn(f"odeset options ignored: {', '.join(ignored)}")
+        return _ex(f"[{', '.join(vals)}]", vec("real", "row"))
+    if name == "optimset" and nargs == 0:
+        return _ex("0", INT)        # default options
+    if name in ODE_SOLVERS:
+        raise TranslateError(f"{name} is supported as [t, y] = {name}(f, tspan, y0)")
+    if name == "randperm" and nargs in (1, 2):
+        self.uses_rng = True
+        n = self.to_int(self.expr(args[0])).code
+        m = f", {self.to_int(self.expr(args[1])).code}" if nargs == 2 else ""
+        return _ex(f"randperm({n}{m})", vec("int", "row"))
     if name == "randi":
         self.uses_rng = True
         if not args:
@@ -623,6 +1171,18 @@ def builtin(self, name: str, args: list):
             return _ex(f"randi({lo}, {hi})", INT)
         return _ex(f"randi({lo}, {hi}, {', '.join(dims)})", T("int", rank, orient))
 
+    if name == "cat" and nargs >= 3 and isinstance(args[0], A.Num) and args[0].text == "3":
+        # pages stacked along the third dimension
+        parts = [self.to_real(self.to_num(e)) for e in [self.expr(a) for a in args[1:]]]
+        mats = []
+        for p_ in parts:
+            if p_.t.rank == 3:
+                raise TranslateError("cat(3, ...) of 3-D arrays is not supported")
+            mats.append(_ex(self.as_matrix(p_), mat("real")))
+        first = mats[0].code
+        flat = ", ".join(f"reshape({m.code}, [size({m.code})])" for m in mats)
+        return _ex(f"reshape([{flat}], [size({first}, 1), size({first}, 2), {len(mats)}])",
+                   T("real", 3))
     if name == "cat":
         if not args or not isinstance(args[0], A.Num):
             raise TranslateError("cat needs a literal dimension")
@@ -689,6 +1249,7 @@ def builtin(self, name: str, args: list):
         exs = [self.expr(a) for a in args]
         if not _need(exs):
             return unknown()
+        exs = [self.range_bound(self.to_num(x)) for x in exs]    # scalars (first elements)
         a, b = self.to_real(exs[0]).code, self.to_real(exs[1]).code
         n = self.to_int(exs[2]).code if nargs > 2 else "100"
         return _ex(f"linspace({a}, {b}, {n})", vec("real"))
@@ -713,6 +1274,28 @@ def builtin(self, name: str, args: list):
     if not _need(exs):
         return unknown()
 
+    if any(x.t.base == "complex" for x in exs) and name in ("round", "fix", "floor", "ceil") \
+            and nargs == 1:
+        # each part is rounded
+        fn = {"round": "anint", "fix": "aint", "floor": "floor_r", "ceil": "ceil_r"}[name]
+        x = exs[0]
+        return _ex(f"cmplx({fn}(real({x.code})), {fn}(aimag({x.code})), kind=dp)", x.t)
+    if any(x.t.base == "complex" for x in exs) and name in ("std", "var") and nargs == 1 \
+            and exs[0].t.rank == 1:
+        # the variance of complex data uses |x - mean|^2
+        x = exs[0]
+        v = (f"sum(abs({x.code} - sum({x.code}) / size({x.code}))**2) / "
+             f"max(size({x.code}) - 1, 1)")
+        return _ex(f"sqrt({v})" if name == "std" else v, REAL)
+    if name == "eig" and nargs == 1 and exs[0].t.base == "complex" and exs[0].t.rank == 2:
+        # a complex matrix that is real or Hermitian: real eigenvalues
+        return _ex(f"eig_herm({exs[0].code})", vec("real", "col"))
+    if name == "diag" and nargs in (1, 2) and exs[0].t.base == "complex" and exs[0].t.rank >= 1:
+        # the real and imaginary parts separately
+        z = exs[0]
+        k = f", {self.to_int(exs[1]).code}" if nargs == 2 else ""
+        t = mat("complex") if z.t.rank == 1 else vec("complex", "col")
+        return _ex(f"cmplx(diag(real({z.code}){k}), diag(aimag({z.code}){k}), kind=dp)", t)
     if any(x.t.base == "complex" for x in exs) and name not in ELEMENTAL_REAL \
             and name not in COMPLEX_OK:
         raise TranslateError(f"{name} of a complex value is not supported "
@@ -792,7 +1375,14 @@ def builtin(self, name: str, args: list):
         t = a.t if a.t.rank >= b.t.rank else b.t
         return _ex(f"{name}({a.code}, {b.code})", T("int", t.rank, t.orient))
     if name == "nchoosek":
-        a, b = self.to_int(exs[0]), self.to_int(exs[1])
+        e0 = exs[0]
+        if e0.t.rank == 1 and e0.t.base in ("int", "real"):
+            # a one-element vector is a scalar (a longer one would list combinations)
+            e0 = _ex(f"scalar_of({self.to_real(e0).code})", REAL)
+        e1 = exs[1]
+        if e1.t.rank == 1 and e1.t.base in ("int", "real"):
+            e1 = _ex(f"scalar_of({self.to_real(e1).code})", REAL)
+        a, b = self.to_int(e0), self.to_int(e1)
         if a.t.rank:
             raise TranslateError("nchoosek of a vector is not supported")
         return _ex(f"nchoosek({a.code}, {b.code})", REAL)
@@ -805,9 +1395,14 @@ def builtin(self, name: str, args: list):
     if name in ("double", "single"):
         x = exs[0]
         if x.t.base == "bool":
-            return self.to_real(x)
-        if x.t.base == "char":
-            return self.to_real(self.to_num(x))
+            x = self.to_real(x)
+        elif x.t.base == "char":
+            x = self.to_real(self.to_num(x))
+        if name == "single" and x.t.base == "int":
+            x = self.to_real(x)
+        if name == "single" and x.t.base == "real":
+            # values held in double precision, rounded to single precision here
+            return _ex(f"real(real({x.code}, kind(1.0e0)), dp)", x.t)
         return x
     if name == "logical":
         return self.to_bool(exs[0])
@@ -815,10 +1410,23 @@ def builtin(self, name: str, args: list):
         x = self.to_num(exs[0])
         if x.t.base == "int":
             return x
+        if name in ("int64", "uint32", "uint64"):
+            # may not fit in 32 bits: a rounded double
+            return _ex(f"anint({self.to_real(x).code})", T("real", x.t.rank, x.t.orient))
         return _ex(f"nint({x.code})", T("int", x.t.rank, x.t.orient))
     if name == "char":
         if exs[0].t.base == "char" and nargs == 1:
             return exs[0]
+        a0 = args[0]
+        if nargs == 1 and exs[0].t.base == "cell" and isinstance(a0, A.Index) \
+                and len(a0.args) == 1:
+            # char(c(k)) of a cell of strings: its one string, as c{k}
+            sub = self.expr(a0.args[0])
+            if sub.t.rank == 0:
+                return self.expr(A.CellIndex(a0.base, a0.args, line=a0.line))
+        if nargs > 1 and all(x.t.base == "char" and x.t.rank == 0 for x in exs):
+            # char(s1, s2, ...): rows padded with blanks
+            return self.char_matrix(exs, [[a] for a in args])
         x = self.to_int(self.to_num(exs[0]))
         if x.t.rank == 1 and nargs == 1:
             return _ex(f"codes_to_char({x.code})", CHAR)
@@ -826,10 +1434,34 @@ def builtin(self, name: str, args: list):
             raise TranslateError("char of a matrix (a character matrix) is not supported")
         from .types import CHAR1
         return _ex(f"achar({x.code})", CHAR1)
-    if name in ("max", "min", "sort") and any(x.t.base == "complex" for x in exs):
-        raise TranslateError(f"{name} of complex values is not supported")
+    if name in ("max", "min") and any(x.t.base == "complex" for x in exs):
+        x = exs[0]
+        if nargs != 1 or x.t.rank != 1:
+            raise TranslateError(f"{name} of complex values is supported for one vector only")
+        # the element of largest (smallest) absolute value
+        return _ex(f"{name}_z({x.code})", T("complex"))
     if name in ("max", "min"):
         return _maxmin(self, name, args, exs)[0]
+    if name == "mean" and exs[0].t.rank == 3:
+        dim = _reduce_dim(self, args)
+        x = self.to_real(self.to_num(exs[0]))
+        d = 3 if dim == 3 else 1
+        if dim not in (None, 1, 3):
+            raise TranslateError("mean of a 3-D array needs the dimension 1 or 3")
+        return _ex(f"(sum({x.code}, {d}) / size({x.code}, {d}))", mat("real"))
+    if name in ("sum", "prod") and exs[0].t.rank == 3:
+        dim = _reduce_dim(self, args)
+        x = self.to_real(self.to_num(exs[0]))
+        fn = "sum" if name == "sum" else "product"
+        if dim == 3:
+            return _ex(f"{fn}({x.code}, 3)", mat("real"))
+        if dim in (None, 1):
+            # along the first dimension: Octave's 1-by-n-by-p result, held as the
+            # n-by-p matrix (the leading singleton dropped)
+            return _ex(f"{fn}({x.code}, 1)", mat("real"))
+        raise TranslateError(f"{name} of a 3-D array needs the dimension 1 or 3")
+    if name == "squeeze" and nargs == 1:
+        return exs[0]
     if name in ("sum", "prod"):
         x = exs[0]
         dim = _reduce_dim(self, args)
@@ -839,6 +1471,10 @@ def builtin(self, name: str, args: list):
                                    lambda c, d: f"count({c}, {d})")
             x = self.to_num(x)
         fn = "sum" if name == "sum" else "product"
+        if x.t.rank == 2 and dim is None and x.t.base in ("real", "int"):
+            # column sums; a 0x0 matrix gives 0 (1 for prod), as in Octave
+            x = self.to_real(x)
+            return _ex(f"{'sum' if name == 'sum' else 'prod'}_columns({x.code})", vec("real", "row"))
         return _columnwise(self, x, dim, lambda c: f"{fn}({c})", x.t.base,
                            lambda c, d: f"{fn}({c}, {d})")
     if name in ("any", "all"):
@@ -848,6 +1484,8 @@ def builtin(self, name: str, args: list):
                            lambda c, d: f"{name}({c}, {d})")
     if name == "nnz":
         x = self.to_bool(exs[0])
+        if x.t.rank == 0:
+            return _ex(f"merge(1, 0, {x.code})", INT)
         return _ex(f"count({x.code})", INT)
     if name == "mean" and exs[0].t.base == "complex":
         x = exs[0]
@@ -890,8 +1528,12 @@ def builtin(self, name: str, args: list):
         x = self.to_num(exs[0])
         if x.t.rank == 0:
             return x
-        if nargs > 1:
-            raise TranslateError(f"{name} with a dimension argument is not supported")
+        dim = _reduce_dim(self, args)
+        if dim is not None and x.t.rank == 2 and dim == 2:
+            # along the rows
+            return _ex(f"transpose({name}(transpose({x.code})))", x.t)
+        if dim is not None and x.t.rank == 1 and (dim == 2) != (x.t.orient == "row"):
+            return x           # along a dimension of length 1
         return _ex(f"{name}({x.code})", x.t)
     if name in ("cummax", "cummin"):
         x = self.to_real(self.to_num(exs[0]))
@@ -909,15 +1551,24 @@ def builtin(self, name: str, args: list):
         if name == "corrcoef":
             return _ex(f"corrcoef({x.code}, {y.code})", mat("real"))
         return _ex(f"{name}({x.code}, {y.code})", REAL)
+    if name in ("length", "numel") and exs[0].t.base == "empty":
+        return _ex("0", INT)        # [] (an empty argument, say)
     if name in ("numel",):
         x = exs[0]
+        if x.t.base == "char" and x.t.rank == 2:
+            return _ex(f"size({x.code}) * len({x.code})", INT)
         if x.t.base == "char":
             return _ex(f"len({x.code})", INT)
         if x.t.rank == 0:
             return _ex("1", INT)
         return _ex(f"size({x.code})", INT)
+    if name in ("length", "numel") and exs[0].t.base == "empty":
+        return _ex("0", INT)        # [] (an empty argument, say)
     if name == "length":
         x = exs[0]
+        if x.t.base == "char" and x.t.rank == 2:
+            # a character matrix: the larger of its rows and columns
+            return _ex(f"merge(max(size({x.code}), len({x.code})), 0, size({x.code}) > 0)", INT)
         if x.t.base == "char":
             return _ex(f"len({x.code})", INT)
         if x.t.rank == 0:
@@ -929,6 +1580,10 @@ def builtin(self, name: str, args: list):
         x = exs[0]
         d = 1 if name == "rows" else 2
         return _size_dim(self, x, d)
+    if name == "size" and exs[0].t.base == "empty":
+        if nargs == 2:
+            return _ex("0", INT)
+        return _ex("[0, 0]", vec("int"))
     if name == "size":
         x = exs[0]
         if nargs == 2:
@@ -946,6 +1601,11 @@ def builtin(self, name: str, args: list):
         if x.t.base == "char":
             return _ex(f"len({x.code}) == 0", BOOL, P_REL)
         if x.t.rank == 0:
+            m = _min_max_source(self, args[0])
+            if m is not None and x.t.base in ("int", "real"):
+                # x = min(v) of an empty v is [] in Octave; minval/maxval give -+huge
+                sign = "" if m == "min" else "-"
+                return _ex(f"({x.code} == {sign}huge({x.code}))", BOOL, P_REL)
             return _ex(".false.", BOOL)
         return _ex(f"size({x.code}) == 0", BOOL, P_REL)
     if name in ("isscalar", "isvector", "ismatrix", "isrow", "iscolumn", "ischar", "isnumeric",
@@ -985,6 +1645,20 @@ def builtin(self, name: str, args: list):
         return _ex(f"isequal({a.code}, {b.code})", BOOL)
     if name == "dot":
         a, b = self.coerce_pair(exs[0], exs[1])
+        if a.t.rank == 2 or b.t.rank == 2:
+            # sums of products down the columns (dim 1) or along the rows (dim 2)
+            if "complex" in (a.t.base, b.t.base):
+                raise TranslateError("dot of complex matrices is not supported")
+            a, b = self.to_real(a), self.to_real(b)
+            d = 1
+            if nargs == 3:
+                if not isinstance(args[2], A.Num) or args[2].text not in ("1", "2"):
+                    raise TranslateError("dot: the dimension must be 1 or 2")
+                d = int(args[2].text)
+            return _ex(f"sum({a.code} * {b.code}, dim={d})",
+                       vec("real", "row" if d == 1 else "col"))
+        if a.t.base == "real" and b.t.base == "real":
+            return _ex(f"blas_dot({a.code}, {b.code})", REAL)
         return _ex(f"dot_product({a.code}, {b.code})", T(a.t.base))
     if name == "cross":
         a, b = self.to_real(exs[0]), self.to_real(exs[1])
@@ -993,45 +1667,76 @@ def builtin(self, name: str, args: list):
         a, b = self.to_real(exs[0]), self.to_real(exs[1])
         return _ex(f"kron({self.as_matrix(a)}, {self.as_matrix(b)})", mat("real"))
     if name == "norm" and exs[0].t.base == "complex":
+        z = exs[0]
+        p = args[1] if nargs > 1 else None
+        if p is not None and _is_str(p) and p.value == "fro" or p is not None and z.t.rank == 1 \
+                and isinstance(p, A.Num) and p.text == "2":
+            return _ex(f"norm_oct(reshape(abs({z.code}), [size({z.code})]))", REAL)
+        if z.t.rank == 2 and isinstance(p, A.Num) and p.text == "1":
+            return _ex(f"maxval(sum(abs({z.code}), 1))", REAL)
+        if z.t.rank == 2 and (isinstance(p, A.Id) and p.name in ("Inf", "inf")
+                              or _is_str(p) and p.value == "inf"):
+            return _ex(f"maxval(sum(abs({z.code}), 2))", REAL)
+        if z.t.rank == 2 and (p is None or isinstance(p, A.Num) and p.text == "2"):
+            # the largest singular value: sqrt of the largest eigenvalue of Z'*Z
+            return _ex(f"norm2_z({z.code})", REAL)
         if nargs > 1 or exs[0].t.rank == 2:
             raise TranslateError("only the 2-norm of a complex vector is supported")
-        return _ex(f"sqrt(sum(abs({exs[0].code})**2))", REAL)
+        if exs[0].t.rank == 0:
+            return _ex(f"abs({exs[0].code})", REAL)
+        return _ex(f"norm_oct(abs({exs[0].code}))", REAL)
     if name == "norm":
         x = self.to_real(self.to_num(exs[0]))
         p = args[1] if nargs > 1 else None
         if x.t.rank <= 1:
             if p is None or (isinstance(p, A.Num) and p.text == "2"):
-                return _ex(f"norm2({x.code})" if x.t.rank else f"abs({x.code})", REAL)
+                return _ex(f"norm_oct({x.code})" if x.t.rank else f"abs({x.code})", REAL)
             if isinstance(p, A.Num) and p.text == "1":
                 return _ex(f"sum(abs({x.code}))", REAL)
             if isinstance(p, A.Id) and p.name in ("Inf", "inf") or _is_str(p) and p.value == "inf":
                 return _ex(f"maxval(abs({x.code}))", REAL)
             if _is_str(p) and p.value == "fro":
-                return _ex(f"norm2({x.code})", REAL)
+                return _ex(f"norm_oct({x.code})", REAL)
+            xv = x.code if x.t.rank else f"[{x.code}]"
+            if exs[1].t.base == "char":
+                return _ex(f"norm_s(reshape({xv}, [size({xv}), 1]), {exs[1].code})", REAL)
             pe = self.to_real(exs[1])
-            return _ex(f"sum(abs({x.code})**{pe.code})**(1.0_dp/{pe.code})", REAL)
+            return _ex(f"norm_p(reshape({xv}, [size({xv}), 1]), {pe.code})", REAL)
         if p is None or (isinstance(p, A.Num) and p.text == "2"):
             return _ex(f"norm_mat({x.code})", REAL)
         if _is_str(p) and p.value == "fro":
-            return _ex(f"norm2({x.code})", REAL)
+            return _ex(f"norm_oct(reshape({x.code}, [size({x.code})]))", REAL)
         if isinstance(p, A.Num) and p.text == "1":
             return _ex(f"maxval(sum(abs({x.code}), 1))", REAL)
-        if isinstance(p, A.Id) and p.name in ("Inf", "inf"):
+        if isinstance(p, A.Id) and p.name in ("Inf", "inf") or _is_str(p) and p.value == "inf":
             return _ex(f"maxval(sum(abs({x.code}), 2))", REAL)
+        if not isinstance(p, A.Str) and exs[1].t.base == "char":
+            return _ex(f"norm_s({x.code}, {exs[1].code})", REAL)
+        if not isinstance(p, A.Str) and exs[1].t.rank == 0 and exs[1].t.base in ("int", "real"):
+            # p known at run time: a vector p-norm when x is a row or a column
+            return _ex(f"norm_p({x.code}, {self.to_real(exs[1]).code})", REAL)
         raise TranslateError("unsupported matrix norm")
     if name in ("det", "inv", "trace") and exs[0].t.base == "complex":
         x = exs[0]
         if x.t.rank != 2:
             raise TranslateError(f"{name} of a complex scalar or vector")
         return _ex(f"{name}({x.code})", mat("complex") if name == "inv" else COMPLEX)
+    if name == "cond" and nargs == 2 and not (isinstance(args[1], A.Num) and args[1].text == "2"):
+        # cond(A, p) = norm(A, p) * norm(inv(A), p)
+        a, p_ = args
+        e = A.BinOp("*", A.Index(A.Id("norm", 0), [a, p_], 0),
+                    A.Index(A.Id("norm", 0), [A.Index(A.Id("inv", 0), [a], 0), p_], 0), 0)
+        return self.expr(e)
     if name in ("det", "inv", "trace", "chol", "matrix_rank", "rank", "cond", "pinv", "expm"):
         x = self.to_real(self.to_num(exs[0]))
         if x.t.rank == 0:
-            return {"det": x, "trace": x, "inv": _ex(f"1.0_dp / {paren(x, P_MUL + 1)}", REAL, P_MUL)}.get(
-                name, x)
+            return {"det": x, "trace": x, "inv": _ex(f"1.0_dp / {paren(x, P_MUL + 1)}", REAL, P_MUL),
+                    "expm": _ex(f"exp({x.code})", REAL)}.get(name, x)
         if x.t.rank != 2:
             raise TranslateError(f"{name} of a vector")
-        if name in ("pinv", "expm"):
+        if name == "expm":
+            return _ex(f"expm_m({x.code})", mat("real"))
+        if name == "pinv":
             raise TranslateError(f"{name} is not supported")
         fn = "matrix_rank" if name == "rank" else name
         t = mat("real") if name in ("inv", "chol") else (INT if fn == "matrix_rank" else REAL)
@@ -1093,12 +1798,29 @@ def builtin(self, name: str, args: list):
             return _ex(f"cshift({x.code}, -({k.code}))", x.t)
         d = _reduce_dim(self, args, 2) or 1
         return _ex(f"cshift({x.code}, -({k.code}), {d})", x.t)
+    if name == "reshape" and (nargs == 4 or nargs == 2 and isinstance(args[1], A.Matrix)
+                              and len(args[1].rows) == 1 and len(args[1].rows[0]) == 3):
+        # three dimensions: a 3-D array (real)
+        x = self.to_real(self.to_num(exs[0]))
+        dims = args[1:4] if nargs == 4 else args[1].rows[0]
+        if any(isinstance(d, A.Matrix) and not d.rows for d in dims):
+            raise TranslateError("reshape to 3-D with [] is not supported")
+        src = x.code if x.t.rank else f"[{x.code}]"
+        if x.t.rank >= 2:
+            src = f"reshape({x.code}, [size({x.code})])"
+        dc = ", ".join(self.to_int(self.expr(d)).code for d in dims)
+        return _ex(f"reshape({src}, [{dc}])", T("real", 3))
     if name == "reshape":
         x = self.to_num(exs[0])
         if nargs == 2:
             a = args[1]
             if isinstance(a, A.Matrix) and len(a.rows) == 1 and len(a.rows[0]) == 2:
                 dims = a.rows[0]
+            elif isinstance(a, A.Index) and isinstance(a.base, A.Id) and a.base.name == "size" \
+                    and len(a.args) == 1 and self.expr(a.args[0]).t.rank == 2:
+                # reshape(x, size(A)) with A a matrix
+                dims = [A.Index(A.Id("size", 0), [a.args[0], A.Num("1", 0)], 0),
+                        A.Index(A.Id("size", 0), [a.args[0], A.Num("2", 0)], 0)]
             else:
                 raise TranslateError("reshape needs two dimensions")
         else:
@@ -1107,6 +1829,22 @@ def builtin(self, name: str, args: list):
 
         def one(n):
             return isinstance(n, A.Num) and n.text == "1"
+
+        def empty(n):
+            return isinstance(n, A.Matrix) and not any(n.rows)
+        if empty(dims[0]) and empty(dims[1]):
+            raise TranslateError("reshape: only one dimension can be []")
+        if empty(dims[0]) or empty(dims[1]):
+            # [] stands for the size the other dimension leaves
+            other = dims[1] if empty(dims[0]) else dims[0]
+            if one(other):
+                if empty(dims[0]):
+                    return _ex(f"reshape({src}, [size({src})])", T(x.t.base, 1, "col"))
+                return _ex(f"reshape({src}, [size({src})])", T(x.t.base, 1, "row"))
+            oc = self.to_int(self.expr(other)).code
+            if empty(dims[0]):
+                return _ex(f"reshape({src}, [size({src}) / ({oc}), {oc}])", mat(x.t.base))
+            return _ex(f"reshape({src}, [{oc}, size({src}) / ({oc})])", mat(x.t.base))
         mc = self.to_int(self.expr(dims[0])).code
         nc = self.to_int(self.expr(dims[1])).code
         if one(dims[0]):
@@ -1145,29 +1883,51 @@ def builtin(self, name: str, args: list):
         if x.t.rank == 0:
             return x
         if x.t.rank == 2:
-            raise TranslateError("sort of a matrix is not supported")
-        x = self.to_real(x) if x.t.base != "int" else x
+            x = self.to_real(x)
+            if nargs > 1 and isinstance(args[1], A.Num) and args[1].text == "2":
+                # each row is sorted
+                return _ex(f"transpose(sort_columns(transpose({x.code}){', descend=.true.' if desc else ''}))",
+                           mat("real"))
+            # each column is sorted
+            return _ex(f"sort_columns({x.code}{', descend=.true.' if desc else ''})", mat("real"))
+        x = self.to_real(x) if x.t.base not in ("int", "complex") else x
         return _ex(f"sort({x.code}{', descend=.true.' if desc else ''})", x.t)
     if name == "find":
         x = self.to_bool(exs[0])
         n = f", {self.to_int(exs[1]).code}" if nargs > 1 else ""
         if x.t.rank == 0:
             return _ex(f"find([{x.code}]{n})", vec("int"))
-        if x.t.rank == 2:
+        if x.t.rank in (2, 3):
             return _ex(f"find(reshape({x.code}, [size({x.code})]){n})", vec("int", "col"))
         return _ex(f"find({x.code}{n})", T("int", 1, x.t.orient))
     if name == "diff":
         x = self.to_num(exs[0])
+        if nargs == 2 and x.t.rank == 1:
+            k = self.to_int(self.to_num(exs[1])).code
+            return _ex(f"diff_k({self.to_real(x).code}, {k})", T("real", 1, x.t.orient))
         if nargs > 1:
             raise TranslateError("diff with an order argument is not supported")
         if x.t.rank == 0:
             return _ex("[real(dp) ::]", vec("real"))
         return _ex(f"diff({x.code})", x.t)
+    if name == "unique" and any(_is_str(a) and a.value == "rows" for a in args[1:]) \
+            and exs[0].t.rank == 2:
+        # distinct rows, sorted
+        x = self.to_real(self.to_num(exs[0]))
+        u = self.temp_for(mat("real"))
+        i = self.temp_for(vec("real", "col"))
+        j = self.temp_for(vec("real", "col"))
+        self.pre.append(f"call unique_rows_sub({x.code}, {u}, {i}, {j})")
+        return _ex(u, mat("real"))
     if name == "unique":
         x = self.to_num(exs[0])
         t = x.t if x.t.rank == 1 else T(x.t.base, 1, "col")
         src = x.code if x.t.rank == 1 else f"reshape({x.code}, [size({x.code})])"
         return _ex(f"unique({src})", t)
+    if name == "ismember" and exs[0].t.base == "cell" and exs[1].t.base == "char" \
+            and exs[1].t.rank == 0:
+        # ismember(cells, 'word'): each cell compared with the word
+        return _ex(f"strcmp({exs[0].code}, {exs[1].code})", T("bool", 1, exs[0].t.orient or "row"))
     if name == "ismember" and exs[1].t.base == "cell":
         if exs[0].t.base != "char":
             raise TranslateError("ismember(x, cell array) needs a string x")
@@ -1180,27 +1940,234 @@ def builtin(self, name: str, args: list):
         if a.t.rank == 0:
             return _ex(f"any({sc} == {paren(a, P_ADD)})", BOOL)
         return _ex(f"ismember({a.code}, {sc})", T("bool", a.t.rank, a.t.orient))
-    if name in ("setdiff", "intersect", "union"):
+    if name == "setdiff" and nargs == 3 and _is_str(args[2]) and args[2].value == "rows":
+        # rows of A that are not rows of B, sorted and distinct
+        a, b = (self.to_real(self.to_num(e)) for e in exs[:2])
+        a, b = (_ex(self.as_matrix(e), mat("real")) for e in (a, b))
+        return _ex(f"setdiff_rows({a.code}, {b.code})", mat("real"))
+    if name in ("setdiff", "intersect", "union", "setxor") and nargs == 2:
         a, b = self.coerce_pair(exs[0], exs[1])
         a, b = self.to_real(a), self.to_real(b)
+        # scalars and matrices are vectors here
+        a, b = (_ex(f"[{x.code}]", vec("real")) if x.t.rank == 0 else
+                _ex(f"reshape({x.code}, [size({x.code})])", vec("real", "col"))
+                if x.t.rank == 2 else x for x in (a, b))
+        if name == "setxor":
+            return _ex(f"setdiff(union({a.code}, {b.code}), intersect({a.code}, {b.code}))",
+                       vec("real", a.t.orient or "row"))
         return _ex(f"{name}({a.code}, {b.code})", vec("real", a.t.orient or "row"))
     if name == "trapz":
         if nargs == 1:
             return _ex(f"trapz({self.to_real(exs[0]).code})", REAL)
-        return _ex(f"trapz({self.to_real(exs[0]).code}, {self.to_real(exs[1]).code})", REAL)
+        x, y = self.to_real(exs[0]), self.to_real(exs[1])
+        xc = x.code if x.t.rank != 2 else f"reshape({x.code}, [size({x.code})])"
+        yc = y.code if y.t.rank != 2 else f"reshape({y.code}, [size({y.code})])"
+        # a one-column y (held as a matrix): its integral
+        return _ex(f"trapz({xc}, {yc})", REAL)
     if name == "polyval":
         p, x = self.to_real(exs[0]), self.to_real(exs[1])
         return _ex(f"polyval({p.code}, {x.code})", T("real", x.t.rank, x.t.orient))
     if name == "polyfit":
         x, y, n = self.to_real(exs[0]), self.to_real(exs[1]), self.to_int(exs[2])
         return _ex(f"polyfit({x.code}, {y.code}, {n.code})", vec("real"))
+    if name == "interp1" and nargs > 3 and _is_str(args[3]) and args[3].value in ("spline", "*spline"):
+        x, y, xi = (self.to_real(self.to_num(e)) for e in exs[:3])
+        xc = xi.code if xi.t.rank == 1 else f"[{xi.code}]"
+        code = f"spline_eval({x.code}, {y.code}, {xc})"
+        return _ex(code if xi.t.rank == 1 else f"sum({code})", T("real", xi.t.rank, xi.t.orient))
+    if name == "spline" and nargs == 3:
+        x, y, xi = (self.to_real(self.to_num(e)) for e in exs[:3])
+        if xi.t.rank == 2 or y.t.rank == 2:
+            raise TranslateError("spline of matrices is not supported")
+        xc = xi.code if xi.t.rank == 1 else f"[{xi.code}]"
+        code = f"spline_eval({x.code}, {y.code}, {xc})"
+        return _ex(code if xi.t.rank == 1 else f"sum({code})", T("real", xi.t.rank, xi.t.orient))
     if name == "interp1":
         if nargs > 3 and not (_is_str(args[3]) and args[3].value == "linear"):
-            raise TranslateError("only linear interp1 is supported")
+            raise TranslateError("only linear and spline interp1 are supported")
         x, y, xi = (self.to_real(e) for e in exs[:3])
+        if y.t.rank == 2:
+            # each column of y
+            if xi.t.rank == 0:
+                return _ex(f"interp1({x.code}, {y.code}, {xi.code})", vec("real", "row"))
+            if xi.t.rank == 1:
+                return _ex(f"interp1({x.code}, {y.code}, {xi.code})", mat("real"))
         return _ex(f"interp1({x.code}, {y.code}, {xi.code})", T("real", xi.t.rank, xi.t.orient))
     if name == "meshgrid":
         raise TranslateError("meshgrid needs two outputs: [X, Y] = meshgrid(x, y)")
+    # sparse matrices are stored as ordinary (dense) matrices
+    if name in ("sparse", "spalloc", "spzeros") and nargs in (2, 3) and name != "sparse" \
+            or name == "sparse" and nargs == 2:
+        m, n = (self.to_int(self.to_num(x)).code for x in exs[:2])
+        return _ex(f"zeros({m}, {n})", mat("real"))
+    if name == "sparse" and nargs == 1 and exs[0].t.base == "complex":
+        return exs[0]
+    if name == "sparse" and nargs == 1:
+        x = self.to_real(self.to_num(exs[0]))
+        return x if x.t.rank == 2 else _ex(f"{'col_mat' if x.t.orient == 'col' else 'row_mat'}"
+                                           f"({x.code})" if x.t.rank == 1
+                                           else f"reshape([{x.code}], [1, 1])", mat("real"))
+    if name == "sparse" and nargs in (3, 5, 6):
+        iv, jv, vv = (self.to_num(x) for x in exs[:3])
+        def vecof(x, conv):
+            x = conv(x)
+            if x.t.rank == 2:
+                return f"reshape({x.code}, [size({x.code})])"
+            return x.code if x.t.rank == 1 else f"[{x.code}]"
+        ic, jc = vecof(iv, self.to_int), vecof(jv, self.to_int)
+        cplx = vv.t.base == "complex"
+        vc = vecof(vv, self.to_complex if cplx else self.to_real)
+        dims = ""
+        if nargs >= 5:
+            dims = f", {self.to_int(self.to_num(exs[3])).code}, {self.to_int(self.to_num(exs[4])).code}"
+        return _ex(f"sparse_build{'_z' if cplx else ''}({ic}, {jc}, {vc}{dims})",
+                   mat("complex" if cplx else "real"))
+    if name in ("full", "spfun") and nargs == 1:
+        return exs[0]
+    if name == "issparse" and nargs == 1:
+        return _ex(".false.", BOOL)
+    if name == "speye":
+        rank, orient, dims = _dims_from_args(self, args)
+        if rank == 0:
+            return _ex("eye(1, 1)", mat("real"))
+        if len(dims) == 1:
+            dims = dims * 2
+        return _ex(f"eye({', '.join(dims)})", mat("real"))
+    if name == "spdiags" and nargs == 4:
+        b = self.to_real(self.to_num(exs[0]))
+        d = self.to_int(self.to_num(exs[1]))
+        bc = b.code if b.t.rank == 2 else (f"col_mat({b.code})" if b.t.rank == 1
+                                           else f"reshape([{b.code}], [1, 1])")
+        dc = d.code if d.t.rank == 1 else f"[{d.code}]"
+        m, n = (self.to_int(self.to_num(x)).code for x in exs[2:4])
+        return _ex(f"spdiags_build({bc}, {dc}, {m}, {n})", mat("real"))
+    if name == "eps" and nargs == 1 and not _is_str(args[0]):
+        x = self.to_real(self.to_num(exs[0]))
+        return _ex(f"eps_of({x.code})", x.t)
+    if name == "eps" and nargs == 0:
+        return _ex("epsilon(1.0_dp)", REAL)
+    if name in ("strncmp", "strncmpi") and nargs == 3:
+        a, b = exs[0], exs[1]
+        if a.t.base != "char" or b.t.base != "char":
+            raise TranslateError(f"{name} of non-character data is not supported")
+        n = self.to_int(self.to_num(exs[2])).code
+        fn = "strncmp_s" if name == "strncmp" else "strncmpi_s"
+        return _ex(f"{fn}({a.code}, {b.code}, {n})", BOOL)
+    if name == "strtok" and nargs in (1, 2):
+        d = exs[1].code if nargs == 2 else "char(32)//char(9)//char(10)//char(11)//char(12)//char(13)//char(0)"
+        t1, t2 = self.temp_for(CHAR), self.temp_for(CHAR)
+        self.pre.append(f"call strtok_sub({exs[0].code}, {d}, {t1}, {t2})")
+        return _ex(t1, CHAR)
+    if name == "beta" and nargs == 2:
+        a, b = self.coerce_pair(self.to_real(self.to_num(exs[0])), self.to_real(self.to_num(exs[1])))
+        a, b, st = self.broadcast(a, b, "+")
+        return _ex(f"exp(log_gamma({a.code}) + log_gamma({b.code}) - log_gamma({a.code} + {b.code}))",
+                   T("real", st.rank, st.orient))
+    if name == "str2func" and nargs >= 1:
+        if exs[0].t.base != "char":
+            raise TranslateError("str2func needs a string")
+        # a formula such as '@(x) x.^2' is compiled and evaluated at run time
+        from .types import FORMULA
+        return _ex(exs[0].code, FORMULA, exs[0].prec)
+    if name in ("system", "unix", "dos") and nargs >= 1:
+        # status = system(cmd): the command's exit status
+        return _ex(f"run_command({exs[0].code})", INT)
+    if name == "vectorize" and nargs == 1 and exs[0].t.base == "char":
+        return _ex(f"vectorize_str({exs[0].code})", CHAR)
+    if name == "inpolygon" and nargs == 4:
+        xs = [self.to_real(self.to_num(e)) for e in exs]
+        def flat(x):
+            return x.code if x.t.rank == 1 else f"[{x.code}]" if x.t.rank == 0 else \
+                f"reshape({x.code}, [size({x.code})])"
+        code = f"inpolygon_v({', '.join(flat(x) for x in xs)})"
+        x = xs[0]
+        if x.t.rank == 0:
+            return _ex(f"any({code})", BOOL)
+        return _ex(code, T("bool", 1, x.t.orient if x.t.rank == 1 else "col"))
+    if name == "isfile" and nargs == 1:
+        return _ex(f"exist_file({exs[0].code}) == 2", BOOL, P_REL)
+    if name == "fileparts" and nargs == 1:
+        d, n, e = (self.temp_for(CHAR) for _ in range(3))
+        self.pre.append(f"call fileparts_sub({exs[0].code}, {d}, {n}, {e})")
+        return _ex(d, CHAR)
+    if name == "xor" and nargs == 2:
+        a, b = self.to_bool(exs[0]), self.to_bool(exs[1])
+        a, b, st = self.broadcast(a, b, "+")
+        return _ex(f"{paren(a, P_AND + 1)} .neqv. {paren(b, P_AND + 1)}",
+                   T("bool", st.rank, st.orient), 0)
+    if name == "realmin" and (nargs == 0 or nargs == 1 and _is_str(args[0])
+                              and args[0].value == "double"):
+        return _ex("tiny(1.0_dp)", REAL)
+    if name == "realmax" and (nargs == 0 or nargs == 1 and _is_str(args[0])
+                              and args[0].value == "double"):
+        return _ex("huge(1.0_dp)", REAL)
+    if name == "ndims" and nargs == 1:
+        return _ex("3" if exs[0].t.rank == 3 else "2", T("int", 0))
+    if name == "isstring" and nargs == 1:
+        return _ex(".false.", T("bool", 0))      # Octave 6: no string class
+    if name == "toeplitz" and nargs in (1, 2):
+        c = self.to_real(self.to_num(exs[0]))
+        c = _ex(f"[{c.code}]", vec("real")) if c.t.rank == 0 else c
+        if nargs == 1:
+            return _ex(f"toeplitz({c.code}, {c.code})", mat("real"))
+        r = self.to_real(self.to_num(exs[1]))
+        r = _ex(f"[{r.code}]", vec("real")) if r.t.rank == 0 else r
+        return _ex(f"toeplitz({c.code}, {r.code})", mat("real"))
+    if name == "wilkinson" and nargs == 1:
+        return _ex(f"wilkinson({self.to_int(exs[0]).code})", mat("real"))
+    if name == "rcond" and nargs == 1 and exs[0].t.base != "complex":
+        a = self.to_real(self.to_num(exs[0]))
+        if a.t.rank == 0:
+            return _ex(f"rcond_m(reshape([{a.code}], [1, 1]))", REAL)
+        return _ex(f"rcond_m({a.code})", REAL)
+    if name == "humps" and nargs == 1:
+        x = self.to_real(self.to_num(exs[0]))
+        return _ex(f"(1.0_dp / (({x.code} - 0.3_dp)**2 + 0.01_dp) + 1.0_dp / (({x.code} - "
+                   f"0.9_dp)**2 + 0.04_dp) - 6.0_dp)", x.t)
+    if name == "nonzeros" and nargs == 1 and exs[0].t.base != "complex":
+        x = self.to_real(self.to_num(exs[0]))
+        if x.t.rank == 0:
+            return _ex(f"pack([{x.code}], [{x.code}] /= 0.0_dp)", vec("real", "col"))
+        return _ex(f"pack({x.code}, {x.code} /= 0.0_dp)", vec("real", "col"))
+    if name == "poly" and nargs == 1 and exs[0].t.base == "complex" and exs[0].t.rank <= 1:
+        z = exs[0]
+        zc = z.code if z.t.rank == 1 else f"[{z.code}]"
+        return _ex(f"poly_zc({zc})", T("complex", 1, "row"))
+    if name == "poly" and nargs == 1 and exs[0].t.base != "complex":
+        x = self.to_real(self.to_num(exs[0]))
+        if x.t.rank == 2:
+            # poly(A): the characteristic polynomial from eig(A); real for a real A
+            e = self.expr(A.Index(A.Id("eig", 0), [args[0]], 0))
+            if e.t.base == "complex":
+                return _ex(f"poly_zr({e.code})", vec("real", "row"))
+            if not e.t.known:
+                return unknown()
+            return _ex(f"poly_v({self.to_real(e).code})", vec("real", "row"))
+        if x.t.rank == 0:
+            x = _ex(f"[{x.code}]", vec("real"))
+        return _ex(f"poly_v({x.code})", vec("real", "row"))
+    if name == "vander" and nargs in (1, 2):
+        x = self.to_real(self.to_num(exs[0]))
+        n = f", {self.to_int(exs[1]).code}" if nargs == 2 else ""
+        return _ex(f"vander({x.code}{n})", mat("real"))
+    if name == "sortrows" and nargs in (1, 2):
+        a, cols = _sortrows_args(self, args)
+        tmp = self.temp_for(mat("real"))
+        itmp = self.temp_for(vec("int", "col"))
+        self.pre.append(f"call sortrows_sub({a}, {cols}, {tmp}, {itmp})")
+        return _ex(tmp, mat("real"))
+
+    if name == "histc" and nargs == 2:
+        # n = histc(x, edges): the counts of [n, idx] = histc(x, edges)
+        x, e = (self.to_real(self.to_num(v)) for v in exs[:2])
+        xc = x.code if x.t.rank == 1 else f"[{x.code}]" if x.t.rank == 0 else \
+            f"reshape({x.code}, [size({x.code})])"
+        # the counts take the orientation of x (of the edges when x is a scalar)
+        no = (x.t.orient if x.t.rank == 1 else e.t.orient) or "row"
+        tn = self.temp_for(T("real", 1, no))
+        ti = self.temp_for(T("real", 1, x.t.orient or "row"))
+        self.pre.append(f"call histc_sub({xc}, {e.code}, {tn}, {ti})")
+        return _ex(tn, T("real", 1, no))
 
     # ---- strings
     if name in ("num2str", "int2str"):
@@ -1210,7 +2177,11 @@ def builtin(self, name: str, args: list):
         if x.t.base == "complex":
             if x.t.rank or nargs > 1:
                 raise TranslateError("num2str of a complex array is not supported")
-            return _ex(f"num2str({x.code})", CHAR)
+            a0 = args[0]
+            if isinstance(a0, A.Index) and isinstance(a0.base, A.Id) and a0.base.name == "complex":
+                return _ex(f"num2str({x.code})", CHAR)
+            # Octave narrows a complex value with zero imaginary part to real
+            return _ex(f"num2str_zn({x.code})", CHAR)
         x = self.to_num(x)
         if name == "int2str":
             x = self.to_real(x)
@@ -1220,14 +2191,26 @@ def builtin(self, name: str, args: list):
                 return _ex(f"sprintf({exs[1].code}, [oarg({x.code})])", CHAR)
             return _ex(f"num2str({x.code}, {self.to_int(exs[1]).code})", CHAR)
         if x.t.rank == 2:
-            raise TranslateError("num2str of a matrix is not supported")
+            # a character matrix, one row per row of x (as Octave's num2str)
+            from .types import CHARMAT
+            return _ex(f"num2str_mat({self.to_real(x).code})", CHARMAT)
         return _ex(f"num2str({x.code})", CHAR)
+    if name == "mat2str" and exs[0].t.base == "bool":
+        # logical values are written true/false
+        x = exs[0]
+        if x.t.rank == 0:
+            return _ex(f'trim(merge("true ", "false", {x.code}))', CHAR)
+        if x.t.rank == 1:
+            sep = ";" if x.t.orient == "col" else " "
+            return _ex(f'mat2str_bool({x.code}, "{sep}")', CHAR)
     if name == "mat2str":
         x = self.to_num(exs[0])
         prec = f", {self.to_int(exs[1]).code}" if nargs > 1 else ""
         if x.t.rank == 1 and x.t.orient == "col":
             return _ex(f"mat2str(col_mat({self.to_real(x).code}){prec})", CHAR)
         return _ex(f"mat2str({self.to_real(x).code}{prec})", CHAR)
+    if name in ("upper", "lower", "toupper", "tolower") and exs[0].t.base != "char":
+        return exs[0]          # numbers are returned unchanged
     if name in ("upper", "lower", "toupper", "tolower"):
         fn = "upper" if name in ("upper", "toupper") else "lower"
         return _ex(f"{fn}({exs[0].code})", CHAR)
@@ -1238,10 +2221,18 @@ def builtin(self, name: str, args: list):
     if name == "strcat":
         parts = []
         for x in exs:
+            if x.t.base == "empty":
+                continue            # [] adds nothing
+            if x.t.base in ("int", "real") and x.t.rank == 0:
+                parts.append(f"achar({self.to_int(x).code})")     # a character code
+                continue
+            if x.t.base in ("int", "real") and x.t.rank == 1:
+                parts.append(f"codes_to_char({self.to_int(x).code})")
+                continue
             if x.t.base != "char":
                 raise TranslateError("strcat of non-character data")
             parts.append(f"trim({x.code})")
-        return _ex(" // ".join(parts), CHAR, 5)
+        return _ex(" // ".join(parts) if parts else '""', CHAR, 5)
     if name in ("strcmp", "strcmpi"):
         cells = [x for x in exs if x.t.base == "cell"]
         if cells:
@@ -1255,6 +2246,10 @@ def builtin(self, name: str, args: list):
         if name == "index":
             return _ex(f"index({exs[0].code}, {exs[1].code})", INT)
         return _ex(f"strfind({exs[0].code}, {exs[1].code})", vec("int"))
+    if name == "str2double" and exs[0].t.base in ("int", "real", "bool") and exs[0].t.rank == 0:
+        return _ex("nan", REAL)            # str2double of a number is NaN
+    if name == "str2num" and exs[0].t.base in ("int", "real", "bool"):
+        return _ex('error_value("str2num: S must be a string or string array")', REAL)
     if name in ("str2num", "str2double"):
         return _ex(f"str2double({exs[0].code})", REAL)
     if name == "blanks":
@@ -1263,11 +2258,21 @@ def builtin(self, name: str, args: list):
         return _ex(f"dec2bin({self.to_int(exs[0]).code})", CHAR)
     if name in ("fflush", "stdout", "stderr"):
         return _ex("1" if name != "stderr" else "2", INT)
+    if not knows_function(name):
+        # neither Octave nor the program has it: Octave fails only if the call is
+        # reached, and so does the translation
+        self.warn(f"'{name}' is undefined: the program stops if it is called")
+        return _ex(f'undefined_function("{name}")', REAL)
     raise TranslateError(f"unsupported function '{name}'")
 
 
 def _size_vec(self, x) -> str:
     t = x.t
+    if t.rank == 3:
+        # Octave drops a trailing singleton dimension: size(zeros(9, 9, 1)) is [9 9]
+        return f"size3_oct({x.code})" if t.base == "real" else f"shape({x.code})"
+    if t.base == "char" and t.rank == 2:
+        return f"[size({x.code}), len({x.code})]"
     if t.base == "char":
         return f"[1, len({x.code})]"
     if t.rank == 0:
@@ -1279,6 +2284,10 @@ def _size_vec(self, x) -> str:
 
 def _size_dim(self, x, d: int):
     t = x.t
+    if t.rank == 3:
+        return _ex(f"size({x.code}, {d})" if d <= 3 else "1", INT)
+    if t.base == "char" and t.rank == 2:
+        return _ex(f"size({x.code})" if d == 1 else f"len({x.code})" if d == 2 else "1", INT)
     if t.base == "char":
         return _ex("1" if d == 1 else f"len({x.code})", INT)
     if t.rank == 0 or d > 2:
@@ -1314,8 +2323,161 @@ def _maxmin(self, name, args, exs, nout=1):
     return [val, _ex(f"{fn}loc({x.code}, {d})", T("int", 1, "row" if d == 1 else "col"))]
 
 
+ODE_SOLVERS = ("ode45", "ode23", "ode15s", "ode23s", "ode113")
+
+
+def _ode_solver(self, name, args, nout):
+    """[t, y] = ode45(f, tspan, y0[, options]): options are ignored."""
+    from .translator import unknown
+    if nout != 2:
+        raise TranslateError(f"{name} is supported as [t, y] = {name}(f, tspan, y0)")
+    if len(args) < 3:
+        raise TranslateError(f"{name} needs a function, a time span and an initial value")
+    ts = self.expr(args[1])
+    y0 = self.expr(args[2])
+    if not _need([ts, y0]):
+        return ("exprs", [unknown()] * nout)
+    ts, y0 = self.to_real(self.to_num(ts)), self.to_real(self.to_num(y0))
+    if ts.t.rank != 1:
+        raise TranslateError(f"{name}: the time span must be a vector")
+    if y0.t.rank == 2:
+        # Octave uses y0(:)
+        y0 = _ex(f"reshape({y0.code}, [size({y0.code})])", vec("real", "col"))
+    if y0.t.rank == 1:
+        argtypes, code = (REAL, vec("real", "col")), y0.code
+    else:
+        argtypes, code = (REAL, REAL), y0.code
+    proc = self.handle_arg(args[0], argtypes, result_rank=y0.t.rank)
+    if proc == "?":
+        return ("exprs", [unknown()] * nout)
+    method = "ode45" if name in ("ode45", "ode113") else "ode23"
+    if name in ("ode15s", "ode23s"):
+        self.warn(f"{name} is replaced by the explicit solver ode23")
+    opts = "[real(dp) ::]"
+    if len(args) >= 4:
+        o = self.expr(args[3])
+        if o.t.known and o.t.base == "real" and o.t.rank == 1:
+            opts = o.code
+    self.pre.append(f"call ode_options({opts})")
+    return ("call", "ode_solve", [proc, ts.code, code, f'"{method}"'],
+            [vec("real", "col"), mat("real")])
+
+
+def _hist_args(self, args):
+    y = self.to_real(self.to_num(self.expr(args[0])))
+    if y.t.rank == 2:
+        raise TranslateError("hist of a matrix is not supported")
+    if y.t.rank == 0:
+        y = _ex(f"[{y.code}]", vec("real"))
+    nb, centers = "10", "[real(dp) ::]"
+    if len(args) == 2:
+        b = self.expr(args[1])
+        if b.t.rank == 0:
+            nb = self.to_int(b).code
+        else:
+            centers = self.to_real(self.to_num(b)).code
+    return "hist_sub", [y.code, nb, centers]
+
+
+def _sortrows_args(self, args):
+    a = self.to_real(self.to_num(self.expr(args[0])))
+    if a.t.rank == 1:
+        a = _ex(f"{'col_mat' if a.t.orient == 'col' else 'row_mat'}({a.code})", mat("real"))
+    elif a.t.rank == 0:
+        a = _ex(f"reshape([{a.code}], [1, 1])", mat("real"))
+    if len(args) > 1:
+        c = self.to_int(self.to_num(self.expr(args[1])))
+        cols = c.code if c.t.rank else f"[{c.code}]"
+    else:
+        cols = "[integer ::]"
+    return a.code, cols
+
+
 def builtin_multi(self, name: str, args: list, nout: int):
     from .translator import Ex, unknown
+    if name in ODE_SOLVERS:
+        return _ode_solver(self, name, args, nout)
+    if name == "hist" and 1 <= len(args) <= 2 and nout <= 2:
+        return ("call", *_hist_args(self, args), [vec("real", "row"), vec("real", "row")])
+    if name == "fscanf" and 2 <= len(args) <= 3 and nout == 2:
+        fx = [self.expr(a) for a in args]
+        if not _need(fx):
+            return ("exprs", [unknown()] * nout)
+        if _is_str(args[1]) and any(c in args[1].value for c in ("%s", "%c", "%[")):
+            raise TranslateError("fscanf: only numeric conversions are supported")
+        one = ("call", "fscanf_sub", [self.to_int(fx[0]).code, fx[1].code, "-1"],
+               [vec("real", "col"), REAL])
+        if len(args) == 2:
+            return one
+        if fx[2].t.rank == 0 and not (isinstance(args[2], A.Id) and args[2].name in ("Inf", "inf")):
+            return ("call", "fscanf_sub", [self.to_int(fx[0]).code, fx[1].code,
+                                           self.to_int(fx[2]).code], [vec("real", "col"), REAL])
+        size = args[2]
+        if isinstance(size, A.Matrix) and len(size.rows) == 1 and len(size.rows[0]) == 2:
+            m = self.to_int(self.expr(size.rows[0][0])).code
+            return ("call", "fscanf_sub_m", [self.to_int(fx[0]).code, fx[1].code, m],
+                    [mat("real"), REAL])
+        return one
+    if name == "sscanf" and len(args) in (2, 3) and 2 <= nout <= 4:
+        exs = [self.expr(a) for a in args]
+        if not _need(exs):
+            return ("exprs", [unknown()] * nout)
+        if _is_str(args[1]) and any(c in args[1].value for c in ("%s", "%c", "%[")):
+            raise TranslateError("sscanf: only numeric conversions are supported")
+        if exs[0].t.base != "char" or exs[1].t.base != "char":
+            raise TranslateError("sscanf needs a string and a format")
+        lim = ["-1"]
+        if len(args) == 3:
+            if exs[2].t.rank != 0:
+                raise TranslateError("sscanf: only a scalar size is supported")
+            lim = [self.to_int(exs[2]).code]
+        return ("call", "sscanf_sub", [exs[0].code, exs[1].code] + lim,
+                [vec("real", "col"), REAL, CHAR, REAL])
+    if name in ("contour", "contourf", "contour3", "contourc", "frame2im", "getframe"):
+        # drawing is not translated: placeholder values for the contour matrix and
+        # the graphics handle
+        return ("exprs", [_ex("0.0_dp", REAL) for _ in range(nout)])
+    if name == "fread" and 1 <= len(args) <= 3 and nout == 2:
+        fid, n = _fread_args(self, args)
+        return ("call", "fread_sub", [fid, n], [vec("real", "col"), REAL])
+    if name == "log2" and len(args) == 1 and nout == 2:
+        # [f, e] = log2(x): x = f * 2^e with 0.5 <= |f| < 1
+        x = self.to_real(self.to_num(self.expr(args[0])))
+        if x.t.rank != 0:
+            raise TranslateError("[f, e] = log2(x) is supported for scalars")
+        return ("call", "log2_sub", [x.code], [REAL, REAL])
+    if name == "ind2sub" and len(args) == 2 and nout == 2:
+        # i = mod(ind - 1, m) + 1, j = floor((ind - 1) / m) + 1
+        d = args[0]
+        if isinstance(d, A.Matrix) and len(d.rows) == 1 and len(d.rows[0]) >= 1:
+            m = d.rows[0][0]
+        else:
+            m = A.Index(d, [A.Num("1")])
+        k = A.BinOp("-", args[1], A.Num("1"))
+        i = A.BinOp("+", A.Index(A.Id("mod"), [k, m]), A.Num("1"))
+        j = A.BinOp("+", A.Index(A.Id("floor"), [A.BinOp("./", k, m)]), A.Num("1"))
+        return ("exprs", [self.expr(i), self.expr(j)])
+    if name == "gradient" and len(args) in (1, 2, 3) and nout == 2:
+        exs = [self.expr(a) for a in args]
+        if not _need(exs):
+            return ("exprs", [unknown()] * nout)
+        z = self.to_real(self.to_num(exs[0]))
+        if z.t.rank != 2:
+            raise TranslateError("[gx, gy] = gradient(z) is supported for matrices")
+        sp = [self.to_real(self.to_num(e)) for e in exs[1:]]
+        if any(e.t.rank != 0 for e in sp):
+            raise TranslateError("gradient: only scalar spacings are supported")
+        hx = sp[0].code if sp else "1.0_dp"
+        hy = sp[-1].code if sp else "1.0_dp"
+        return ("call", "gradient2", [z.code, hx, hy], [mat("real"), mat("real")])
+    if name == "fminbnd" and nout in (3, 4):
+        first = _handle_builtin(self, name, args[:3])
+        if not first.t.known:
+            return ("exprs", [unknown()] * nout)
+        fcall = first.code.split("(", 1)
+        outs = [first.t, REAL, REAL] + ([REAL] if nout == 4 else [])
+        fn = "fminbnd_sub4" if nout == 4 else "fminbnd_sub3"
+        return ("call", fn, _split_top_args(fcall[1][:-1]), outs)
     if name in ("fzero", "fminbnd", "fminsearch", "fminunc"):
         first = _handle_builtin(self, name, args)
         if nout == 1:
@@ -1330,8 +2492,15 @@ def builtin_multi(self, name: str, args: list, nout: int):
         return ("exprs", [unknown()] * nout)
     if name == "size":
         x = exs[0]
-        outs = [_size_dim(self, x, 1), _size_dim(self, x, 2)]
-        for _ in range(2, nout):
+        if x.t.rank == 3:
+            v = x.code
+            if nout == 2:
+                # [m, n] = size(A) of a 3-D A: n holds the remaining dimensions
+                return ("exprs", [_ex(f"size({v}, 1)", INT), _ex(f"size({v}, 2) * size({v}, 3)", INT)])
+            outs = [_ex(f"size({v}, {d})", INT) for d in (1, 2, 3)]
+        else:
+            outs = [_size_dim(self, x, 1), _size_dim(self, x, 2)]
+        for _ in range(len(outs), nout):
             outs.append(_ex("1", INT))
         return ("exprs", outs[:nout])
     if name in ("max", "min"):
@@ -1339,19 +2508,163 @@ def builtin_multi(self, name: str, args: list, nout: int):
     if name == "sort":
         x = self.to_num(exs[0])
         desc = any(_is_str(a) and a.value.lower() == "descend" for a in args[1:])
+        if x.t.rank == 2 and x.t.base != "complex" and not any(
+                not _is_str(a) for a in args[1:]):
+            argc = [self.to_real(x).code] + ([".true."] if desc else [".false."])
+            return ("call", "sort_index", argc, [mat("real"), T("int", 2)])
         if x.t.rank != 1:
             raise TranslateError("[s, i] = sort(x) is supported for vectors only")
-        x = self.to_real(x)
+        if x.t.base != "complex":
+            x = self.to_real(x)
         argc = [x.code] + ([".true."] if desc else [".false."])
         return ("call", "sort_index", argc, [x.t, T("int", 1, x.t.orient)])
     if name == "eig":
         x = self.to_real(exs[0])
         return ("call", "eig_sym", [x.code], [mat("real"), mat("real")])
+    if name == "svd" and len(exs) >= 1:
+        x = self.to_real(self.to_num(exs[0]))
+        econ = "1" if len(args) > 1 else "0"
+        return ("call", "svd_sub", [x.code, econ], [mat("real")] * 3)
+    if name == "hess" and len(exs) == 1 and exs[0].t.base != "complex":
+        x = self.to_real(self.to_num(exs[0]))
+        return ("call", "hess_sub", [self.as_matrix(x)], [mat("real"), mat("real")])
+    if name == "histc" and len(exs) == 2:
+        x, e = (self.to_real(self.to_num(v)) for v in exs)
+        xc = x.code if x.t.rank == 1 else f"[{x.code}]" if x.t.rank == 0 else \
+            f"reshape({x.code}, [size({x.code})])"
+        no = (x.t.orient if x.t.rank == 1 else e.t.orient) or "row"
+        return ("call", "histc_sub", [xc, e.code], [T("real", 1, no),
+                                                    T("real", 1, x.t.orient or "row")])
+    if name == "rref" and len(exs) == 1:
+        x = self.to_real(self.to_num(exs[0]))
+        return ("call", "rref_sub", [x.code], [mat("real"), vec("real", "row")])
+    if name == "gcd" and len(exs) == 2 and nout >= 2:
+        a, b = (self.to_real(self.to_num(v)) for v in exs)
+        if a.t.rank <= 1 and b.t.rank <= 1 and (a.t.rank or b.t.rank):
+            v = a if a.t.rank else b
+            ac = a.code if a.t.rank else f"[{a.code}]"
+            bc = b.code if b.t.rank else f"[{b.code}]"
+            vt = T("real", 1, v.t.orient)
+            return ("call", "gcd_ext_v", [ac, bc], [vt, vt, vt])
+        if a.t.rank or b.t.rank:
+            raise TranslateError("[g, c, d] = gcd(a, b) is supported for scalars only")
+        return ("call", "gcd_ext", [a.code, b.code], [REAL, REAL, REAL])
+    if name == "ismember" and len(exs) == 2 and len(args) == 3 and _is_str(args[2]) \
+            and args[2].value == "rows":
+        a, s_ = (self.to_real(self.to_num(v)) for v in exs)
+        a, s_ = (_ex(f"reshape([{v.code}], [1, size([{v.code}])])", mat("real"))
+                 if v.t.rank < 2 else v for v in (a, s_))
+        return ("call", "ismember_rows", [a.code, s_.code],
+                [T("bool", 1, "col"), T("real", 1, "col")])
+    if name == "ismember" and len(exs) == 2 and exs[1].t.base != "cell" and exs[0].t.base != "char":
+        a, s_ = (self.to_real(self.to_num(v)) for v in exs)
+        ac = a.code if a.t.rank else f"[{a.code}]"
+        sc_ = s_.code if s_.t.rank == 1 else f"[{s_.code}]" if s_.t.rank == 0 else \
+            f"reshape({s_.code}, [size({s_.code})])"
+        bt = T("bool", a.t.rank, a.t.orient) if a.t.rank == 1 else BOOL
+        lt = T("real", a.t.rank, a.t.orient) if a.t.rank == 1 else REAL
+        if a.t.rank == 0:
+            return ("call", "ismember_loc_s", [a.code, sc_], [BOOL, REAL])
+        return ("call", "ismember_loc", [ac, sc_], [bt, lt])
+    if name == "lu" and len(exs) == 1:
+        x = self.to_real(self.to_num(exs[0]))
+        x = _ex(self.as_matrix(x), mat("real"))       # a vector is a one-row (column) matrix
+        return ("call", "lu_sub", [x.code, str(nout)], [mat("real")] * 3)
+    if name == "qr" and nout == 3 and len(exs) in (1, 2):
+        # [Q, R, P] = qr(A [, 'vector']): column pivoting
+        x = self.to_real(self.to_num(exs[0]))
+        x = _ex(self.as_matrix(x), mat("real"))
+        as_vec = len(args) == 2 and _is_str(args[1]) and args[1].value in ("vector", "0") \
+            or len(args) == 2 and isinstance(args[1], A.Num) and args[1].text == "0"
+        return ("call", "qrp_sub", [x.code, "1" if as_vec else "0"],
+                [mat("real"), mat("real"), mat("real")])
+    if name == "qr" and len(exs) == 1:
+        x = self.to_real(self.to_num(exs[0]))
+        x = _ex(self.as_matrix(x), mat("real"))       # a vector is a one-row (column) matrix
+        return ("call", "qr_sub", [x.code], [mat("real"), mat("real")])
+    if name == "chol" and len(exs) == 1:
+        x = self.to_real(self.to_num(exs[0]))
+        x = _ex(self.as_matrix(x), mat("real"))       # a vector is a one-row (column) matrix
+        return ("call", "chol_sub", [x.code], [mat("real"), REAL])
+    if name == "unique" and len(exs) == 1 and any(_is_str(a) and a.value == "rows" for a in args):
+        x = self.to_real(self.to_num(exs[0]))
+        if x.t.rank == 1:
+            x = _ex(f"{'col_mat' if x.t.orient == 'col' else 'row_mat'}({x.code})", mat("real"))
+        return ("call", "unique_rows_sub", [x.code], [mat("real"), vec("real", "col"),
+                                                      vec("real", "col")])
+    if name == "unique" and len(exs) == 1:
+        x = self.to_real(self.to_num(exs[0]))
+        if x.t.rank != 1:
+            raise TranslateError("[u, i, j] = unique(x) is supported for vectors only")
+        return ("call", "unique_sub", [x.code], [x.t, T("int", 1, "col"), T("int", 1, "col")])
+    if name == "find" and nout in (2, 3) and len(exs) == 1:
+        x = exs[0]
+        if x.t.rank == 0:
+            x = _ex(f"reshape([{x.code}], [1, 1])", mat(x.t.base))
+        elif x.t.rank != 2:
+            x = _ex(f"{'col_mat' if x.t.orient == 'col' else 'row_mat'}({x.code})", mat(x.t.base))
+        if x.t.base == "bool":
+            x = _ex(f"merge(1.0_dp, 0.0_dp, {x.code})", mat("real"))
+        if x.t.base == "complex":
+            # positions of the nonzero entries, and the complex values in that order
+            z = x.code
+            if not re.fullmatch(r"\w+", z):
+                tz = self.temp_for(mat("complex"))
+                self.pre.append(f"{tz} = {z}")
+                z = tz
+            r = self.temp_for(vec("int", "col"))
+            c = self.temp_for(vec("int", "col"))
+            v = self.temp_for(vec("real", "col"))
+            self.pre.append(f"call find_rc(merge(1.0_dp, 0.0_dp, {z} /= (0.0_dp, 0.0_dp)), {r}, {c}, {v})")
+            outs = [_ex(r, vec("int", "col")), _ex(c, vec("int", "col")),
+                    _ex(f"pack({z}, {z} /= (0.0_dp, 0.0_dp))", vec("complex", "col"))]
+            return ("exprs", outs[:nout])
+        x = self.to_real(x)
+        return ("call", "find_rc", [x.code], [vec("int", "col"), vec("int", "col"),
+                                             vec("real", "col")])
+    if name in ("meshgrid", "ndgrid") and len(exs) == 3 and nout == 3:
+        x, y, z = (self.to_real(self.to_num(v)) for v in exs)
+        x, y, z = (Ex(f"reshape({v.code}, [size({v.code})])", vec("real", "col"))
+                   if v.t.rank == 2 else v for v in (x, y, z))
+        nx, ny, nz = (f"size({v.code})" for v in (x, y, z))
+        t3 = T("real", 3)
+        if name == "ndgrid":
+            return ("exprs", [_ex(f"spread(spread({x.code}, 2, {ny}), 3, {nz})", t3),
+                              _ex(f"spread(spread({y.code}, 1, {nx}), 3, {nz})", t3),
+                              _ex(f"spread(spread({z.code}, 1, {nx}), 2, {ny})", t3)])
+        return ("exprs", [_ex(f"spread(spread({x.code}, 1, {ny}), 3, {nz})", t3),
+                          _ex(f"spread(spread({y.code}, 2, {nx}), 3, {nz})", t3),
+                          _ex(f"spread(spread({z.code}, 1, {ny}), 2, {nx})", t3)])
     if name == "meshgrid":
         x = self.to_real(exs[0])
         y = self.to_real(exs[1]) if len(exs) > 1 else x
         return ("exprs", [_ex(f"spread({x.code}, 1, size({y.code}))", mat("real")),
                           _ex(f"spread({y.code}, 2, size({x.code}))", mat("real"))])
+    if name == "ndgrid":
+        x = self.to_real(exs[0])
+        y = self.to_real(exs[1]) if len(exs) > 1 else x
+        return ("exprs", [_ex(f"spread({x.code}, 2, size({y.code}))", mat("real")),
+                          _ex(f"spread({y.code}, 1, size({x.code}))", mat("real"))])
+    if name == "strtok" and 1 <= len(args) <= 2:
+        xs = [self.expr(a) for a in args]
+        d = xs[1].code if len(xs) == 2 else \
+            "char(32)//char(9)//char(10)//char(11)//char(12)//char(13)//char(0)"
+        return ("call", "strtok_sub", [xs[0].code, d], [CHAR, CHAR])
+    if name == "sphere" and len(args) <= 1:
+        n = self.to_int(self.expr(args[0])).code if args else "20"
+        return ("call", "sphere_sub", [n], [mat("real")] * 3)
+    if name == "inpolygon" and len(args) == 4 and nout == 2:
+        xs = [self.to_real(self.to_num(self.expr(a))) for a in args]
+        def flat(x):
+            return x.code if x.t.rank == 1 else f"[{x.code}]" if x.t.rank == 0 else \
+                f"reshape({x.code}, [size({x.code})])"
+        o = T("bool", 1, xs[0].t.orient if xs[0].t.rank == 1 else "col")
+        return ("call", "inpolygon_sub", [flat(x) for x in xs], [o, o])
+    if name == "fileparts" and len(args) == 1:
+        return ("call", "fileparts_sub", [self.expr(args[0]).code], [CHAR, CHAR, CHAR])
+    if name == "sortrows":
+        a, cols = _sortrows_args(self, args)
+        return ("call", "sortrows_sub", [a, cols], [mat("real"), vec("int", "col")])
     if name == "find" and nout == 2:
         raise TranslateError("[r, c] = find(A) is not supported")
     if name == "fopen":
@@ -1368,6 +2681,9 @@ def builtin_multi(self, name: str, args: list, nout: int):
         raise TranslateError("[p, S] = polyfit(...) is not supported")
     if nout == 1:
         return ("exprs", [self.builtin(name, args)])
+    if not knows_function(name):
+        self.warn(f"'{name}' is undefined: the program stops if it is called")
+        return ("exprs", [_ex(f'undefined_function("{name}")', REAL)] * nout)
     raise TranslateError(f"multiple outputs from '{name}' are not supported")
 
 
@@ -1411,31 +2727,38 @@ def _handle_builtin(self, name: str, args: list):
             return self.call_handle(uid, rest, None, None)
         raise TranslateError("feval needs a function handle or name")
     if name == "arrayfun":
-        if len(rest) != 1:
-            raise TranslateError("arrayfun is supported with one array argument")
-        v = self.expr(rest[0])
-        if not v.t.known:
+        if not rest or any(isinstance(a, A.Str) for a in rest):
+            raise TranslateError("arrayfun is supported with array arguments only")
+        vs = [self.expr(a) for a in rest]
+        if any(not v.t.known for v in vs):
             return unknown()
-        if v.t.rank != 1:
+        # a scalar is one element
+        vs = [_ex(f"[{v.code}]", T(v.t.base, 1, "row")) if v.t.rank == 0 and v.t.base in
+              ("int", "real", "bool", "complex") else v for v in vs]
+        if any(v.t.rank != 1 for v in vs):
             raise TranslateError("arrayfun is supported for vectors only")
-        et = normalize_arg(v.t.elem())
-        proc = self.handle_arg(fnode, (et,))
+        ets = tuple(normalize_arg(v.t.elem()) for v in vs)
+        proc = self.handle_arg(fnode, ets)
         if proc == "?":
             return unknown()
-        spec = _last_spec(self, fnode, (et,))
+        spec = _last_spec(self, fnode, ets)
         if spec is None or not spec.result.known:
             return unknown()
         if self.mode == "emit":
             k = self.scope.new_temp("i", INT)
         else:
             k = "i_"
-        arr = v.code
-        if not arr.isidentifier():
-            arr = self.temp_for(v.t)
-            self.pre.append(f"{arr} = {v.code}")
-        elem = self.actual_arg(Ex(f"{arr}({k})", v.t.elem()), et)
+        arrs = []
+        for v in vs:
+            arr = v.code
+            if not arr.isidentifier():
+                arr = self.temp_for(v.t)
+                self.pre.append(f"{arr} = {v.code}")
+            arrs.append(arr)
+        elems = ", ".join(self.actual_arg(Ex(f"{a}({k})", v.t.elem()), et)
+                          for a, v, et in zip(arrs, vs, ets))
         rt = spec.result
-        return _ex(f"[({proc}({elem}), {k} = 1, size({arr}))]", T(rt.base, 1, v.t.orient))
+        return _ex(f"[({proc}({elems}), {k} = 1, size({arrs[0]}))]", T(rt.base, 1, vs[0].t.orient))
     if name in ("fzero", "fminbnd", "integral", "quad", "quadgk", "quadl", "quadv"):
         exs = [self.expr(a) for a in rest if not isinstance(a, (A.Str,))]
         if not _need(exs):
@@ -1464,8 +2787,6 @@ def _handle_builtin(self, name: str, args: list):
         if not x0.t.known:
             return unknown()
         x0 = self.to_real(x0)
-        if x0.t.rank == 2:
-            raise TranslateError("fsolve with a matrix starting point is not supported")
         at = normalize_arg(x0.t)
         proc = self.handle_arg(fnode, (at,), result_rank=x0.t.rank)
         if proc == "?":

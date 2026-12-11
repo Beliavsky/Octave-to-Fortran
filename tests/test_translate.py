@@ -131,8 +131,12 @@ def test_name_collisions_are_renamed():
 
 
 def test_deal_evaluates_before_assigning():
-    code = tr("a = 1; b = 2;\n[a, b] = deal(b, a);\ndisp([a b])")
+    # inside a loop: temporaries keep the old values
+    code = tr("a = 1; b = 2;\nfor k = 1:3\n  [a, b] = deal(b, a);\nend\ndisp([a b])")
     assert "itmp1 = b" in code
+    # at the top level the earlier variables get their own names
+    code = tr("a = 1; b = 2;\n[a, b] = deal(b, a);\ndisp([a b])")
+    assert "a = b_0" in code and "b = a_0" in code
 
 
 def test_struct_becomes_derived_type():
@@ -179,9 +183,9 @@ def test_global_and_persistent():
     code = tr(src)
     assert "module t_globals" in code
     assert "use t_globals, only: G" in code
-    assert "integer, save :: k" in code
-    assert "logical, save :: k_set = .false." in code
-    assert "if (.not. k_set) then" in code
+    assert "integer, save :: tick_k" in code
+    assert "logical, save :: tick_k_set = .false." in code
+    assert "if (.not. tick_k_set) then" in code
 
 
 def test_varargin():
@@ -286,7 +290,7 @@ def test_loop_variable_read_after_loop_keeps_last_value():
 
 def test_handle_variable_reassigned():
     code = tr("1;\nfunction y = g(f)\n  y = f(1);\nend\nf = @sin;\ndisp(g(f))\nf = @cos;\ndisp(g(f))")
-    assert code.count("end function g") == 2 and "f_h2" in code
+    assert code.count("end function g") == 2 and "sin(" in code and "cos(" in code
 
 
 def test_character_arithmetic():
@@ -310,6 +314,11 @@ def test_integer_power_beyond_32_bits_is_real():
     assert "9007199254740992.0_dp" in code
 
 
+def test_undefined_function_fails_when_called():
+    code = tr("y = no_such_function(1);\ndisp(y)")
+    assert 'undefined_function("no_such_function")' in code
+
+
 def test_new_builtins():
     code = tr("m = magic(4);\nd = diag(m, 1);\nb = bitand(12, 10);\nz = fsolve(@(x) x^2 - 2, 1);\n"
               "disp(d); disp(b); disp(z)")
@@ -317,18 +326,61 @@ def test_new_builtins():
     assert "fsolve(" in code
 
 
+def test_three_dimensional_arrays():
+    code = tr("d = zeros(2, 3, 4);\nd(1, 2, 3) = 5;\ng = d(:, :, 3);\ndisp(g); disp(size(d))")
+    assert "real(dp), allocatable :: d(:,:,:)" in code
+    assert "zeros3(2, 3, 4)" in code and "d(1, 2, 3) = 5" in code
+
+
+def test_ode_solvers_and_formulas():
+    code = tr("[t, y] = ode45(@(t, y) -y, [0 1], 1);\ndisp(y(end))\n"
+              "s = 'x.^2';\nf = str2func(['@(x)', s]);\ndisp(f(3))")
+    assert "call ode_solve(" in code and '"ode45"' in code
+    assert "formula_s(f, 3" in code
+
+
+def test_character_matrix_and_command_syntax():
+    code = tr("m = ['ab'; 'cd'];\ndisp(m(2, :))\nhold on\ndisp 'a, b'")
+    assert "[character(len=2) :: " in code
+    assert 'call disp("a, b")' in code
+
+
+def test_power_operator_and_graphics_handle():
+    code = tr("x = 2**3;\nh = plot(1:3);\ndisp(x + h)")
+    assert "2**3" in code or "8" in code
+    assert "h = 0.0_dp" in code
+
+
+def test_persistent_is_a_module_variable():
+    code = tr("1;\nfunction v = mem(i, v)\n persistent s;\n if i < 0\n  v = s;\n else\n  s = v;\n"
+              " end\nend\nmem(1, 2);\ndisp(mem(-1, 0))")
+    funcs = code.split("contains")[0]
+    assert "save :: mem_s" in funcs
+
+
+def test_sparse_and_sortrows():
+    code = tr("A = sparse([1 2], [1 2], [3 4], 2, 2);\nB = sortrows(full(A), -1);\ndisp(B)")
+    assert "sparse_build(" in code and "sortrows_sub(" in code
+
+
 @pytest.mark.parametrize("src, msg", [
     ("c = {1, 'a'};\nx = c{1};", "different types"),
-    ("s.a = 1;\ns = 'abc';", "struct"),
-    ("y = no_such_function(1);", "unsupported function"),
+    ("s.a = 1;\nfor k = 1:2\n  s = 'abc';\nend", "struct"),
+    ("y = convhulln(1);", "unsupported function"),
     ("load data.mat", ".mat"),
     ("fid = fopen('a.txt');\nc = fscanf(fid, '%s');", "numeric conversions"),
-    ("x = 1;\nx = 'abc';", "character"),
+    ("x = 1;\nfor k = 1:2\n  x = 'abc';\nend", "character"),
 ])
 def test_errors(src, msg):
     with pytest.raises(TranslateError) as exc:
         tr(src)
     assert msg in str(exc.value)
+
+
+def test_number_then_string_gets_two_variables():
+    # x = 'text' after a number: the earlier x gets its own name
+    code = tr("x = 1;\ndisp(x + 1)\nx = 'abc';\ndisp(x)")
+    assert "x_0" in code
 
 
 def test_long_lines_are_wrapped():

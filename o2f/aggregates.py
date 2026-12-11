@@ -232,6 +232,10 @@ def expr_field(self, e: A.Field):
     b = self.expr(e.base)
     if not b.t.known:
         return unknown()
+    if b.t.base in ("real", "int", "bool", "complex"):
+        # Octave fails only when the statement is reached
+        what = "scalar" if b.t.rank == 0 else "matrix"
+        return Ex(f'error_value("{what} cannot be indexed with .")', b.t.elem())
     if b.t.base != "struct":
         raise _err(f"field '{e.name}' of a value that is not a struct", e.line)
     b = self.designator(b)
@@ -276,6 +280,10 @@ def expr_cellindex(self, e: A.CellIndex):
     b = self.expr(e.base)
     if not b.t.known:
         return unknown()
+    if b.t.base in ("real", "int", "bool", "complex"):
+        # Octave fails only when the statement is reached
+        what = "scalar" if b.t.rank == 0 else "matrix"
+        return Ex(f'error_value("{what} cannot be indexed with {{")', b.t.elem())
     if b.t.base != "cell":
         raise _err("'{}' indexing of a value that is not a cell array", e.line)
     b = self.designator(b)
@@ -566,6 +574,8 @@ def aggregate_builtin(self, name: str, args: list, node):
         if name == "iscellstr":
             ok = x.t.base == "cell" and x.t.item is not None and x.t.item.base == "char"
             return Ex(".true." if ok else ".false.", T("bool"))
+        if x.t.base != "struct" and name == "isfield":
+            return Ex(".false.", T("bool"))       # isfield of a non-struct is false
         if x.t.base != "struct":
             raise _err(f"{name} of a value that is not a struct")
         fields = list(self.sdef(x.t.target).fields)
@@ -591,6 +601,13 @@ def aggregate_builtin(self, name: str, args: list, node):
             raise _err("2-D cell arrays are not supported; use cell(1, n)")
         n = dims[0] if dims else "1"
         return Ex(f"cells({n})", T("cell", 1, orient or "row", None, UNKNOWN))
+    if name == "textread" and len(args) == 2 and isinstance(args[1], A.Str) \
+            and args[1].value.strip() == "%s":
+        # the words of a file, as a column cell array of strings
+        f = self.expr(args[0])
+        if not f.t.known:
+            return unknown()
+        return Ex(f"textread_words({f.code})", T("cell", 1, "col", None, CHAR))
     if name in ("strjoin", "strsplit", "num2cell", "cellfun"):
         if name == "cellfun":
             return self.cellfun(args)

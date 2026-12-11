@@ -84,6 +84,8 @@ COMPLEX = T("complex")
 BOOL = T("bool")
 CHAR = T("char")
 CHAR1 = T("char", 0, "1")     # a string known to hold one character
+CHARMAT = T("char", 2)          # a character matrix (rows of equal length)
+FORMULA = T("char", 0, "fx")    # str2func of a string made at run time
 EMPTY = T("empty")
 
 
@@ -135,6 +137,9 @@ def join(a: T, b: T) -> T:
         raise TypeConflict("a variable holds both a function handle and data")
     if a.base == "char" or b.base == "char":
         if a.base == b.base:
+            if a.rank == 2 or b.rank == 2:
+                # a string and a character matrix: a matrix (the string is one row)
+                return a if a.rank == 2 else b
             return a if a == b else CHAR
         raise TypeConflict("a variable holds both character and numeric data")
     base = join_base(a.base, b.base)
@@ -156,7 +161,7 @@ def normalize_arg(t: T) -> T:
     if t.base == "int":
         return T("real", t.rank, t.orient)
     if t.base == "empty":
-        return T("real", 1, "row")
+        return t            # [] passed: the function may make it anything
     if t.base == "func":
         return t
     return T(t.base, t.rank, t.orient)

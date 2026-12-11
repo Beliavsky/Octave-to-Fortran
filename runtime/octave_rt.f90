@@ -18,6 +18,8 @@ real(dp), parameter, public :: nan = transfer(9221120237041090560_int64, 1.0_dp)
 
 ! number of significant digits used for display ("format short" / "format long")
 integer, save :: out_prec = 5
+logical, save :: out_e = .false.     ! format short e / format long e
+real(dp), save :: ode_opt(4) = [1.0e-3_dp, 1.0e-6_dp, -1.0_dp, -1.0_dp]  ! RelTol AbsTol MaxStep InitialStep
 integer, parameter :: term_width = 80
 integer(int64), save :: tic_count = -1
 
@@ -48,6 +50,25 @@ type, public :: cell_t
    character(len=:), allocatable :: s
 end type cell_t
 
+! ------------------------------------------------------------------ formulas
+! str2func of a string made at run time: the formula is compiled to postfix code
+type :: vec_t
+   real(dp), allocatable :: v(:)
+end type vec_t
+type :: formula_t
+   character(len=:), allocatable :: text
+   integer :: nparam = 0
+   character(len=32) :: params(8) = ""
+   character(len=64) :: users(16) = ""
+   integer :: uargs(16) = 1
+   integer :: n = 0, nc = 0, nu = 0
+   integer, allocatable :: code(:,:)
+   real(dp), allocatable :: consts(:)
+end type formula_t
+integer, parameter :: F_CONST = 1, F_PARAM = 2, F_NEG = 3, F_CALL = 4, F_ADD = 5, &
+   F_SUB = 6, F_MUL = 7, F_DIV = 8, F_POW = 9, F_LT = 10, F_LE = 11, F_GT = 12, F_GE = 13, &
+   F_EQ = 14, F_NE = 15, F_UCALL = 16
+
 ! ------------------------------------------------------------------ printf arguments
 type, public :: oarg_t
    logical :: is_str = .false.
@@ -72,10 +93,42 @@ abstract interface
       real(dp), intent(in) :: x(:)
       real(dp), allocatable :: y(:)
    end function fun_v_v
+   function fun_m_m(x) result(y)
+      import :: dp
+      real(dp), intent(in) :: x(:,:)
+      real(dp), allocatable :: y(:,:)
+   end function fun_m_m
+   function fun_sv_v(t, y) result(dy)
+      import :: dp
+      real(dp), intent(in) :: t
+      real(dp), intent(in) :: y(:)
+      real(dp), allocatable :: dy(:)
+   end function fun_sv_v
+   function fun_ss_s(t, y) result(dy)
+      import :: dp
+      real(dp), intent(in) :: t
+      real(dp), intent(in) :: y
+      real(dp) :: dy
+   end function fun_ss_s
+   function fun_user(name, x) result(y)
+      import :: dp
+      character(len=*), intent(in) :: name
+      real(dp), intent(in) :: x
+      real(dp) :: y
+   end function fun_user
+   function fun_user2(name, x1, x2) result(y)
+      import :: dp
+      character(len=*), intent(in) :: name
+      real(dp), intent(in) :: x1, x2
+      real(dp) :: y
+   end function fun_user2
 end interface
-public :: fun_s_s, fun_v_s, fun_v_v
+! the program's own functions that formulas may call (set by formula_set_hook)
+procedure(fun_user), pointer, save :: formula_hook => null()
+procedure(fun_user2), pointer, save :: formula_hook2 => null()
+public :: fun_s_s, fun_v_s, fun_v_v, fun_sv_v, fun_ss_s
 
-public :: oarg, sprintf, fprintf, fputs, disp, show, num2str, mat2str, format_long, format_short
+public :: oarg, sprintf, fprintf, fputs, disp, show, num2str, mat2str, format_long, format_short, format_long_e, format_short_e
 public :: error_stop, warning, upper, lower, strrep, strcmp, strcmpi, str2double, strfind
 public :: reverse_str, dec2bin, char_elems
 public :: colon, zeros, ones, eye, filled, rand, randn, randi, rng, linspace, logspace
@@ -92,13 +145,30 @@ public :: tic, toc, toc_print, cputime, datenum_now, datevec, datestr, clock_vec
 public :: put_line, struct_begin, struct_end, struct_disp_begin, struct_disp_end
 public :: struct_array_show, to_cell, cells, strjoin, strsplit, cat_str, cat_num, num2cell
 public :: cell_show_elem, cell_list, cell_append, cell_cat, cell_isempty
-public :: roots, fft, ifft, magic, floor_r, ceil_r, scalar_product, char_codes, codes_to_char, set_chars, fsolve, scalar_of
+public :: roots, fft, ifft, magic, floor_r, ceil_r, scalar_product, char_codes, codes_to_char, set_chars, fsolve, scalar_of, randperm, order_int, max_z, min_z, ode_solve
+public :: sscanf_sub, hist_sub, sortrows_sub, fileparts_sub, vander
+public :: formula_s, formula_v, formula_set_hook, formula_set_hook2
+public :: svd_sub, histc_sub, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, fscanf_sub
+public :: fscanf_sub_m
+public :: zeros3, ones3, get_linear3, run_command
+public :: unique_rows_sub, spline_eval, mat2str_bool
+public :: ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options
+public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m, accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, blas_dot, gemv_n, gemv_t, gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn, invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
+! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
+logical, public, save :: last_line_ok = .true.
+! the function whose format sprintf is reading (for its error messages)
+character(len=8), save :: printf_name = "sprintf"
+public :: inpolygon_v, inpolygon_sub, vectorize_str, set_char_row
+public :: sum_columns, prod_columns, undefined_function, first_of, eps_of, strncmp_s, strncmpi_s, strtok_sub, sphere_sub, sort_columns
+public :: lu_sub, qr_sub, chol_sub, unique_sub, find_rc, sparse_build, spdiags_build, sparse_build_z
+public :: sind, cosd, tand, asind, acosd, atand, sec, csc, cot, sech, csch, coth, asec, acsc, acot, asech, acsch, acoth, cbrt
 public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, fscanf, sscanf
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
 interface oarg
    module procedure oarg_r0, oarg_r1, oarg_r2, oarg_i0, oarg_i1, oarg_i2, oarg_c, oarg_cells, oarg_z0, oarg_z1, oarg_z2
+   module procedure oarg_r3, oarg_i3
 end interface oarg
 
 interface to_cell
@@ -112,12 +182,14 @@ end interface cells
 
 interface show
    module procedure show_r0, show_r1, show_r2, show_i0, show_i1, show_i2, show_l0, show_l1, &
-                    show_l2, show_c, show_cell, show_z0, show_z1, show_z2
+                    show_l2, show_c, show_cell, show_z0, show_z1, show_z2, show_cm
+   module procedure show_r3, show_i3, show_l3
 end interface show
 
 interface disp
    module procedure disp_r0, disp_r1, disp_r2, disp_i0, disp_i1, disp_i2, disp_l0, disp_l1, &
-                    disp_l2, disp_c, disp_cell, disp_z0, disp_z1, disp_z2
+                    disp_l2, disp_c, disp_cell, disp_z0, disp_z1, disp_z2, disp_cm
+   module procedure disp_r3, disp_i3, disp_l3
 end interface disp
 
 interface num2str
@@ -222,7 +294,7 @@ interface mean
 end interface mean
 
 interface median
-   module procedure median_1, median_2
+   module procedure median_1, median_2, median_3
 end interface median
 
 interface mode
@@ -262,8 +334,12 @@ interface cumprod
 end interface cumprod
 
 interface sort
-   module procedure sort_r, sort_i, sort_cellstr
+   module procedure sort_r, sort_i, sort_cellstr, sort_z
 end interface sort
+
+interface sort_index
+   module procedure sort_index_r, sort_index_z, sort_index_m
+end interface sort_index
 
 interface unique
    module procedure unique_r, unique_i, unique_cellstr
@@ -310,7 +386,7 @@ interface polyval
 end interface polyval
 
 interface interp1
-   module procedure interp1_0, interp1_1
+   module procedure interp1_0, interp1_1, interp1_m0, interp1_m1
 end interface interp1
 
 interface factorial
@@ -326,8 +402,12 @@ interface lcm
 end interface lcm
 
 interface isprime
-   module procedure isprime_0, isprime_1
+   module procedure isprime_0, isprime_1, isprime_2
 end interface isprime
+
+interface first_of
+   module procedure first_of_r1, first_of_i1, first_of_r2, first_of_i2
+end interface first_of
 
 interface signum
    module procedure signum_r0, signum_r1, signum_r2, signum_i0, signum_i1
@@ -340,16 +420,39 @@ end interface isequal
 interface ensure_size
    module procedure ensure_size_r1, ensure_size_i1, ensure_size_l1, ensure_size_r2, &
                     ensure_size_i2, ensure_size_l2, ensure_size_cell, ensure_size_z1, ensure_size_z2
+   module procedure ensure_size_r2_lin, ensure_size_i2_lin, ensure_size_r3, ensure_size_i3, &
+                    ensure_size_l3, ensure_size_z2_lin
 end interface ensure_size
+
+interface set_chars
+   module procedure set_chars_s, set_chars_v
+end interface set_chars
+
+interface get_linear3
+   module procedure get_linear3_r, get_linear3_i, get_linear3_l, get_linear3_rv
+end interface get_linear3
 
 interface get_linear
    module procedure get_linear_r0, get_linear_r1, get_linear_i0, get_linear_l0, get_linear_z0
-   module procedure get_linear_i1
+   module procedure get_linear_i1, get_linear_z1
 end interface get_linear
+
+interface char_vcat
+   module procedure char_vcat_mm, char_vcat_ms, char_vcat_sm, char_vcat_ss
+end interface char_vcat
+
+interface fill_like
+   module procedure fill_like_r, fill_like_i
+end interface fill_like
+
+interface set_linear3
+   module procedure set_linear3_s, set_linear3_vs, set_linear3_vv
+end interface set_linear3
 
 interface set_linear
    module procedure set_linear_r, set_linear_i, set_linear_l, set_linear_z
    module procedure set_linear_rv, set_linear_rs, set_linear_iv, set_linear_is
+   module procedure set_linear_zv, set_linear_zs
 end interface set_linear
 
 interface delete_elements
@@ -377,8 +480,16 @@ interface fminsearch
 end interface fminsearch
 
 interface fsolve
-   module procedure fsolve_v, fsolve_s
+   module procedure fsolve_v, fsolve_s, fsolve_m
 end interface fsolve
+
+interface ode_solve
+   module procedure ode_solve_v, ode_solve_s
+end interface ode_solve
+
+interface is_true
+   module procedure is_true_1, is_true_2
+end interface is_true
 
 interface scalar_of
    module procedure scalar_of_r1, scalar_of_r2, scalar_of_i1, scalar_of_i2
@@ -546,6 +657,7 @@ end function signum_i1
 ! ====================================================================== errors
 subroutine error_stop(msg)
    character(len=*), intent(in) :: msg
+   if (len(msg) == 0) return        ! error('') does nothing in Octave
    flush(output_unit)
    write(error_unit, '(a)') "error: " // msg
    error stop 1
@@ -783,6 +895,18 @@ function oarg_r1(x) result(a)
    a%v = x
 end function oarg_r1
 
+function oarg_r3(x) result(a)
+   real(dp), intent(in) :: x(:,:,:)
+   type(oarg_t) :: a
+   a%v = reshape(x, [size(x)])
+end function oarg_r3
+
+function oarg_i3(x) result(a)
+   integer, intent(in) :: x(:,:,:)
+   type(oarg_t) :: a
+   a%v = real(reshape(x, [size(x)]), dp)
+end function oarg_i3
+
 function oarg_r2(x) result(a)
    real(dp), intent(in) :: x(:,:)
    type(oarg_t) :: a
@@ -885,7 +1009,8 @@ function format_one(conv, flags, width, prec, x) result(s)
    character(len=:), allocatable :: s
    logical :: left, plus, space, zero, alt, special
    character :: c
-   integer :: p
+   integer :: p, w
+   w = width
    left = index(flags, "-") > 0
    plus = index(flags, "+") > 0
    space = index(flags, " ") > 0
@@ -933,7 +1058,28 @@ function format_one(conv, flags, width, prec, x) result(s)
    case default
       s = fmt_g(x, 6, .false.)
    end select
+   if (x == 0.0_dp .and. sign(1.0_dp, x) < 0.0_dp .and. index("feEgG", c) > 0) then
+      if (len(s) > 0) then
+         if (s(1:1) /= "-") s = "-" // s      ! a negative zero keeps its sign
+      end if
+   end if
    if (special) zero = .false.
+   if ((c == "g" .or. c == "G") .and. .not. special .and. x == aint(x) .and. &
+       index(s, "e") == 0 .and. index(s, "E") == 0) then
+      ! Octave pads an integer-valued %g result only when the width holds its digits
+      ! and as many characters again as it has trailing zeros
+      block
+         integer :: tz, q
+         tz = 0
+         q = len(s)
+         do while (q > 1)
+            if (s(q:q) /= "0") exit
+            tz = tz + 1
+            q = q - 1
+         end do
+         if (width < len(s) + tz) w = 0
+      end block
+   end if
    if (c /= "c" .and. c /= "x" .and. c /= "X" .and. c /= "o") then
       if (len(s) > 0) then
          if (s(1:1) /= "-") then
@@ -945,7 +1091,7 @@ function format_one(conv, flags, width, prec, x) result(s)
          end if
       end if
    end if
-   s = pad(s, width, left, zero)
+   s = pad(s, w, left, zero)
 end function format_one
 
 function shortest_g(x) result(s)
@@ -972,9 +1118,10 @@ function sprintf(fmt, args) result(out)
    character(len=:), allocatable :: f, flags, item_s
    real(dp), allocatable :: vals(:)
    logical, allocatable :: isstr(:)
-   integer, allocatable :: sidx(:)
+   integer, allocatable :: sidx(:), aid(:)
    type(oarg_t), allocatable :: strs(:)
-   integer :: nitems, k, i, n, j, width, prec, used, nconv, pass
+   integer :: nitems, k, i, n, j, width, prec, used, nconv, pass, j0
+   character(len=8) :: printf_name_save
    logical :: item_is_str, stop_now
    character :: conv
    f = escapes(fmt)
@@ -993,7 +1140,8 @@ function sprintf(fmt, args) result(out)
          end if
       end do
    end if
-   allocate(vals(nitems), isstr(nitems), sidx(nitems))
+   allocate(vals(nitems), isstr(nitems), sidx(nitems), aid(nitems))
+   aid = 0
    allocate(strs(max(1, nitems)))
    j = 0
    if (present(args)) then
@@ -1034,6 +1182,7 @@ function sprintf(fmt, args) result(out)
                j = j + 1
                isstr(j) = .false.
                vals(j) = args(k)%v(i)
+               aid(j) = k
             end do
          end if
       end do
@@ -1115,14 +1264,25 @@ function sprintf(fmt, args) result(out)
             exit
          end if
          conv = f(j:j)
+         if (index("diouxXfFeEgGcsaA", conv) == 0) then
+            ! Octave rejects an unknown conversion
+            printf_name_save = printf_name
+            printf_name = "sprintf"
+            call error_stop(trim(printf_name_save) // ": invalid format specified")
+         end if
          i = j + 1
          nconv = nconv + 1
          if (used >= nitems) then
-            if (nitems > 0) then
+            ! Octave stops at a conversion with no data left; an empty argument
+            ! ([] or '') gives the first conversion an empty value
+            if (nitems > 0 .or. nconv > 1 .or. .not. present(args)) then
                stop_now = .true.
                exit
             end if
-            ! no data at all: conversions print nothing (strings print empty)
+            if (size(args) == 0) then
+               stop_now = .true.
+               exit
+            end if
             if (conv == "s" .or. conv == "c") out = out // pad("", width, index(flags, "-") > 0, .false.)
             cycle
          end if
@@ -1133,16 +1293,29 @@ function sprintf(fmt, args) result(out)
             if (conv == "s" .or. conv == "c") then
                if (prec >= 0 .and. prec < len(item_s)) item_s = item_s(1:prec)
                out = out // pad(item_s, width, index(flags, "-") > 0, .false.)
-            else
-               out = out // pad(item_s, width, index(flags, "-") > 0, .false.)
+            else if (len(item_s) > 0) then
+               ! a string meets a numeric conversion: its character codes are the
+               ! values, one per conversion (as Octave)
+               out = out // format_one(conv, flags, width, prec, real(iachar(item_s(1:1)), dp))
+               if (len(item_s) > 1) then
+                  strs(sidx(used))%s = item_s(2:)
+                  used = used - 1
+               end if
             end if
          else if (conv == "s") then
-            if (is_int_val(vals(used))) then
-               item_s = shortg(vals(used))
-            else
-               item_s = shortest_g(vals(used))
-            end if
-            if (prec >= 0 .and. prec < len(item_s)) item_s = item_s(1:prec)
+            ! numbers under %s are character codes (Octave prints nothing for others);
+            ! the rest of a numeric array argument makes one string
+            item_s = ""
+            j0 = used
+            do
+               if (is_int_val(vals(used))) then
+                  if (vals(used) >= 0 .and. vals(used) <= 127) &
+                     item_s = item_s // achar(nint(vals(used)))
+               end if
+               if (used >= nitems) exit
+               if (aid(used + 1) /= aid(j0) .or. aid(j0) == 0) exit
+               used = used + 1
+            end do
             out = out // pad(item_s, width, index(flags, "-") > 0, .false.)
          else
             out = out // format_one(conv, flags, width, prec, vals(used))
@@ -1161,7 +1334,9 @@ subroutine fprintf(fmt, args, fid)
    integer :: f
    f = 1
    if (present(fid)) f = fid
+   printf_name = "fprintf"
    call file_write(f, sprintf(fmt, args))
+   printf_name = "sprintf"
 end subroutine fprintf
 
 subroutine fputs(s, fid)
@@ -1191,11 +1366,23 @@ end subroutine put_text
 ! ====================================================================== display
 subroutine format_long()
    out_prec = 16
+   out_e = .false.
 end subroutine format_long
 
 subroutine format_short()
    out_prec = 5
+   out_e = .false.
 end subroutine format_short
+
+subroutine format_long_e()
+   out_prec = 16
+   out_e = .true.
+end subroutine format_long_e
+
+subroutine format_short_e()
+   out_prec = 5
+   out_e = .true.
+end subroutine format_short_e
 
 integer function num_digits(x)
    real(dp), intent(in) :: x
@@ -1240,6 +1427,15 @@ function scalar_str(x) result(s)
    integer :: ld, rd, fw
    if (isnan_e(x) .or. isinf_e(x)) then
       s = special_str(x)
+      return
+   end if
+   if (out_e) then
+      ! format short e: every value in e-notation, zero right-aligned in the field
+      if (x == 0) then
+         s = repeat(" ", out_prec + 4) // "0"
+      else
+         s = fmt_exp(x, out_prec - 1)
+      end if
       return
    end if
    if (is_int_disp(x)) then
@@ -1402,6 +1598,13 @@ subroutine matrix_layout(x, is_logical, fw, rd, use_e, all_int, is_range)
       fw = 1
       return
    end if
+   if (out_e .and. any_finite) then
+      use_e = .true.
+      all_int = .false.
+      fw = out_prec + 6
+      rd = out_prec - 1
+      return
+   end if
    if (all_int) then
       if (amax > 0) then
          fw = 1 + num_digits(amax)
@@ -1501,6 +1704,31 @@ subroutine disp_l0(x)
    call put_line(merge("1", "0", x))
 end subroutine disp_l0
 
+subroutine show_cm(name, x)
+   ! a character matrix: one string per row
+   character(len=*), intent(in) :: name
+   character(len=*), intent(in) :: x(:)
+   integer :: i
+   if (size(x) == 0) then
+      call put_line(name // " = ")
+      return
+   end if
+   call put_line(name // " =")
+   call put_line("")
+   do i = 1, size(x)
+      call put_line(x(i))
+   end do
+   call put_line("")
+end subroutine show_cm
+
+subroutine disp_cm(x)
+   character(len=*), intent(in) :: x(:)
+   integer :: i
+   do i = 1, size(x)
+      call put_line(x(i))
+   end do
+end subroutine disp_cm
+
 subroutine disp_c(x)
    character(len=*), intent(in) :: x
    call put_line(x)
@@ -1512,7 +1740,11 @@ subroutine disp_r1(x, col)
    logical :: c
    c = .false.
    if (present(col)) c = col
-   if (size(x) == 0) return
+   if (size(x) == 0) then
+      ! Octave shows an empty array as [](RxC)
+      call put_line(merge("[](0x1)", "[](1x0)", c))
+      return
+   end if
    if (size(x) == 1) then
       call disp_r0(x(1))
    else if (c) then
@@ -1524,7 +1756,10 @@ end subroutine disp_r1
 
 subroutine disp_r2(x)
    real(dp), intent(in) :: x(:,:)
-   if (size(x) == 0) return
+   if (size(x) == 0) then
+      call put_line("[](" // itoa(int(size(x, 1), int64)) // "x" // itoa(int(size(x, 2), int64)) // ")")
+      return
+   end if
    if (size(x) == 1) then
       call disp_r0(x(1,1))
    else
@@ -1900,6 +2135,7 @@ function colon_r3(a, s, b) result(r)
    do i = 1, n
       r(i) = a + (i - 1)*s
    end do
+   if (n > 0) r(1) = a        ! exactly the start (a negative zero stays negative)
    ! the final element does not overshoot the limit
    if (n > 0) then
       if ((s > 0 .and. r(n) > b) .or. (s < 0 .and. r(n) < b)) r(n) = b
@@ -1916,10 +2152,27 @@ function linspace(a, b, n) result(r)
       r = b
       return
    end if
-   do i = 1, n
-      r(i) = a + (b - a)*real(i - 1, dp)/real(n - 1, dp)
-   end do
-   r(n) = b
+   ! as Octave: built from both ends, a + i*delta and b - i*delta with
+   ! delta = (b - a)/(n - 1), and the middle point of an odd count exactly
+   block
+      real(dp) :: delta
+      integer :: n2
+      delta = (b - a) / real(n - 1, dp)
+      r(1) = a
+      r(n) = b
+      n2 = n / 2
+      do i = 1, n2 - 1
+         r(i + 1) = a + real(i, dp) * delta
+         r(n - i) = b - real(i, dp) * delta
+      end do
+      if (mod(n, 2) == 1) then
+         if (a == -b) then
+            r(n2 + 1) = 0.0_dp
+         else
+            r(n2 + 1) = (a + b) / 2
+         end if
+      end if
+   end block
 end function linspace
 
 function logspace(a, b, n) result(r)
@@ -2273,6 +2526,49 @@ subroutine ensure_size_r2(x, m, n)
    call move_alloc(t, x)
 end subroutine ensure_size_r2
 
+subroutine ensure_size_r2_lin(x, k)
+   ! x(k) = v on a matrix: an empty x becomes a row; a vector grows
+   real(dp), allocatable, intent(inout) :: x(:,:)
+   integer, intent(in) :: k
+   if (.not. allocated(x)) allocate(x(0, 0))
+   if (size(x) >= k) return
+   if (size(x) == 0 .or. size(x, 1) == 1) then
+      call ensure_size_r2(x, 1, k)
+   else if (size(x, 2) == 1) then
+      call ensure_size_r2(x, k, 1)
+   else
+      call error_stop("Octave:index-out-of-bounds: A(I) = X: X must have the same size as I")
+   end if
+end subroutine ensure_size_r2_lin
+
+subroutine ensure_size_i2_lin(x, k)
+   integer, allocatable, intent(inout) :: x(:,:)
+   integer, intent(in) :: k
+   if (.not. allocated(x)) allocate(x(0, 0))
+   if (size(x) >= k) return
+   if (size(x) == 0 .or. size(x, 1) == 1) then
+      call ensure_size_i2(x, 1, k)
+   else if (size(x, 2) == 1) then
+      call ensure_size_i2(x, k, 1)
+   else
+      call error_stop("Octave:index-out-of-bounds: A(I) = X: X must have the same size as I")
+   end if
+end subroutine ensure_size_i2_lin
+
+subroutine ensure_size_z2_lin(x, k)
+   complex(dp), allocatable, intent(inout) :: x(:,:)
+   integer, intent(in) :: k
+   if (.not. allocated(x)) allocate(x(0, 0))
+   if (size(x) >= k) return
+   if (size(x) == 0 .or. size(x, 1) == 1) then
+      call ensure_size_z2(x, 1, k)
+   else if (size(x, 2) == 1) then
+      call ensure_size_z2(x, k, 1)
+   else
+      call error_stop("Octave:index-out-of-bounds: A(I) = X: X must have the same size as I")
+   end if
+end subroutine ensure_size_z2_lin
+
 subroutine ensure_size_i2(x, m, n)
    integer, allocatable, intent(inout) :: x(:,:)
    integer, intent(in) :: m, n
@@ -2341,6 +2637,56 @@ subroutine set_linear_r(a, k, v)
    real(dp), intent(in) :: v
    a(mod(k - 1, size(a, 1)) + 1, (k - 1)/size(a, 1) + 1) = v
 end subroutine set_linear_r
+
+subroutine set_linear3_s(a, k, v)
+   ! a(k) = v for a three-dimensional a and one linear index
+   real(dp), intent(inout) :: a(:,:,:)
+   integer, intent(in) :: k
+   real(dp), intent(in) :: v
+   integer :: m, n
+   m = size(a, 1); n = size(a, 2)
+   a(mod(k - 1, m) + 1, mod((k - 1) / m, n) + 1, (k - 1) / (m * n) + 1) = v
+end subroutine set_linear3_s
+
+subroutine set_linear3_vs(a, k, v)
+   real(dp), intent(inout) :: a(:,:,:)
+   integer, intent(in) :: k(:)
+   real(dp), intent(in) :: v
+   integer :: i
+   do i = 1, size(k)
+      call set_linear3_s(a, k(i), v)
+   end do
+end subroutine set_linear3_vs
+
+subroutine set_linear3_vv(a, k, v)
+   real(dp), intent(inout) :: a(:,:,:)
+   integer, intent(in) :: k(:)
+   real(dp), intent(in) :: v(:)
+   integer :: i
+   do i = 1, size(k)
+      call set_linear3_s(a, k(i), v(i))
+   end do
+end subroutine set_linear3_vv
+
+subroutine set_linear_zv(a, k, v)
+   complex(dp), intent(inout) :: a(:,:)
+   integer, intent(in) :: k(:)
+   complex(dp), intent(in) :: v(:)
+   integer :: i
+   do i = 1, size(k)
+      a(mod(k(i) - 1, size(a, 1)) + 1, (k(i) - 1)/size(a, 1) + 1) = v(i)
+   end do
+end subroutine set_linear_zv
+
+subroutine set_linear_zs(a, k, v)
+   complex(dp), intent(inout) :: a(:,:)
+   integer, intent(in) :: k(:)
+   complex(dp), intent(in) :: v
+   integer :: i
+   do i = 1, size(k)
+      a(mod(k(i) - 1, size(a, 1)) + 1, (k(i) - 1)/size(a, 1) + 1) = v
+   end do
+end subroutine set_linear_zs
 
 subroutine set_linear_rv(a, k, v)
    ! a(k) = v for a vector of linear indices k
@@ -2577,36 +2923,51 @@ subroutine lu_solve(lu, piv, b)
 end subroutine lu_solve
 
 function qr_lstsq(a, b) result(x)
-   ! least-squares solution of a*x = b by Householder QR
+   ! least-squares solution of a*x = b: Householder QR when a has full column rank,
+   ! otherwise the solution of minimum norm from the singular value decomposition
+   ! (as Octave's backslash)
    real(dp), intent(in) :: a(:,:), b(:)
    real(dp), allocatable :: x(:)
-   real(dp), allocatable :: r(:,:), y(:), v(:)
+   real(dp), allocatable :: r(:,:), y(:), v(:), u(:,:), s(:,:), w(:,:), c(:)
    integer :: m, n, k, i
-   real(dp) :: alpha, vnorm
+   real(dp) :: alpha, vnorm, tol, rmax
    m = size(a, 1)
    n = size(a, 2)
-   r = a
-   y = b
-   do k = 1, min(m - 1, n)
-      v = r(k:m, k)
-      alpha = -sign(norm2(v), v(1))
-      if (alpha == 0.0_dp) cycle
-      v(1) = v(1) - alpha
-      vnorm = norm2(v)
-      if (vnorm == 0.0_dp) cycle
-      v = v / vnorm
-      r(k:m, k:n) = r(k:m, k:n) - 2.0_dp * spread(v, 2, n - k + 1) * &
-                    spread(matmul(v, r(k:m, k:n)), 1, m - k + 1)
-      y(k:m) = y(k:m) - 2.0_dp * v * dot_product(v, y(k:m))
-   end do
-   allocate(x(n))
-   x = 0.0_dp
-   do i = min(m, n), 1, -1
-      if (r(i, i) == 0.0_dp) then
-         x(i) = 0.0_dp
-      else
-         x(i) = (y(i) - dot_product(r(i, i+1:n), x(i+1:n))) / r(i, i)
+   if (m >= n) then
+      r = a
+      y = b
+      do k = 1, min(m - 1, n)
+         v = r(k:m, k)
+         alpha = -sign(norm2(v), v(1))
+         if (alpha == 0.0_dp) cycle
+         v(1) = v(1) - alpha
+         vnorm = norm2(v)
+         if (vnorm == 0.0_dp) cycle
+         v = v / vnorm
+         r(k:m, k:n) = r(k:m, k:n) - 2.0_dp * spread(v, 2, n - k + 1) * &
+                       spread(matmul(v, r(k:m, k:n)), 1, m - k + 1)
+         y(k:m) = y(k:m) - 2.0_dp * v * dot_product(v, y(k:m))
+      end do
+      rmax = 0.0_dp
+      do i = 1, n
+         rmax = max(rmax, abs(r(i, i)))
+      end do
+      tol = max(m, n) * rmax * epsilon(1.0_dp)
+      if (all([(abs(r(i, i)) > tol, i = 1, n)])) then
+         allocate(x(n))
+         do i = n, 1, -1
+            x(i) = (y(i) - dot_product(r(i, i+1:n), x(i+1:n))) / r(i, i)
+         end do
+         return
       end if
+   end if
+   call svd_sub(a, 1, u, s, w)
+   tol = 0.0_dp
+   if (min(size(s, 1), size(s, 2)) > 0) tol = max(m, n) * s(1, 1) * epsilon(1.0_dp)
+   c = matmul(transpose(u), b)
+   allocate(x(n), source=0.0_dp)
+   do k = 1, min(size(s, 1), size(s, 2))
+      if (s(k, k) > tol) x = x + (c(k) / s(k, k)) * w(:, k)
    end do
 end function qr_lstsq
 
@@ -2622,6 +2983,10 @@ function solve_v(a, b) result(x)
       x = qr_lstsq(a, b)
       return
    end if
+   if (size(a, 1) >= 200) then
+      ! a large banded matrix (finite differences): elimination within the band
+      if (banded_solve(a, b, x)) return
+   end if
    lu = a
    allocate(piv(size(a, 1)))
    call lu_factor(lu, piv, sgn, singular)
@@ -2633,6 +2998,61 @@ function solve_v(a, b) result(x)
    x = b
    call lu_solve(lu, piv, x)
 end function solve_v
+
+logical function banded_solve(a, b, x) result(ok)
+   ! Gaussian elimination with partial pivoting restricted to the band of a (as
+   ! LAPACK's dgbsv); .false. when the band is wide or a pivot is zero
+   real(dp), intent(in) :: a(:,:), b(:)
+   real(dp), allocatable, intent(out) :: x(:)
+   real(dp), allocatable :: w(:,:)
+   integer :: n, kl, ku, i, j, k, p, jmax
+   real(dp) :: m, t
+   n = size(a, 1)
+   ok = .false.
+   kl = 0; ku = 0
+   do j = 1, n
+      do i = 1, n
+         if (a(i, j) /= 0.0_dp) then
+            kl = max(kl, i - j)
+            ku = max(ku, j - i)
+         end if
+      end do
+   end do
+   if (kl + ku + 1 > n / 8) return
+   w = a
+   x = b
+   do k = 1, n
+      p = k
+      do i = k + 1, min(n, k + kl)
+         if (abs(w(i, k)) > abs(w(p, k))) p = i
+      end do
+      if (w(p, k) == 0.0_dp) return
+      jmax = min(n, k + ku + kl)
+      if (p /= k) then
+         do j = k, jmax
+            t = w(k, j); w(k, j) = w(p, j); w(p, j) = t
+         end do
+         t = x(k); x(k) = x(p); x(p) = t
+      end if
+      do i = k + 1, min(n, k + kl)
+         m = w(i, k) / w(k, k)
+         if (m == 0.0_dp) cycle
+         w(i, k) = m
+         do j = k + 1, jmax
+            w(i, j) = w(i, j) - m * w(k, j)
+         end do
+         x(i) = x(i) - m * x(k)
+      end do
+   end do
+   do k = n, 1, -1
+      t = x(k)
+      do j = k + 1, min(n, k + ku + kl)
+         t = t - w(k, j) * x(j)
+      end do
+      x(k) = t / w(k, k)
+   end do
+   ok = .true.
+end function banded_solve
 
 function solve_m(a, b) result(x)
    real(dp), intent(in) :: a(:,:), b(:,:)
@@ -2874,8 +3294,265 @@ function eig(a) result(w)
    real(dp), intent(in) :: a(:,:)
    real(dp), allocatable :: w(:)
    real(dp), allocatable :: v(:,:)
+   if (size(a, 1) == size(a, 2) .and. size(a, 1) > 0) then
+      if (maxval(abs(a - transpose(a))) > 1.0e-10_dp * max(1.0_dp, maxval(abs(a)))) then
+         w = eig_general_real(a)
+         return
+      end if
+   end if
    call jacobi_eig(a, w, v)
 end function eig
+
+real(dp) function norm2_z(z)
+   ! 2-norm of a complex matrix
+   complex(dp), intent(in) :: z(:,:)
+   real(dp), allocatable :: w(:)
+   if (size(z) == 0) then
+      norm2_z = 0
+      return
+   end if
+   if (all(aimag(z) == 0.0_dp)) then
+      w = svd(real(z))
+      norm2_z = maxval(w)
+      return
+   end if
+   w = eig_herm(matmul(conjg(transpose(z)), z))
+   norm2_z = sqrt(max(maxval(w), 0.0_dp))
+end function norm2_z
+
+function eig_herm(z) result(w)
+   ! eigenvalues of a complex matrix that is real (zero imaginary parts) or
+   ! Hermitian: from the real symmetric matrix [Re -Im; Im Re], whose eigenvalues
+   ! are those of z, each twice
+   complex(dp), intent(in) :: z(:,:)
+   real(dp), allocatable :: w(:)
+   real(dp), allocatable :: b(:,:), w2(:)
+   integer :: n, k
+   n = size(z, 1)
+   if (all(aimag(z) == 0.0_dp)) then
+      w = eig(real(z))
+      return
+   end if
+   if (maxval(abs(z - conjg(transpose(z)))) > 1.0e-10_dp * max(1.0_dp, maxval(abs(z)))) &
+      call error_stop("eig: complex matrices are supported when Hermitian")
+   allocate(b(2 * n, 2 * n))
+   b(1:n, 1:n) = real(z)
+   b(1:n, n + 1:) = -aimag(z)
+   b(n + 1:, 1:n) = aimag(z)
+   b(n + 1:, n + 1:) = real(z)
+   w2 = eig(b)
+   allocate(w(n))
+   do k = 1, n
+      w(k) = w2(2 * k)
+   end do
+end function eig_herm
+
+subroutine balance_scale(b)
+   ! scale rows and columns by powers of 2 so that their norms are close (the
+   ! scaling part of LAPACK's dgebal / EISPACK's balanc); the eigenvalues are kept
+   real(dp), intent(inout) :: b(:,:)
+   real(dp), parameter :: radix = 2.0_dp
+   real(dp) :: c, r, f, g, s
+   integer :: i, n
+   logical :: done
+   n = size(b, 1)
+   done = .false.
+   do while (.not. done)
+      done = .true.
+      do i = 1, n
+         c = sum(abs(b(:, i))) - abs(b(i, i))
+         r = sum(abs(b(i, :))) - abs(b(i, i))
+         if (c == 0.0_dp .or. r == 0.0_dp) cycle
+         g = r / radix
+         f = 1.0_dp
+         s = c + r
+         do while (c < g)
+            f = f * radix
+            c = c * radix * radix
+         end do
+         g = r * radix
+         do while (c >= g)
+            f = f / radix
+            c = c / (radix * radix)
+         end do
+         if ((c + r) / f < 0.95_dp * s) then
+            done = .false.
+            b(i, :) = b(i, :) / f
+            b(:, i) = b(:, i) * f
+         end if
+      end do
+   end do
+end subroutine balance_scale
+
+subroutine hqr_eig(a_in, wr, wi)
+   ! eigenvalues of a nonsymmetric real matrix (balancing, Hessenberg form, then
+   ! Francis double-shift QR as in EISPACK hqr), in the order of the Schur form
+   real(dp), intent(in) :: a_in(:,:)
+   real(dp), allocatable, intent(out) :: wr(:), wi(:)
+   real(dp), allocatable :: h(:,:), q(:,:), a(:,:)
+   integer :: n, nn, m, l, k, j, its, i, mmin
+   real(dp) :: z, y, x, w, v, u, t, s, r, p, qq, anorm
+   a = a_in
+   call balance_scale(a)
+   call hess_sub(a, q, h)
+   n = size(a, 1)
+   allocate(wr(n), wi(n), source=0.0_dp)
+   anorm = 0.0_dp
+   do i = 1, n
+      do j = max(i - 1, 1), n
+         anorm = anorm + abs(h(i, j))
+      end do
+   end do
+   nn = n
+   t = 0.0_dp
+   p = 0; qq = 0; r = 0
+   do while (nn >= 1)
+      its = 0
+      do
+         do l = nn, 2, -1
+            s = abs(h(l - 1, l - 1)) + abs(h(l, l))
+            if (s == 0.0_dp) s = anorm
+            if (abs(h(l, l - 1)) + s == s) then
+               h(l, l - 1) = 0.0_dp
+               exit
+            end if
+         end do
+         if (l < 2) l = 1
+         x = h(nn, nn)
+         if (l == nn) then
+            wr(nn) = x + t
+            wi(nn) = 0.0_dp
+            nn = nn - 1
+            exit
+         end if
+         y = h(nn - 1, nn - 1)
+         w = h(nn, nn - 1) * h(nn - 1, nn)
+         if (l == nn - 1) then
+            p = 0.5_dp * (y - x)
+            qq = p * p + w
+            z = sqrt(abs(qq))
+            x = x + t
+            if (qq >= 0.0_dp) then
+               z = p + sign(z, p)
+               wr(nn - 1) = x + z
+               wr(nn) = wr(nn - 1)
+               if (z /= 0.0_dp) wr(nn) = x - w / z
+               wi(nn - 1) = 0.0_dp
+               wi(nn) = 0.0_dp
+            else
+               wr(nn - 1) = x + p
+               wr(nn) = x + p
+               wi(nn - 1) = z
+               wi(nn) = -z
+            end if
+            nn = nn - 2
+            exit
+         end if
+         if (its == 60) call error_stop("eig: too many iterations")
+         if (its == 10 .or. its == 20) then
+            t = t + x
+            do i = 1, nn
+               h(i, i) = h(i, i) - x
+            end do
+            s = abs(h(nn, nn - 1)) + abs(h(nn - 1, nn - 2))
+            x = 0.75_dp * s
+            y = x
+            w = -0.4375_dp * s * s
+         end if
+         its = its + 1
+         do m = nn - 2, l, -1
+            z = h(m, m)
+            r = x - z
+            s = y - z
+            p = (r * s - w) / h(m + 1, m) + h(m, m + 1)
+            qq = h(m + 1, m + 1) - z - r - s
+            r = h(m + 2, m + 1)
+            s = abs(p) + abs(qq) + abs(r)
+            p = p / s; qq = qq / s; r = r / s
+            if (m == l) exit
+            u = abs(h(m, m - 1)) * (abs(qq) + abs(r))
+            v = abs(p) * (abs(h(m - 1, m - 1)) + abs(z) + abs(h(m + 1, m + 1)))
+            if (u + v == v) exit
+         end do
+         do i = m + 2, nn
+            h(i, i - 2) = 0.0_dp
+            if (i /= m + 2) h(i, i - 3) = 0.0_dp
+         end do
+         do k = m, nn - 1
+            if (k /= m) then
+               p = h(k, k - 1)
+               qq = h(k + 1, k - 1)
+               r = 0.0_dp
+               if (k /= nn - 1) r = h(k + 2, k - 1)
+               x = abs(p) + abs(qq) + abs(r)
+               if (x /= 0.0_dp) then
+                  p = p / x; qq = qq / x; r = r / x
+               end if
+            end if
+            s = sign(sqrt(p * p + qq * qq + r * r), p)
+            if (s /= 0.0_dp) then
+               if (k == m) then
+                  if (l /= m) h(k, k - 1) = -h(k, k - 1)
+               else
+                  h(k, k - 1) = -s * x
+               end if
+               p = p + s
+               x = p / s
+               y = qq / s
+               z = r / s
+               qq = qq / p
+               r = r / p
+               do j = k, nn
+                  p = h(k, j) + qq * h(k + 1, j)
+                  if (k /= nn - 1) then
+                     p = p + r * h(k + 2, j)
+                     h(k + 2, j) = h(k + 2, j) - p * z
+                  end if
+                  h(k + 1, j) = h(k + 1, j) - p * y
+                  h(k, j) = h(k, j) - p * x
+               end do
+               mmin = min(nn, k + 3)
+               do i = l, mmin
+                  p = x * h(i, k) + y * h(i, k + 1)
+                  if (k /= nn - 1) then
+                     p = p + z * h(i, k + 2)
+                     h(i, k + 2) = h(i, k + 2) - p * r
+                  end if
+                  h(i, k + 1) = h(i, k + 1) - p * qq
+                  h(i, k) = h(i, k) - p
+               end do
+            end if
+         end do
+      end do
+   end do
+end subroutine hqr_eig
+
+function eig_general_real(a) result(wr)
+   ! real eigenvalues of a nonsymmetric real matrix (complex ones are an error here)
+   real(dp), intent(in) :: a(:,:)
+   real(dp), allocatable :: wr(:), wi(:)
+   call hqr_eig(a, wr, wi)
+   if (any(wi /= 0.0_dp)) call error_stop("eig: complex eigenvalues of a nonsymmetric matrix are not supported")
+end function eig_general_real
+
+function eig_c(a) result(w)
+   ! eigenvalues of a real matrix as complex values: ascending for a symmetric
+   ! matrix, otherwise in the order of the Schur form (a complex pair with the
+   ! positive imaginary part first, as LAPACK)
+   real(dp), intent(in) :: a(:,:)
+   complex(dp), allocatable :: w(:)
+   real(dp), allocatable :: wr(:), wi(:)
+   if (size(a, 1) == 0) then
+      allocate(w(0))
+      return
+   end if
+   if (maxval(abs(a - transpose(a))) <= 1.0e-10_dp * max(1.0_dp, maxval(abs(a)))) then
+      w = cmplx(eig(a), 0.0_dp, kind=dp)
+      return
+   end if
+   call hqr_eig(a, wr, wi)
+   w = cmplx(wr, wi, kind=dp)
+end function eig_c
 
 subroutine eig_sym(a, v, d)
    real(dp), intent(in) :: a(:,:)
@@ -2987,6 +3664,22 @@ function median_2(x, dim) result(r)
       end do
    end if
 end function median_2
+
+function median_3(x, dim) result(r)
+   ! median along the first dimension of a 3-D array: the m-by-n matrix of medians
+   ! (Octave's 1-by-m-by-n result without its leading singleton)
+   real(dp), intent(in) :: x(:,:,:)
+   integer, intent(in) :: dim
+   real(dp), allocatable :: r(:,:)
+   integer :: j, k
+   if (dim /= 1) call error_stop("median of a 3-D array is supported along dimension 1 only")
+   allocate(r(size(x, 2), size(x, 3)))
+   do k = 1, size(x, 3)
+      do j = 1, size(x, 2)
+         r(j, k) = median_1(x(:, j, k))
+      end do
+   end do
+end function median_3
 
 real(dp) function mode_1(x)
    ! most frequent value (smallest of ties)
@@ -3351,14 +4044,105 @@ function sort_i(x, descend) result(s)
    s = x(sort_perm(real(x, dp), d))
 end function sort_i
 
-subroutine sort_index(x, descend, s, idx)
+subroutine sort_index_r(x, descend, s, idx)
    real(dp), intent(in) :: x(:)
    logical, intent(in) :: descend
    real(dp), allocatable, intent(out) :: s(:)
    integer, allocatable, intent(out) :: idx(:)
    idx = sort_perm(x, descend)
    s = x(idx)
-end subroutine sort_index
+end subroutine sort_index_r
+
+subroutine sort_index_m(x, descend, s, idx)
+   ! [s, i] = sort(X) of a matrix: each column
+   real(dp), intent(in) :: x(:,:)
+   logical, intent(in) :: descend
+   real(dp), allocatable, intent(out) :: s(:,:)
+   integer, allocatable, intent(out) :: idx(:,:)
+   integer :: j
+   allocate(s(size(x, 1), size(x, 2)), idx(size(x, 1), size(x, 2)))
+   do j = 1, size(x, 2)
+      idx(:, j) = sort_perm(x(:, j), descend)
+      s(:, j) = x(idx(:, j), j)
+   end do
+end subroutine sort_index_m
+
+subroutine sort_index_z(x, descend, s, idx)
+   complex(dp), intent(in) :: x(:)
+   logical, intent(in) :: descend
+   complex(dp), allocatable, intent(out) :: s(:)
+   integer, allocatable, intent(out) :: idx(:)
+   idx = sort_perm_z(x, descend)
+   s = x(idx)
+end subroutine sort_index_z
+
+function sort_z(x, descend) result(s)
+   ! Octave orders complex values by absolute value, then by phase angle
+   complex(dp), intent(in) :: x(:)
+   logical, intent(in), optional :: descend
+   complex(dp), allocatable :: s(:)
+   logical :: d
+   d = .false.
+   if (present(descend)) d = descend
+   s = x(sort_perm_z(x, d))
+end function sort_z
+
+function sort_perm_z(x, descend) result(p)
+   ! stable merge sort of complex values by (abs, arg)
+   complex(dp), intent(in) :: x(:)
+   logical, intent(in) :: descend
+   integer, allocatable :: p(:), tmp(:)
+   real(dp), allocatable :: a(:), g(:)
+   integer :: n, width, lo, mid, hi, i, j, k
+   n = size(x)
+   if (all(aimag(x) == 0.0_dp)) then
+      ! real values (Octave would hold them as a real array): ordered by value
+      a = real(x)
+      g = 0.0_dp * a
+   else
+      a = abs(x)
+      g = atan2(aimag(x), real(x))
+   end if
+   p = [(i, i = 1, n)]
+   allocate(tmp(n))
+   width = 1
+   do while (width < n)
+      lo = 1
+      do while (lo <= n)
+         mid = min(lo + width - 1, n)
+         hi = min(lo + 2 * width - 1, n)
+         i = lo
+         j = mid + 1
+         k = lo
+         do while (i <= mid .and. j <= hi)
+            if (before(p(j), p(i))) then
+               tmp(k) = p(j)
+               j = j + 1
+            else
+               tmp(k) = p(i)
+               i = i + 1
+            end if
+            k = k + 1
+         end do
+         tmp(k:k + mid - i) = p(i:mid)
+         k = k + mid - i + 1
+         tmp(k:k + hi - j) = p(j:hi)
+         p(lo:hi) = tmp(lo:hi)
+         lo = lo + 2 * width
+      end do
+      width = 2 * width
+   end do
+contains
+   logical function before(u, v)
+      ! element u strictly precedes element v
+      integer, intent(in) :: u, v
+      if (descend) then
+         before = a(u) > a(v) .or. (a(u) == a(v) .and. g(u) > g(v))
+      else
+         before = a(u) < a(v) .or. (a(u) == a(v) .and. g(u) < g(v))
+      end if
+   end function before
+end function sort_perm_z
 
 function find(mask, n) result(idx)
    logical, intent(in) :: mask(:)
@@ -3439,6 +4223,164 @@ function union(a, b) result(r)
    real(dp), allocatable :: r(:)
    r = unique_r([a, b])
 end function union
+
+function poly_zc(z) result(y)
+   ! the polynomial (highest power first) with complex roots z
+   complex(dp), intent(in) :: z(:)
+   complex(dp), allocatable :: y(:)
+   integer :: j, n
+   n = size(z)
+   allocate(y(n + 1), source=(0.0_dp, 0.0_dp))
+   y(1) = (1.0_dp, 0.0_dp)
+   do j = 1, n
+      y(2:j + 1) = y(2:j + 1) - z(j) * y(1:j)
+   end do
+end function poly_zc
+
+function poly_zr(z) result(c)
+   ! the real part of the polynomial with complex roots z (as poly(A) of a real A)
+   complex(dp), intent(in) :: z(:)
+   real(dp), allocatable :: c(:)
+   complex(dp), allocatable :: y(:)
+   integer :: j, n
+   n = size(z)
+   allocate(y(n + 1), source=(0.0_dp, 0.0_dp))
+   y(1) = (1.0_dp, 0.0_dp)
+   do j = 1, n
+      y(2:j + 1) = y(2:j + 1) - z(j) * y(1:j)
+   end do
+   c = real(y)
+end function poly_zr
+
+function fft_cols(z, n, inverse) result(r)
+   ! fft (ifft) of each column of a matrix, the columns first fitted to n rows
+   complex(dp), intent(in) :: z(:,:)
+   integer, intent(in) :: n
+   logical, intent(in) :: inverse
+   complex(dp), allocatable :: r(:,:)
+   integer :: j, m
+   m = n
+   if (m < 0) m = size(z, 1)
+   allocate(r(m, size(z, 2)))
+   do j = 1, size(z, 2)
+      if (inverse) then
+         r(:, j) = ifft(fit_length_z(z(:, j), m))
+      else
+         r(:, j) = fft(fit_length_z(z(:, j), m))
+      end if
+   end do
+end function fft_cols
+
+subroutine set_charmat(v, x)
+   ! v = x for character matrices whose row length may change
+   character(len=:), allocatable, intent(inout) :: v(:)
+   character(len=*), intent(in) :: x(:)
+   character(len=:), allocatable :: t(:)
+   integer :: i
+   allocate(character(len=len(x)) :: t(size(x)))
+   do i = 1, size(x)
+      t(i) = x(i)
+   end do
+   call move_alloc(t, v)
+end subroutine set_charmat
+
+subroutine char_stack(a, b, r)
+   ! rows of a, then rows of b, padded with blanks to a common length; a single
+   ! empty row of a ('' to start with) is dropped
+   character(len=*), intent(in) :: a(:), b(:)
+   character(len=:), allocatable, intent(out) :: r(:)
+   integer :: n, i, na
+   na = size(a)
+   if (na == 1 .and. len(a) == 0) na = 0
+   n = len(b)
+   if (na > 0) n = max(len(a), len(b))
+   allocate(character(len=n) :: r(na + size(b)))
+   do i = 1, na
+      r(i) = a(i)
+   end do
+   do i = 1, size(b)
+      r(na + i) = b(i)
+   end do
+end subroutine char_stack
+
+function char_vcat_mm(a, b) result(r)
+   character(len=*), intent(in) :: a(:), b(:)
+   character(len=:), allocatable :: r(:)
+   call char_stack(a, b, r)
+end function char_vcat_mm
+
+function char_vcat_ms(a, b) result(r)
+   character(len=*), intent(in) :: a(:), b
+   character(len=:), allocatable :: r(:)
+   character(len=len(b)) :: bb(1)
+   bb(1) = b
+   call char_stack(a, bb, r)
+end function char_vcat_ms
+
+function char_vcat_sm(a, b) result(r)
+   character(len=*), intent(in) :: a, b(:)
+   character(len=:), allocatable :: r(:)
+   character(len=len(a)) :: aa(1)
+   aa(1) = a
+   call char_stack(aa, b, r)
+end function char_vcat_sm
+
+function char_vcat_ss(a, b) result(r)
+   character(len=*), intent(in) :: a, b
+   character(len=:), allocatable :: r(:)
+   character(len=len(a)) :: aa(1)
+   character(len=len(b)) :: bb(1)
+   aa(1) = a
+   bb(1) = b
+   call char_stack(aa, bb, r)
+end function char_vcat_ss
+
+function fill_like_r(v, ref) result(r)
+   ! v, or its one value repeated to the size of ref
+   real(dp), intent(in) :: v(:), ref(:)
+   real(dp), allocatable :: r(:)
+   if (size(v) == 1 .and. size(ref) /= 1) then
+      allocate(r(size(ref)), source=v(1))
+   else
+      r = v
+   end if
+end function fill_like_r
+
+function fill_like_i(v, ref) result(r)
+   integer, intent(in) :: v(:), ref(:)
+   integer, allocatable :: r(:)
+   if (size(v) == 1 .and. size(ref) /= 1) then
+      allocate(r(size(ref)), source=v(1))
+   else
+      r = v
+   end if
+end function fill_like_i
+
+function fit_length_z(z, n) result(r)
+   ! z padded with zeros or truncated to n values (fft(x, n))
+   complex(dp), intent(in) :: z(:)
+   integer, intent(in) :: n
+   complex(dp), allocatable :: r(:)
+   allocate(r(max(n, 0)), source=(0.0_dp, 0.0_dp))
+   r(1:min(n, size(z))) = z(1:min(n, size(z)))
+end function fit_length_z
+
+function diff_k(x, k) result(r)
+   ! diff(x, k) of a vector: the k-th differences
+   real(dp), intent(in) :: x(:)
+   integer, intent(in) :: k
+   real(dp), allocatable :: r(:)
+   integer :: j, n
+   r = x
+   do j = 1, k
+      n = size(r)
+      if (n <= 1) then
+         r = [real(dp) ::]
+         exit
+      end if
+      r = r(2:n) - r(1:n - 1)
+   end do
+end function diff_k
 
 function diff_r1(x) result(r)
    real(dp), intent(in) :: x(:)
@@ -3600,6 +4542,30 @@ function polyfit(x, y, n) result(p)
    p = qr_lstsq(v, y)
 end function polyfit
 
+function interp1_m0(x, y, xi) result(yi)
+   ! interp1 of each column of y at one point: a row
+   real(dp), intent(in) :: x(:), y(:,:), xi
+   real(dp), allocatable :: yi(:)
+   integer :: j
+   allocate(yi(size(y, 2)))
+   do j = 1, size(y, 2)
+      yi(j) = interp1_0(x, y(:, j), xi)
+   end do
+end function interp1_m0
+
+function interp1_m1(x, y, xi) result(yi)
+   ! interp1 of each column of y at the points xi: one row per point
+   real(dp), intent(in) :: x(:), y(:,:), xi(:)
+   real(dp), allocatable :: yi(:,:)
+   integer :: i, j
+   allocate(yi(size(xi), size(y, 2)))
+   do j = 1, size(y, 2)
+      do i = 1, size(xi)
+         yi(i, j) = interp1_0(x, y(:, j), xi(i))
+      end do
+   end do
+end function interp1_m1
+
 recursive real(dp) function interp1_0(x, y, xi) result(yi)
    ! linear interpolation; NaN outside the data range (like Octave)
    real(dp), intent(in) :: x(:), y(:), xi
@@ -3734,6 +4700,37 @@ logical function isprime_0(n)
    integer, intent(in) :: n
    isprime_0 = isprime_e(n)
 end function isprime_0
+
+function isprime_2(n) result(r)
+   integer, intent(in) :: n(:,:)
+   logical :: r(size(n, 1), size(n, 2))
+   r = isprime_e(n)
+end function isprime_2
+
+real(dp) function first_of_r1(v)
+   ! a colon operand that is an array: Octave uses its first element
+   real(dp), intent(in) :: v(:)
+   if (size(v) == 0) call error_stop("colon: an operand is empty")
+   first_of_r1 = v(1)
+end function first_of_r1
+
+integer function first_of_i1(v)
+   integer, intent(in) :: v(:)
+   if (size(v) == 0) call error_stop("colon: an operand is empty")
+   first_of_i1 = v(1)
+end function first_of_i1
+
+real(dp) function first_of_r2(v)
+   real(dp), intent(in) :: v(:,:)
+   if (size(v) == 0) call error_stop("colon: an operand is empty")
+   first_of_r2 = v(1, 1)
+end function first_of_r2
+
+integer function first_of_i2(v)
+   integer, intent(in) :: v(:,:)
+   if (size(v) == 0) call error_stop("colon: an operand is empty")
+   first_of_i2 = v(1, 1)
+end function first_of_i2
 
 function isprime_1(n) result(r)
    integer, intent(in) :: n(:)
@@ -3897,65 +4894,113 @@ end subroutine fzero_sub_bracket
 
 ! ====================================================================== minimization
 real(dp) function fminbnd(f, a_in, b_in)
-   ! Brent's minimization on [a, b] (golden section with parabolic steps)
    procedure(fun_s_s) :: f
    real(dp), intent(in) :: a_in, b_in
-   real(dp), parameter :: cgold = 0.3819660112501051_dp
-   real(dp) :: a, b, d, e, p, q, r, u, v, w, x, fu, fv, fw, fx, xm, tol1, tol2
-   integer :: iter
-   a = min(a_in, b_in)
-   b = max(a_in, b_in)
-   x = a + cgold * (b - a)
-   w = x
-   v = x
-   fx = f(x)
-   fw = fx
-   fv = fx
-   d = 0
-   e = 0
-   do iter = 1, 500
+   real(dp) :: fval
+   integer :: niter
+   call fminbnd_oct(f, a_in, b_in, fminbnd, fval, niter)
+end function fminbnd
+
+subroutine fminbnd_sub(f, a, b, x, fval)
+   procedure(fun_s_s) :: f
+   real(dp), intent(in) :: a, b
+   real(dp), intent(out) :: x, fval
+   integer :: niter
+   call fminbnd_oct(f, a, b, x, fval, niter)
+end subroutine fminbnd_sub
+
+subroutine fminbnd_sub3(f, a, b, x, fval, flag)
+   procedure(fun_s_s) :: f
+   real(dp), intent(in) :: a, b
+   real(dp), intent(out) :: x, fval, flag
+   integer :: niter
+   call fminbnd_oct(f, a, b, x, fval, niter)
+   flag = merge(0.0_dp, 1.0_dp, niter >= 500)
+end subroutine fminbnd_sub3
+
+subroutine fminbnd_sub4(f, a, b, x, fval, flag, iters)
+   ! [x, fval, exitflag, output] = fminbnd(...), with output.iterations
+   procedure(fun_s_s) :: f
+   real(dp), intent(in) :: a, b
+   real(dp), intent(out) :: x, fval, flag, iters
+   integer :: niter
+   call fminbnd_oct(f, a, b, x, fval, niter)
+   flag = merge(0.0_dp, 1.0_dp, niter >= 500)
+   iters = niter
+end subroutine fminbnd_sub4
+
+subroutine fminbnd_oct(f, a_in, b_in, x, fval, niter)
+   ! Octave's fminbnd.m (Brent's method; TolX 1e-4, at most 500 iterations and
+   ! 500 function evaluations), step for step
+   procedure(fun_s_s) :: f
+   real(dp), intent(in) :: a_in, b_in
+   real(dp), intent(out) :: x, fval
+   integer, intent(out) :: niter
+   real(dp), parameter :: tolx = 1.0e-4_dp
+   real(dp) :: a, b, c, v, w, e, d, fv, fw, xm, tol, r, q, p, u, fu
+   integer :: nfev
+   logical :: dogs
+   a = a_in
+   b = b_in
+   niter = 0
+   nfev = 0
+   c = 0.5_dp * (3.0_dp - sqrt(5.0_dp))
+   v = a + c * (b - a)
+   w = v
+   x = v
+   e = 0.0_dp
+   d = 0.0_dp
+   fval = f(x)
+   fv = fval
+   fw = fval
+   nfev = nfev + 1
+   do while (niter < 500 .and. nfev < 500)
       xm = 0.5_dp * (a + b)
-      tol1 = sqrt(epsilon(1.0_dp)) * abs(x) + 1.0e-10_dp / 3
-      tol2 = 2 * tol1
-      if (abs(x - xm) <= tol2 - 0.5_dp * (b - a)) exit
-      if (abs(e) > tol1) then
-         r = (x - w) * (fx - fv)
-         q = (x - v) * (fx - fw)
+      tol = 2.0_dp * epsilon(1.0_dp) * abs(x) + tolx / 3.0_dp
+      if (abs(x - xm) <= (2.0_dp * tol - 0.5_dp * (b - a))) exit
+      if (abs(e) > tol) then
+         dogs = .false.
+         r = (x - w) * (fval - fv)
+         q = (x - v) * (fval - fw)
          p = (x - v) * q - (x - w) * r
-         q = 2 * (q - r)
-         if (q > 0) p = -p
+         q = 2.0_dp * (q - r)
+         p = p * (-signum_r0(q))
          q = abs(q)
-         if (abs(p) >= abs(0.5_dp * q * e) .or. p <= q * (a - x) .or. p >= q * (b - x)) then
-            e = merge(a - x, b - x, x >= xm)
-            d = cgold * e
-         else
-            e = d
+         r = e
+         e = d
+         if (abs(p) < abs(0.5_dp * q * r) .and. p > q * (a - x) .and. p < q * (b - x)) then
             d = p / q
             u = x + d
-            if (u - a < tol2 .or. b - u < tol2) d = sign(tol1, xm - x)
-         end if
-      else
-         e = merge(a - x, b - x, x >= xm)
-         d = cgold * e
-      end if
-      if (abs(d) >= tol1) then
-         u = x + d
-      else
-         u = x + sign(tol1, d)
-      end if
-      fu = f(u)
-      if (fu <= fx) then
-         if (u >= x) then
-            a = x
+            if (min(u - a, b - u) < 2.0_dp * tol) then
+               d = tol * (signum_r0(xm - x) + merge(1.0_dp, 0.0_dp, xm == x))
+            end if
          else
-            b = x
+            dogs = .true.
          end if
-         v = w
-         fv = fw
-         w = x
-         fw = fx
-         x = u
-         fx = fu
+      else
+         dogs = .true.
+      end if
+      if (dogs) then
+         if (x >= xm) then
+            e = a - x
+         else
+            e = b - x
+         end if
+         d = c * e
+      end if
+      u = x + max(abs(d), tol) * (signum_r0(d) + merge(1.0_dp, 0.0_dp, d == 0.0_dp))
+      fu = f(u)
+      niter = niter + 1
+      nfev = nfev + 1
+      if (fu < fval) then
+         if (u < x) then
+            b = x
+         else
+            a = x
+         end if
+         v = w; fv = fw
+         w = x; fw = fval
+         x = u; fval = fu
       else
          if (u < x) then
             a = u
@@ -3963,26 +5008,15 @@ real(dp) function fminbnd(f, a_in, b_in)
             b = u
          end if
          if (fu <= fw .or. w == x) then
-            v = w
-            fv = fw
-            w = u
-            fw = fu
+            v = w; fv = fw
+            w = u; fw = fu
          else if (fu <= fv .or. v == x .or. v == w) then
             v = u
             fv = fu
          end if
       end if
    end do
-   fminbnd = x
-end function fminbnd
-
-subroutine fminbnd_sub(f, a, b, x, fval)
-   procedure(fun_s_s) :: f
-   real(dp), intent(in) :: a, b
-   real(dp), intent(out) :: x, fval
-   x = fminbnd(f, a, b)
-   fval = f(x)
-end subroutine fminbnd_sub
+end subroutine fminbnd_oct
 
 function fminsearch_v(f, x0) result(xbest)
    ! Nelder-Mead simplex method with the initial simplex used by Octave/MATLAB
@@ -4541,6 +5575,82 @@ function cat_num(c) result(r)
    end do
 end function cat_num
 
+real(dp) function datenum_ymd(y_in, m_in, d_in, h, mi, sec)
+   ! Octave's datenum: days since year 0 (March as the first month of a year)
+   real(dp), intent(in) :: y_in, m_in, d_in, h, mi, sec
+   real(dp), parameter :: monthstart(12) = [306.0_dp, 337.0_dp, 0.0_dp, 31.0_dp, 61.0_dp, &
+      92.0_dp, 122.0_dp, 153.0_dp, 184.0_dp, 214.0_dp, 245.0_dp, 275.0_dp]
+   real(dp) :: y, m, d
+   y = y_in; m = m_in; d = d_in
+   y = y + ceiling((m - 14.0_dp) / 12.0_dp)
+   d = d + monthstart(modulo(nint(m) - 1, 12) + 1) + 60.0_dp
+   d = d + 365.0_dp * y + floor(y / 4.0_dp) - floor(y / 100.0_dp) + floor(y / 400.0_dp)
+   datenum_ymd = d + (h + (mi + sec / 60.0_dp) / 60.0_dp) / 24.0_dp
+end function datenum_ymd
+
+real(dp) function datenum_v(v)
+   ! datenum([y m d h mi s]) (trailing parts may be left out)
+   real(dp), intent(in) :: v(:)
+   real(dp) :: w(6)
+   w = 0.0_dp
+   w(2) = 1.0_dp; w(3) = 1.0_dp
+   w(1:min(6, size(v))) = v(1:min(6, size(v)))
+   datenum_v = datenum_ymd(w(1), w(2), w(3), w(4), w(5), w(6))
+end function datenum_v
+
+function spconvert_m(d) result(a)
+   ! spconvert(D): rows [i j value] summed into a matrix (held dense here)
+   real(dp), intent(in) :: d(:,:)
+   real(dp), allocatable :: a(:,:)
+   integer :: k, m, n
+   m = 0; n = 0
+   do k = 1, size(d, 1)
+      m = max(m, nint(d(k, 1)))
+      n = max(n, nint(d(k, 2)))
+   end do
+   allocate(a(m, n), source=0.0_dp)
+   do k = 1, size(d, 1)
+      a(nint(d(k, 1)), nint(d(k, 2))) = a(nint(d(k, 1)), nint(d(k, 2))) + d(k, 3)
+   end do
+end function spconvert_m
+
+function textread_words(name) result(c)
+   ! textread(name, '%s'): the words of a text file (separated by white space)
+   character(len=*), intent(in) :: name
+   type(cell_t), allocatable :: c(:)
+   character(len=:), allocatable :: text
+   integer :: i, n, start, count, k
+   logical :: inword
+   text = fileread(name)
+   n = len(text)
+   count = 0
+   inword = .false.
+   do i = 1, n
+      if (index(" " // achar(9) // achar(10) // achar(13), text(i:i)) > 0) then
+         inword = .false.
+      else if (.not. inword) then
+         inword = .true.
+         count = count + 1
+      end if
+   end do
+   allocate(c(count))
+   k = 0
+   i = 1
+   do while (i <= n)
+      if (index(" " // achar(9) // achar(10) // achar(13), text(i:i)) > 0) then
+         i = i + 1
+         cycle
+      end if
+      start = i
+      do while (i <= n)
+         if (index(" " // achar(9) // achar(10) // achar(13), text(i:i)) > 0) exit
+         i = i + 1
+      end do
+      k = k + 1
+      c(k) = to_cell_c(text(start:i - 1))
+   end do
+end function textread_words
+
 function strsplit(s, delim) result(c)
    character(len=*), intent(in) :: s
    character(len=*), intent(in), optional :: delim
@@ -4634,11 +5744,13 @@ subroutine cplx_layout(z, rfw, ifw, rd, use_e, all_int)
    complex(dp), intent(in) :: z(:,:)
    integer, intent(out) :: rfw, ifw, rd
    logical, intent(out) :: use_e, all_int
-   real(dp) :: amax, amin, v
-   integer :: i, j, k, ld, digits
+   real(dp) :: amax, amin, v, pmax(2), pmin(2)
+   integer :: i, j, k, ld, digits, dmax, dmin, ldm, rdm, ldn, rdn
    logical :: any_finite
    amax = 0
    amin = huge(1.0_dp)
+   pmax = 0
+   pmin = huge(1.0_dp)
    all_int = .true.
    any_finite = .false.
    do j = 1, size(z, 2)
@@ -4653,6 +5765,8 @@ subroutine cplx_layout(z, rfw, ifw, rd, use_e, all_int)
             any_finite = .true.
             amax = max(amax, abs(v))
             amin = min(amin, abs(v))
+            pmax(k) = max(pmax(k), abs(v))
+            pmin(k) = min(pmin(k), abs(v))
             if (.not. is_int_disp(v)) all_int = .false.
          end do
       end do
@@ -4673,7 +5787,23 @@ subroutine cplx_layout(z, rfw, ifw, rd, use_e, all_int)
       all_int = .false.
       use_e = .true.
    end if
-   call real_format(amax, amin, ld, rd)
+   ! as Octave: digits of the largest magnitude of either part, and the larger of
+   ! the digits of the smallest magnitudes of the real and imaginary parts
+   do k = 1, 2
+      if (pmin(k) > pmax(k)) pmin(k) = 0
+   end do
+   if (size(z) == 1) then
+      ! a scalar: the digits of the real part and of the imaginary part
+      dmax = cdigits(pmax(1))
+      dmin = cdigits(pmax(2))
+   else
+      dmax = max(cdigits(pmax(1)), cdigits(pmax(2)))
+      dmin = max(cdigits(pmin(1)), cdigits(pmin(2)))
+   end if
+   call digits_to_lr(dmax, out_prec, ldm, rdm)
+   call digits_to_lr(dmin, out_prec, ldn, rdn)
+   ld = max(ldm, ldn)
+   rd = max(rdm, rdn)
    rfw = 1 + ld + 1 + rd
    ifw = ld + 1 + rd
    if (rfw >= out_prec + 5 .or. use_e) then
@@ -4682,6 +5812,15 @@ subroutine cplx_layout(z, rfw, ifw, rd, use_e, all_int)
       rfw = out_prec + 6
       ifw = out_prec + 5
    end if
+contains
+   integer function cdigits(x)
+      real(dp), intent(in) :: x
+      if (x > 0) then
+         cdigits = num_digits(x)
+      else
+         cdigits = 1
+      end if
+   end function cdigits
 end subroutine cplx_layout
 
 function cplx_part(v, rd, use_e, all_int) result(s)
@@ -4864,6 +6003,17 @@ function num2str_z0(z) result(s)
    s = s // num2str_r0(abs(aimag(z))) // "i"
 end function num2str_z0
 
+function num2str_zn(z) result(s)
+   ! num2str of a value Octave has narrowed: a zero imaginary part prints as real
+   complex(dp), intent(in) :: z
+   character(len=:), allocatable :: s
+   if (aimag(z) == 0.0_dp) then
+      s = num2str_r0(real(z))
+   else
+      s = num2str_z0(z)
+   end if
+end function num2str_zn
+
 ! printf uses the real parts of complex arguments, as Octave does
 function oarg_z0(z) result(a)
    complex(dp), intent(in) :: z
@@ -4964,6 +6114,16 @@ complex(dp) function get_linear_z0(a, k)
    integer, intent(in) :: k
    get_linear_z0 = a(mod(k - 1, size(a, 1)) + 1, (k - 1)/size(a, 1) + 1)
 end function get_linear_z0
+
+function get_linear_z1(a, k) result(r)
+   complex(dp), intent(in) :: a(:,:)
+   integer, intent(in) :: k(:)
+   complex(dp) :: r(size(k))
+   integer :: i
+   do i = 1, size(k)
+      r(i) = a(mod(k(i) - 1, size(a, 1)) + 1, (k(i) - 1)/size(a, 1) + 1)
+   end do
+end function get_linear_z1
 
 subroutine set_linear_z(a, k, v)
    complex(dp), intent(inout) :: a(:,:)
@@ -5141,6 +6301,89 @@ function mpower_z(a, p) result(r)
 end function mpower_z
 
 ! ---------------------------------------------------------------------- polynomial roots
+function roots_c(p_in) result(z)
+   ! roots of a polynomial with complex coefficients (highest power first), by the
+   ! Aberth-Ehrlich iteration polished with Newton's method; ordered as roots()
+   complex(dp), intent(in) :: p_in(:)
+   complex(dp), allocatable :: z(:)
+   complex(dp), allocatable :: p(:), w(:)
+   complex(dp) :: f, df, ratio, s, tmp
+   integer :: lo, hi, n, nz, i, k, it, j
+   real(dp) :: rad
+   logical :: done
+   lo = 1
+   do while (lo <= size(p_in))
+      if (p_in(lo) /= (0.0_dp, 0.0_dp)) exit
+      lo = lo + 1
+   end do
+   hi = size(p_in)
+   nz = 0
+   do while (hi > lo)
+      if (p_in(hi) /= (0.0_dp, 0.0_dp)) exit
+      hi = hi - 1
+      nz = nz + 1
+   end do
+   if (lo > hi) then
+      allocate(z(0))
+      return
+   end if
+   p = p_in(lo:hi) / p_in(lo)
+   n = size(p) - 1
+   allocate(w(n))
+   if (n >= 1) then
+      rad = 1.0_dp + maxval(abs(p(2:)))
+      rad = min(rad, 2.0_dp * maxval(abs(p(2:))**(1.0_dp / [(real(k, dp), k = 1, n)])) + 1.0e-3_dp)
+      do k = 1, n
+         w(k) = rad * exp(cmplx(0.0_dp, 2.0_dp * pi * (k - 0.75_dp) / n, kind=dp))
+      end do
+      do it = 1, 500
+         done = .true.
+         do k = 1, n
+            f = p(1); df = 0
+            do j = 2, n + 1
+               df = df * w(k) + f
+               f = f * w(k) + p(j)
+            end do
+            if (abs(f) == 0) cycle
+            ratio = f / df
+            s = 0
+            do i = 1, n
+               if (i /= k) s = s + 1.0_dp / (w(k) - w(i))
+            end do
+            tmp = ratio / (1.0_dp - ratio * s)
+            w(k) = w(k) - tmp
+            if (abs(tmp) > 1.0e-15_dp * max(1.0_dp, abs(w(k)))) done = .false.
+         end do
+         if (done) exit
+      end do
+      do k = 1, n
+         do it = 1, 3
+            f = p(1); df = 0
+            do j = 2, n + 1
+               df = df * w(k) + f
+               f = f * w(k) + p(j)
+            end do
+            if (abs(df) == 0) exit
+            w(k) = w(k) - f / df
+         end do
+      end do
+      do i = 2, n
+         tmp = w(i)
+         k = i - 1
+         do while (k >= 1)
+            if (real(w(k)) > real(tmp) .or. (real(w(k)) == real(tmp) .and. &
+                aimag(w(k)) >= aimag(tmp))) exit
+            w(k + 1) = w(k)
+            k = k - 1
+         end do
+         w(k + 1) = tmp
+      end do
+   end if
+   allocate(z(n + nz))
+   z(1:n) = w
+   z(n + 1:) = (0.0_dp, 0.0_dp)
+end function roots_c
+
 function roots(p_in) result(z)
    ! roots of a real polynomial (highest power first) by the Aberth-Ehrlich
    ! iteration, polished with Newton's method; sorted by decreasing real part
@@ -5282,6 +6525,38 @@ complex(dp) function twiddle(k, n, sgn)
    end if
 end function twiddle
 
+complex(dp) function tw_cached(k, n, sgn)
+   ! twiddle(k, n, sgn) from a table kept for the last few (n, sgn): the same values,
+   ! computed once
+   integer, intent(in) :: k, n, sgn
+   integer, parameter :: ncache = 16
+   type tw_table
+      complex(dp), allocatable :: w(:)
+   end type tw_table
+   integer, save :: cn(ncache) = 0, cs(ncache) = 0, next = 1
+   type(tw_table), save :: tab(ncache)
+   integer :: i, slot
+   slot = 0
+   do i = 1, ncache
+      if (cn(i) == n .and. cs(i) == sgn) then
+         slot = i
+         exit
+      end if
+   end do
+   if (slot == 0) then
+      slot = next
+      next = mod(next, ncache) + 1
+      cn(slot) = n
+      cs(slot) = sgn
+      if (allocated(tab(slot)%w)) deallocate(tab(slot)%w)
+      allocate(tab(slot)%w(0:n - 1))
+      do i = 0, n - 1
+         tab(slot)%w(i) = twiddle(i, n, sgn)
+      end do
+   end if
+   tw_cached = tab(slot)%w(modulo(k, n))
+end function tw_cached
+
 recursive function dft_rec(x, sgn) result(y)
    ! mixed-radix decimation in time; prime lengths use the direct sum
    complex(dp), intent(in) :: x(:)
@@ -5304,7 +6579,7 @@ recursive function dft_rec(x, sgn) result(y)
       do k = 0, n - 1
          y(k + 1) = 0
          do j = 0, n - 1
-            y(k + 1) = y(k + 1) + x(j + 1) * twiddle(j * k, n, sgn)
+            y(k + 1) = y(k + 1) + x(j + 1) * tw_cached(j * k, n, sgn)
          end do
       end do
       return
@@ -5318,7 +6593,7 @@ recursive function dft_rec(x, sgn) result(y)
       do k = 0, m - 1
          y(k + m*q + 1) = 0
          do r = 0, p - 1
-            y(k + m*q + 1) = y(k + m*q + 1) + twiddle(r * (k + m*q), n, sgn) * sub(k + 1, r + 1)
+            y(k + m*q + 1) = y(k + m*q + 1) + tw_cached(r * (k + m*q), n, sgn) * sub(k + 1, r + 1)
          end do
       end do
    end do
@@ -5509,14 +6784,27 @@ function fgetl(fid, ok) result(line)
    integer, intent(in) :: fid
    logical, intent(out) :: ok
    character(len=:), allocatable :: line
+   integer :: n
    line = read_line(fid, .false., ok)
+   ! Octave on Windows reads text files in text mode: CR LF ends a line
+   n = len(line)
+   if (n > 0) then
+      if (line(n:n) == achar(13)) line = line(:n - 1)
+   end if
+   last_line_ok = ok
 end function fgetl
 
 function fgets(fid, ok) result(line)
    integer, intent(in) :: fid
    logical, intent(out) :: ok
    character(len=:), allocatable :: line
+   integer :: n
    line = read_line(fid, .true., ok)
+   n = len(line)
+   if (n >= 2) then
+      if (line(n - 1:n) == achar(13) // achar(10)) line = line(:n - 2) // achar(10)
+   end if
+   last_line_ok = ok
 end function fgets
 
 subroutine show_line(name, line, ok)
@@ -5711,6 +6999,29 @@ function fscanf(fid, fmt, nmax) result(v)
    end associate
 end function fscanf
 
+function fscan_word(fid) result(w)
+   ! fscanf(fid, '%s', 1): the next word (characters up to white space)
+   integer, intent(in) :: fid
+   character(len=:), allocatable :: w
+   integer :: a, b, n
+   if (.not. valid_fid(fid)) call error_stop("fscanf: invalid stream number")
+   associate (f => files(fid - 2))
+      n = len(f%buf)
+      a = f%pos
+      do while (a <= n)
+         if (index(" " // achar(9) // achar(10) // achar(13), f%buf(a:a)) == 0) exit
+         a = a + 1
+      end do
+      b = a
+      do while (b <= n)
+         if (index(" " // achar(9) // achar(10) // achar(13), f%buf(b:b)) > 0) exit
+         b = b + 1
+      end do
+      w = f%buf(a:b - 1)
+      f%pos = b
+   end associate
+end function fscan_word
+
 function sscanf(text, fmt, nmax) result(v)
    character(len=*), intent(in) :: text, fmt
    integer, intent(in), optional :: nmax
@@ -5721,6 +7032,22 @@ function sscanf(text, fmt, nmax) result(v)
    pos = 1
    call scan_text(text, pos, fmt, m, v)
 end function sscanf
+
+subroutine sscanf_sub(text, fmt, nmax, v, count, errmsg, nextindex)
+   ! [v, count, errmsg, nextindex] = sscanf(text, fmt [, nmax])
+   character(len=*), intent(in) :: text, fmt
+   integer, intent(in) :: nmax
+   real(dp), allocatable, intent(out) :: v(:)
+   real(dp), intent(out) :: count
+   character(len=:), allocatable, intent(out) :: errmsg
+   real(dp), intent(out) :: nextindex
+   integer :: pos
+   pos = 1
+   call scan_text(text, pos, fmt, nmax, v)
+   count = size(v)
+   errmsg = ""
+   nextindex = pos
+end subroutine sscanf_sub
 
 subroutine split_lines(buf, lines, nl)
    ! line start/end positions (CR before LF removed)
@@ -6126,6 +7453,17 @@ real(dp) function scalar_product(a, b)
    ! a * b for two vectors of the same orientation: Octave accepts it only
    ! when both hold one element
    real(dp), intent(in) :: a(:), b(:)
+   if (size(a) == size(b)) then
+      ! equal lengths: valid in Octave only as a row times a column, a dot product
+      ! (the static orientation of an n-by-1 matrix section can be wrong)
+      scalar_product = blas_dot(a, b)
+      return
+   end if
+   if (min(size(a), size(b)) == 0 .and. max(size(a), size(b)) <= 1) then
+      ! a 1x1 times an empty array is empty in Octave: no element to give
+      scalar_product = 0.0_dp
+      return
+   end if
    if (size(a) /= 1 .or. size(b) /= 1) then
       write(error_unit, '(a)') "error: operator *: nonconformant arguments"
       error stop 1
@@ -6153,7 +7491,23 @@ pure function codes_to_char(v) result(s)
    end do
 end function codes_to_char
 
-subroutine set_chars(s, lo, hi, val)
+subroutine set_chars_v(s, idx, idx2, val)
+   ! s(idx) = val for a vector of positions (val one character, or one per position)
+   character(len=:), allocatable, intent(inout) :: s
+   integer, intent(in) :: idx(:), idx2(:)
+   character(len=*), intent(in) :: val
+   integer :: k
+   if (size(idx2) /= size(idx)) call error_stop("=: nonconformant arguments")
+   do k = 1, size(idx)
+      if (len(val) == 1) then
+         call set_chars_s(s, idx(k), idx(k), val)
+      else
+         call set_chars_s(s, idx(k), idx(k), val(k:k))
+      end if
+   end do
+end subroutine set_chars_v
+
+subroutine set_chars_s(s, lo, hi, val)
    ! s(lo:hi) = val, lengthening s (with NUL characters) as Octave does
    character(len=:), allocatable, intent(inout) :: s
    integer, intent(in) :: lo, hi
@@ -6166,66 +7520,166 @@ subroutine set_chars(s, lo, hi, val)
    else
       s(lo:hi) = val
    end if
-end subroutine set_chars
+end subroutine set_chars_s
 
 function fsolve_v(f, x0) result(x)
-   ! solve f(x) = 0: Newton's method with a forward-difference Jacobian,
-   ! Levenberg-Marquardt damping and a backtracking line search
+   ! Octave's fsolve.m with its default options, step for step: a forward-difference
+   ! Jacobian at each iteration, then a dogleg step in a trust region (TolX = TolFun
+   ! = 1e-6, MaxIter 400, MaxFunEvals 100*n)
    procedure(fun_v_v) :: f
    real(dp), intent(in) :: x0(:)
    real(dp), allocatable :: x(:)
-   real(dp), allocatable :: fx(:), fn(:), jac(:,:), a(:,:), g(:), dx(:), xn(:), xh(:)
-   real(dp) :: fnorm, h, t, lambda
-   integer :: n, iter, j, i
-   logical :: ok
+   real(dp), allocatable :: fval(:), fval1(:), fjac(:,:), s(:), w(:), dg(:)
+   real(dp) :: fn, fn1, xn, delta, sn, actred, prered, ratio, t, lastratio, decfac, macheps
+   real(dp) :: tolx, tolf
+   integer :: n, m, niter, nfev, maxiter, maxfev, info, nfail, nsuc, nsuciter
+   tolx = 1.0e-6_dp
+   tolf = 1.0e-6_dp
+   macheps = epsilon(1.0_dp)
    x = x0
    n = size(x)
-   fx = f(x)
-   if (size(fx) /= n) call error_stop("fsolve: the function must return as many values as it has unknowns")
-   allocate(jac(n, n))
-   lambda = 0.0_dp
-   do iter = 1, 400
-      fnorm = norm2(fx)
-      if (fnorm <= 1.0e-14_dp) exit
-      do j = 1, n
-         h = sqrt(epsilon(1.0_dp)) * max(abs(x(j)), 1.0_dp)
-         xh = x
-         xh(j) = x(j) + h
-         jac(:, j) = (f(xh) - fx) / h
-      end do
-      g = matmul(transpose(jac), fx)
-      ok = .false.
-      do while (.not. ok)
-         a = matmul(transpose(jac), jac)
-         do i = 1, n
-            a(i, i) = a(i, i) * (1.0_dp + lambda) + lambda * 1.0e-12_dp
-         end do
-         call solve_spd_or_lu(a, -g, dx, ok)
-         if (.not. ok) lambda = max(1.0e-8_dp, 10.0_dp * lambda)
-         if (lambda > 1.0e20_dp) exit
-      end do
-      if (.not. ok) exit
-      t = 1.0_dp
-      do
-         xn = x + t * dx
-         fn = f(xn)
-         if (norm2(fn) < (1.0_dp - 1.0e-4_dp * t) * fnorm) exit
-         t = t / 2.0_dp
-         if (t < 1.0e-10_dp) exit
-      end do
-      if (t < 1.0e-10_dp) then
-         ! no progress along the Newton direction: increase the damping
-         lambda = max(1.0e-6_dp, 10.0_dp * lambda)
-         if (lambda > 1.0e20_dp) exit
-         cycle
+   maxiter = 400
+   maxfev = 100 * n
+   allocate(dg(n), source=1.0_dp)
+   niter = 1
+   nfev = 1
+   info = 0
+   fval = f(x)
+   fn = norm2(fval)
+   m = size(fval)
+   nsuciter = 0
+   delta = 0.0_dp
+   xn = 0.0_dp
+   do while (niter < maxiter .and. nfev < maxfev .and. info == 0)
+      fjac = fsolve_fdjac(f, x, fval)
+      nfev = nfev + n
+      if (niter == 1) then
+         xn = norm2(dg * x)
+         delta = max(xn, 1.0_dp)
       end if
-      lambda = lambda / 10.0_dp
-      if (lambda < 1.0e-12_dp) lambda = 0.0_dp
-      x = xn
-      fx = fn
-      if (maxval(abs(t * dx)) <= 1.0e-13_dp * (1.0_dp + maxval(abs(x)))) exit
+      lastratio = 0.0_dp
+      nfail = 0
+      nsuc = 0
+      decfac = 0.5_dp
+      do while (niter <= maxiter .and. nfev < maxfev .and. info == 0)
+         if (maxval(sum(abs(fjac), 1)) < macheps * size(fjac, 1)) then
+            info = -2
+            exit
+         end if
+         s = -fsolve_dogleg(fjac, fval, dg, delta)
+         w = fval + matmul(fjac, s)
+         sn = norm2(dg * s)
+         if (niter == 1) delta = min(delta, sn)
+         fval1 = f(x + s)
+         fn1 = norm2(fval1)
+         nfev = nfev + 1
+         if (fn1 < fn) then
+            actred = 1.0_dp - (fn1 / fn)**2
+         else
+            actred = -1.0_dp
+         end if
+         t = norm2(w)
+         if (t < fn) then
+            prered = 1.0_dp - (t / fn)**2
+            ratio = actred / prered
+         else
+            prered = 0.0_dp
+            ratio = 0.0_dp
+         end if
+         if (ratio < min(max(0.1_dp, 0.8_dp * lastratio), 0.9_dp)) then
+            nsuc = 0
+            nfail = nfail + 1
+            delta = delta * decfac
+            decfac = decfac**1.4142_dp
+            if (fn <= tolf * n * xn) then
+               info = 1
+            else if (delta <= 1.0e1_dp * macheps * xn) then
+               info = -3
+               exit
+            end if
+         else
+            lastratio = ratio
+            decfac = 0.5_dp
+            nfail = 0
+            nsuc = nsuc + 1
+            if (abs(1.0_dp - ratio) <= 0.1_dp) then
+               delta = 1.4142_dp * sn
+            else if (ratio >= 0.5_dp .or. nsuc > 1) then
+               delta = max(delta, 1.4142_dp * sn)
+            end if
+         end if
+         if (ratio >= 1.0e-4_dp) then
+            x = x + s
+            xn = norm2(dg * x)
+            fval = fval1
+            fn = fn1
+            nsuciter = nsuciter + 1
+         end if
+         niter = niter + 1
+         if (fn <= tolf * n * xn) then
+            info = 1
+         else if (ratio >= 1.0e-4_dp) then
+            if (sn <= tolx * xn) then
+               info = 2
+            else if (actred < tolf) then
+               info = 3
+            end if
+         end if
+         exit          ! Updating is off: a new Jacobian at each iteration
+      end do
    end do
 end function fsolve_v
+
+function fsolve_fdjac(f, x, fvec) result(fjac)
+   ! Octave's __fdjac__ (forward differences, TypicalX = 1)
+   procedure(fun_v_v) :: f
+   real(dp), intent(in) :: x(:), fvec(:)
+   real(dp), allocatable :: fjac(:,:)
+   real(dp), allocatable :: x1(:)
+   real(dp) :: h, sgn
+   integer :: i
+   allocate(fjac(size(fvec), size(x)))
+   do i = 1, size(x)
+      sgn = sign(1.0_dp, x(i))
+      if (x(i) == 0.0_dp) sgn = 1.0_dp
+      h = sqrt(epsilon(1.0_dp)) * sgn * max(abs(x(i)), 1.0_dp)
+      x1 = x
+      x1(i) = x1(i) + h
+      fjac(:, i) = (f(x1) - fvec) / (x1(i) - x(i))
+   end do
+end function fsolve_fdjac
+
+function fsolve_dogleg(r, b, d, delta) result(x)
+   ! Octave's __dogleg__
+   real(dp), intent(in) :: r(:,:), b(:), d(:), delta
+   real(dp), allocatable :: x(:), s(:)
+   real(dp) :: xn, sn, tn, snm, bn, dxn, snmd, t, alpha
+   x = solve(r, b)
+   xn = norm2(d * x)
+   if (xn > delta) then
+      s = matmul(transpose(r), b) / d
+      sn = norm2(s)
+      if (sn > 0.0_dp) then
+         s = (s / sn) / d
+         tn = norm2(matmul(r, s))
+         snm = (sn / tn) / tn
+         if (snm < delta) then
+            bn = norm2(b)
+            dxn = delta / xn
+            snmd = snm / delta
+            t = (bn / sn) * (bn / xn) * snmd
+            t = t - (dxn * snmd**2 - sqrt((t - dxn)**2 + (1.0_dp - dxn**2) * (1.0_dp - snmd**2)))
+            alpha = dxn * (1.0_dp - snmd**2) / t
+         else
+            alpha = 0.0_dp
+         end if
+      else
+         alpha = delta / xn
+         snm = 0.0_dp
+      end if
+      x = alpha * x + ((1.0_dp - alpha) * min(snm, delta)) * s
+   end if
+end function fsolve_dogleg
 
 subroutine solve_spd_or_lu(a0, b, x, ok)
    ! x = a0 \ b by Gaussian elimination with partial pivoting; ok is false
@@ -6265,60 +7719,3431 @@ subroutine solve_spd_or_lu(a0, b, x, ok)
    ok = all(abs(x) <= huge(1.0_dp))
 end subroutine solve_spd_or_lu
 
+function fsolve_m(f, x0) result(x)
+   ! fsolve with a matrix of unknowns: solved as a vector
+   procedure(fun_m_m) :: f
+   real(dp), intent(in) :: x0(:,:)
+   real(dp), allocatable :: x(:,:)
+   integer :: m, n
+   m = size(x0, 1)
+   n = size(x0, 2)
+   x = reshape(fsolve_v(fv, reshape(x0, [m * n])), [m, n])
+contains
+   function fv(v) result(r)
+      real(dp), intent(in) :: v(:)
+      real(dp), allocatable :: r(:), y(:,:)
+      y = f(reshape(v, [m, n]))
+      r = reshape(y, [size(y)])
+   end function fv
+end function fsolve_m
+
 real(dp) function fsolve_s(f, x0) result(x)
-   ! solve f(x) = 0 for a scalar x (Newton's method with a secant fallback)
+   ! fsolve for a scalar unknown: Octave's algorithm, as for a vector of one
    procedure(fun_s_s) :: f
    real(dp), intent(in) :: x0
-   real(dp) :: fx, h, d, xn, fn, t
-   integer :: iter
-   x = x0
-   fx = f(x)
-   do iter = 1, 400
-      if (abs(fx) <= 1.0e-14_dp) exit
-      h = sqrt(epsilon(1.0_dp)) * max(abs(x), 1.0_dp)
-      d = (f(x + h) - fx) / h
-      if (d == 0.0_dp) exit
-      t = 1.0_dp
-      do
-         xn = x - t * fx / d
-         fn = f(xn)
-         if (abs(fn) < abs(fx)) exit
-         t = t / 2.0_dp
-         if (t < 1.0e-10_dp) exit
-      end do
-      if (t < 1.0e-10_dp) exit
-      if (abs(xn - x) <= 1.0e-15_dp * (1.0_dp + abs(x))) then
-         x = xn
-         exit
-      end if
-      x = xn
-      fx = fn
-   end do
+   real(dp), allocatable :: v(:)
+   v = fsolve_v(fv, [x0])
+   x = v(1)
+contains
+   function fv(u) result(r)
+      real(dp), intent(in) :: u(:)
+      real(dp), allocatable :: r(:)
+      r = [f(u(1))]
+   end function fv
 end function fsolve_s
 
 real(dp) function scalar_of_r1(v)
    ! the value of a one-element array
    real(dp), intent(in) :: v(:)
-   if (size(v) /= 1) call error_stop("=: nonconformant arguments (op1 is 1x1, op2 is not)")
+   if (size(v) /= 1) call error_stop("nonconformant arguments: an array of several elements where one value is needed")
    scalar_of_r1 = v(1)
 end function scalar_of_r1
 
 real(dp) function scalar_of_r2(v)
    real(dp), intent(in) :: v(:,:)
-   if (size(v) /= 1) call error_stop("=: nonconformant arguments (op1 is 1x1, op2 is not)")
+   if (size(v) /= 1) call error_stop("nonconformant arguments: an array of several elements where one value is needed")
    scalar_of_r2 = v(1, 1)
 end function scalar_of_r2
 
 integer function scalar_of_i1(v)
    integer, intent(in) :: v(:)
-   if (size(v) /= 1) call error_stop("=: nonconformant arguments (op1 is 1x1, op2 is not)")
+   if (size(v) /= 1) call error_stop("nonconformant arguments: an array of several elements where one value is needed")
    scalar_of_i1 = v(1)
 end function scalar_of_i1
 
 integer function scalar_of_i2(v)
    integer, intent(in) :: v(:,:)
-   if (size(v) /= 1) call error_stop("=: nonconformant arguments (op1 is 1x1, op2 is not)")
+   if (size(v) /= 1) call error_stop("nonconformant arguments: an array of several elements where one value is needed")
    scalar_of_i2 = v(1, 1)
 end function scalar_of_i2
+
+function randperm(n, m) result(p)
+   ! a random permutation of 1:n (its first m elements if m is given)
+   integer, intent(in) :: n
+   integer, intent(in), optional :: m
+   integer, allocatable :: p(:)
+   integer :: i, j, t
+   real(dp) :: u
+   p = [(i, i = 1, n)]
+   do i = n, 2, -1
+      call random_number(u)
+      j = 1 + int(u * i)
+      t = p(i)
+      p(i) = p(j)
+      p(j) = t
+   end do
+   if (present(m)) p = p(1:min(m, n))
+end function randperm
+
+integer function order_int(nu)
+   ! a Bessel function order, which must be an integer here
+   real(dp), intent(in) :: nu
+   if (nu /= aint(nu)) call error_stop("besselj: only integer orders are supported")
+   order_int = nint(nu)
+end function order_int
+
+elemental real(dp) function besselj_nu(nu, x)
+   ! J_nu(x) for real order nu: the intrinsic for integer orders, otherwise the
+   ! power series (moderate x) or Hankel's asymptotic expansion (large x)
+   real(dp), intent(in) :: nu, x
+   real(dp) :: term, total, hx, mu, p, q, tp, tq, z8, chi
+   integer :: k
+   if (nu == aint(nu)) then
+      besselj_nu = bessel_jn(nint(nu), x)
+      return
+   end if
+   if (x < 0.0_dp) then
+      besselj_nu = nan
+      return
+   end if
+   if (x == 0.0_dp) then
+      if (nu > 0.0_dp) then
+         besselj_nu = 0.0_dp
+      else
+         besselj_nu = inf
+      end if
+      return
+   end if
+   if (nu > 0.0_dp .and. x <= 2000.0_dp) then
+      besselj_nu = besselj_miller(nu, x)
+   else if (x <= 25.0_dp + 0.5_dp * nu * nu) then
+      hx = 0.5_dp * x
+      term = exp(nu * log(hx) - log_gamma(nu + 1.0_dp))
+      if (nu + 1.0_dp <= 0.0_dp) term = (hx ** nu) / gamma(nu + 1.0_dp)
+      total = term
+      do k = 1, 500
+         term = -term * hx * hx / (k * (k + nu))
+         total = total + term
+         if (abs(term) <= 1.0e-17_dp * abs(total)) exit
+      end do
+      besselj_nu = total
+   else
+      mu = 4.0_dp * nu * nu
+      z8 = 8.0_dp * x
+      p = 1.0_dp; q = 0.0_dp
+      tp = 1.0_dp
+      tq = (mu - 1.0_dp) / z8
+      q = tq
+      do k = 1, 30
+         tp = -tq * (mu - (4*k - 1)**2) / (2*k * z8)
+         if (abs(tp) > abs(tq)) exit
+         p = p + tp
+         tq = tp * (mu - (4*k + 1)**2) / ((2*k + 1) * z8)
+         if (abs(tq) > abs(tp)) exit
+         q = q + tq
+      end do
+      chi = x - (0.5_dp * nu + 0.25_dp) * pi
+      besselj_nu = sqrt(2.0_dp / (pi * x)) * (p * cos(chi) - q * sin(chi))
+   end if
+end function besselj_nu
+
+function size3_oct(x) result(s)
+   ! size of a three-dimensional array, as Octave gives it
+   real(dp), intent(in) :: x(:,:,:)
+   integer, allocatable :: s(:)
+   if (size(x, 3) == 1) then
+      s = [size(x, 1), size(x, 2)]
+   else
+      s = shape(x)
+   end if
+end function size3_oct
+
+subroutine hess_sub(a, q, h)
+   ! [Q, H] = hess(A): Householder reduction to upper Hessenberg form, A = Q*H*Q'
+   ! (LAPACK dgehrd's reflectors: v(1) = 1, beta = -sign(alpha) * norm)
+   real(dp), intent(in) :: a(:,:)
+   real(dp), allocatable, intent(out) :: q(:,:), h(:,:)
+   real(dp), allocatable :: v(:), w(:)
+   real(dp) :: alpha, xnorm, beta, tau
+   integer :: n, k, i
+   n = size(a, 1)
+   h = a
+   allocate(q(n, n), source=0.0_dp)
+   do i = 1, n
+      q(i, i) = 1.0_dp
+   end do
+   do k = 1, n - 2
+      alpha = h(k + 1, k)
+      xnorm = norm2(h(k + 2:n, k))
+      if (xnorm == 0.0_dp) cycle
+      beta = -sign(hypot(alpha, xnorm), alpha)
+      tau = (beta - alpha) / beta
+      allocate(v(n - k))
+      v(1) = 1.0_dp
+      v(2:) = h(k + 2:n, k) / (alpha - beta)
+      ! H = (I - tau v v') H (I - tau v v')
+      w = matmul(v, h(k + 1:n, :))
+      do i = 1, n
+         h(k + 1:n, i) = h(k + 1:n, i) - tau * v * w(i)
+      end do
+      w = matmul(h(:, k + 1:n), v)
+      do i = 1, n
+         h(i, k + 1:n) = h(i, k + 1:n) - tau * w(i) * v
+      end do
+      h(k + 2:n, k) = 0.0_dp
+      h(k + 1, k) = beta
+      ! Q = Q (I - tau v v')
+      w = matmul(q(:, k + 1:n), v)
+      do i = 1, n
+         q(i, k + 1:n) = q(i, k + 1:n) - tau * w(i) * v
+      end do
+      deallocate(v)
+   end do
+end subroutine hess_sub
+
+elemental real(dp) function expint_e1(x)
+   ! E1(x) = integral from x to inf of exp(-t)/t dt, for real x > 0
+   real(dp), intent(in) :: x
+   real(dp), parameter :: euler = 0.57721566490153286_dp
+   real(dp) :: total, term, b, c, d, h, del, an
+   integer :: k
+   if (x <= 0.0_dp) then
+      if (x == 0.0_dp) then
+         expint_e1 = inf
+      else
+         expint_e1 = nan        ! complex in Octave
+      end if
+      return
+   end if
+   if (x <= 1.0_dp) then
+      total = -euler - log(x)
+      term = 1.0_dp
+      do k = 1, 200
+         term = -term * x / k
+         total = total - term / k
+         if (abs(term / k) < 1.0e-17_dp * abs(total)) exit
+      end do
+      expint_e1 = total
+   else
+      ! continued fraction (modified Lentz)
+      b = x + 1.0_dp
+      c = 1.0_dp / tiny(1.0_dp)
+      d = 1.0_dp / b
+      h = d
+      do k = 1, 500
+         an = -real(k, dp) * k
+         b = b + 2.0_dp
+         d = 1.0_dp / (an * d + b)
+         c = b + an / c
+         del = c * d
+         h = h * del
+         if (abs(del - 1.0_dp) < 1.0e-16_dp) exit
+      end do
+      expint_e1 = h * exp(-x)
+   end if
+end function expint_e1
+
+elemental real(dp) function betainc_r(x, a, b)
+   ! the regularized incomplete beta function I_x(a, b)
+   real(dp), intent(in) :: x, a, b
+   real(dp) :: bt
+   if (x <= 0.0_dp) then
+      betainc_r = 0.0_dp
+      return
+   end if
+   if (x >= 1.0_dp) then
+      betainc_r = 1.0_dp
+      return
+   end if
+   bt = exp(log_gamma(a + b) - log_gamma(a) - log_gamma(b) + a * log(x) + b * log(1.0_dp - x))
+   if (x < (a + 1.0_dp) / (a + b + 2.0_dp)) then
+      betainc_r = bt * betacf(a, b, x) / a
+   else
+      betainc_r = 1.0_dp - bt * betacf(b, a, 1.0_dp - x) / b
+   end if
+contains
+   pure real(dp) function betacf(aa, bb, xx) result(h)
+      real(dp), intent(in) :: aa, bb, xx
+      real(dp) :: qab, qap, qam, c, d, an, del
+      integer :: m, m2
+      qab = aa + bb; qap = aa + 1.0_dp; qam = aa - 1.0_dp
+      c = 1.0_dp
+      d = 1.0_dp - qab * xx / qap
+      if (abs(d) < tiny(1.0_dp)) d = tiny(1.0_dp)
+      d = 1.0_dp / d
+      h = d
+      do m = 1, 1000
+         m2 = 2 * m
+         an = m * (bb - m) * xx / ((qam + m2) * (aa + m2))
+         d = 1.0_dp + an * d
+         if (abs(d) < tiny(1.0_dp)) d = tiny(1.0_dp)
+         c = 1.0_dp + an / c
+         if (abs(c) < tiny(1.0_dp)) c = tiny(1.0_dp)
+         d = 1.0_dp / d
+         h = h * d * c
+         an = -(aa + m) * (qab + m) * xx / ((aa + m2) * (qap + m2))
+         d = 1.0_dp + an * d
+         if (abs(d) < tiny(1.0_dp)) d = tiny(1.0_dp)
+         c = 1.0_dp + an / c
+         if (abs(c) < tiny(1.0_dp)) c = tiny(1.0_dp)
+         d = 1.0_dp / d
+         del = d * c
+         h = h * del
+         if (abs(del - 1.0_dp) < 1.0e-16_dp) exit
+      end do
+   end function betacf
+end function betainc_r
+
+elemental real(dp) function besselk_nu(nu, x)
+   ! K_nu(x) for x > 0 from K_nu(x) = integral over t > 0 of exp(-x cosh t) cosh(nu t),
+   ! by the trapezoidal rule (which converges very fast for this integrand)
+   real(dp), intent(in) :: nu, x
+   real(dp) :: h, t, term, total
+   integer :: k
+   if (x <= 0.0_dp) then
+      if (x == 0.0_dp) then
+         besselk_nu = inf
+      else
+         besselk_nu = nan
+      end if
+      return
+   end if
+   h = 0.01_dp
+   total = 0.5_dp * exp(-x)
+   do k = 1, 100000
+      t = k * h
+      term = exp(-x * cosh(t) + abs(nu) * t) * 0.5_dp * (1.0_dp + exp(-2.0_dp * abs(nu) * t))
+      total = total + term
+      if (term < 1.0e-18_dp * total) exit
+   end do
+   besselk_nu = h * total
+end function besselk_nu
+
+elemental real(dp) function besseli_nu(nu, x)
+   ! I_nu(x), the modified Bessel function of the first kind: its power series
+   ! (all terms positive) for |x| up to 700, else the leading asymptotic terms
+   real(dp), intent(in) :: nu, x
+   real(dp) :: term, total, hx, mu, t
+   integer :: k
+   if (x == 0.0_dp) then
+      if (nu == 0.0_dp) then
+         besseli_nu = 1.0_dp
+      else if (nu > 0.0_dp .or. nu == aint(nu)) then
+         besseli_nu = 0.0_dp
+      else
+         besseli_nu = inf
+      end if
+      return
+   end if
+   if (x < 0.0_dp .and. nu /= aint(nu)) then
+      besseli_nu = nan
+      return
+   end if
+   if (abs(x) <= 700.0_dp) then
+      hx = 0.5_dp * abs(x)
+      if (nu == aint(nu) .and. nu < 0.0_dp) then
+         besseli_nu = besseli_nu_pos(-nu, hx)       ! I_(-n) = I_n
+      else
+         besseli_nu = besseli_nu_pos(nu, hx)
+      end if
+      if (x < 0.0_dp .and. mod(nint(nu), 2) /= 0) besseli_nu = -besseli_nu
+   else
+      mu = 4.0_dp * nu * nu
+      total = 1.0_dp; term = 1.0_dp
+      do k = 1, 20
+         t = -term * (mu - (2*k - 1)**2) / (k * 8.0_dp * x)
+         if (abs(t) > abs(term)) exit
+         term = t
+         total = total + term
+      end do
+      besseli_nu = exp(x) / sqrt(2.0_dp * pi * x) * total
+   end if
+contains
+   pure real(dp) function besseli_nu_pos(v, h) result(r)
+      real(dp), intent(in) :: v, h
+      real(dp) :: tm
+      integer :: j
+      if (v + 1.0_dp > 0.0_dp) then
+         tm = exp(v * log(h) - log_gamma(v + 1.0_dp))
+      else
+         tm = h ** v / gamma(v + 1.0_dp)
+      end if
+      r = tm
+      do j = 1, 2000
+         tm = tm * h * h / (j * (j + v))
+         r = r + tm
+         if (abs(tm) <= 1.0e-17_dp * abs(r)) exit
+      end do
+   end function besseli_nu_pos
+end function besseli_nu
+
+elemental real(dp) function besselj_miller(nu, x)
+   ! Miller's backward recurrence from a high order down to the fractional part
+   ! nu0 of nu, normalized by (x/2)^nu0 = sum_k (nu0+2k) Gamma(nu0+k)/k! J_(nu0+2k)
+   real(dp), intent(in) :: nu, x
+   real(dp) :: nu0, jp, jc, jm, total, coef, mu, val
+   integer :: m, k, nint_nu, top
+   nu0 = nu - aint(nu)
+   nint_nu = int(nu - nu0 + 0.5_dp)
+   top = 2 * ((max(int(x), nint_nu) + 40 + int(sqrt(40.0_dp * max(x, 1.0_dp)))) / 2)
+   jp = 0.0_dp
+   jc = 1.0e-300_dp
+   total = 0.0_dp
+   val = 0.0_dp
+   coef = 0.0_dp
+   do m = top, 0, -1
+      ! jc holds the unnormalized J_(nu0+m)
+      if (m == nint_nu) val = jc
+      if (mod(m, 2) == 0) then
+         k = m / 2
+         ! (nu0+2k) Gamma(nu0+k) / k!, computed in logs
+         coef = (nu0 + 2*k) * exp(log_gamma(nu0 + k) - log_gamma(k + 1.0_dp))
+         total = total + coef * jc
+      end if
+      if (m == 0) exit
+      mu = nu0 + m
+      jm = (2.0_dp * mu / x) * jc - jp
+      jp = jc
+      jc = jm
+      if (abs(jc) > 1.0e250_dp) then
+         jc = jc * 1.0e-250_dp; jp = jp * 1.0e-250_dp
+         total = total * 1.0e-250_dp; val = val * 1.0e-250_dp
+      end if
+   end do
+   besselj_miller = val * exp(nu0 * log(0.5_dp * x)) / total
+end function besselj_miller
+
+complex(dp) function max_z(x)
+   ! Octave's max of complex values: largest abs, then largest phase angle
+   complex(dp), intent(in) :: x(:)
+   integer :: p(size(x))
+   p = sort_perm_z(x, .true.)
+   max_z = x(p(1))
+end function max_z
+
+complex(dp) function min_z(x)
+   complex(dp), intent(in) :: x(:)
+   integer :: p(size(x))
+   p = sort_perm_z(x, .false.)
+   min_z = x(p(1))
+end function min_z
+
+subroutine ode_options(v)
+   ! the options of odeset: RelTol, AbsTol, MaxStep, InitialStep (NaN: the default)
+   real(dp), intent(in) :: v(:)
+   real(dp), parameter :: dflt(4) = [1.0e-3_dp, 1.0e-6_dp, -1.0_dp, -1.0_dp]
+   integer :: i
+   ode_opt = dflt
+   do i = 1, min(4, size(v))
+      if (.not. isnan_e(v(i))) ode_opt(i) = v(i)
+   end do
+end subroutine ode_options
+
+subroutine ode_solve_v(f, tspan, y0, method, tout, yout)
+   ! ode45 (Dormand-Prince 5(4)) or ode23 (Bogacki-Shampine 3(2)) with the
+   ! defaults of Octave 6: RelTol 1e-3, AbsTol 1e-6, MaxStep |tf - t0|/10, the
+   ! starting step of Hairer, Norsett and Wanner (II.4), the maximum-norm error
+   ! test and the step factor min(1.5, max(0.8, 0.38^(1/(p+1)) err^(-1/(p+1)))).
+   ! The output holds the accepted steps, or the times of tspan when it has
+   ! more than two (by cubic Hermite interpolation).
+   procedure(fun_sv_v) :: f
+   real(dp), intent(in) :: tspan(:), y0(:)
+   character(len=*), intent(in) :: method
+   real(dp), allocatable, intent(out) :: tout(:), yout(:,:)
+   real(dp) :: rtol, atol
+   real(dp), allocatable :: a(:,:), b(:), bh(:), c(:), k(:,:), y(:), ynew(:), yest(:), &
+      tbuf(:), ybuf(:,:), f0(:), f1(:), incr(:), klast(:)
+   real(dp) :: t, h, t0, tf, dir, err, hmax, tnew, comp, fac, d0, d1, d2, h0, h1, theta, tq
+   integer :: s, m, i, j, n, order, nq, ireject
+   logical :: fixed, have_k
+   m = size(y0)
+   t0 = tspan(1)
+   tf = tspan(size(tspan))
+   dir = sign(1.0_dp, tf - t0)
+   fixed = size(tspan) > 2
+   if (method == "ode45") then
+      s = 7
+      order = 5
+      allocate(a(7, 7), source=0.0_dp)
+      c = [0.0_dp, 1.0_dp/5, 3.0_dp/10, 4.0_dp/5, 8.0_dp/9, 1.0_dp, 1.0_dp]
+      a(2, 1) = 1.0_dp/5
+      a(3, 1:2) = [3.0_dp/40, 9.0_dp/40]
+      a(4, 1:3) = [44.0_dp/45, -56.0_dp/15, 32.0_dp/9]
+      a(5, 1:4) = [19372.0_dp/6561, -25360.0_dp/2187, 64448.0_dp/6561, -212.0_dp/729]
+      a(6, 1:5) = [9017.0_dp/3168, -355.0_dp/33, 46732.0_dp/5247, 49.0_dp/176, &
+                   -5103.0_dp/18656]
+      b = [35.0_dp/384, 0.0_dp, 500.0_dp/1113, 125.0_dp/192, -2187.0_dp/6784, 11.0_dp/84, &
+           0.0_dp]
+      bh = [5179.0_dp/57600, 0.0_dp, 7571.0_dp/16695, 393.0_dp/640, -92097.0_dp/339200, &
+            187.0_dp/2100, 1.0_dp/40]
+   else
+      s = 4
+      order = 3
+      allocate(a(4, 4), source=0.0_dp)
+      c = [0.0_dp, 0.5_dp, 0.75_dp, 1.0_dp]
+      a(2, 1) = 0.5_dp
+      a(3, 2) = 0.75_dp
+      b = [2.0_dp/9, 1.0_dp/3, 4.0_dp/9, 0.0_dp]
+      bh = [7.0_dp/24, 0.25_dp, 1.0_dp/3, 0.125_dp]
+   end if
+   allocate(k(m, s), tbuf(256), ybuf(m, 256))
+   t = t0
+   y = y0
+   n = 1
+   tbuf(1) = t
+   ybuf(:, 1) = y
+   nq = 2
+   rtol = ode_opt(1)
+   atol = ode_opt(2)
+   hmax = 0.1_dp * abs(tf - t0)
+   if (ode_opt(3) > 0.0_dp) hmax = ode_opt(3)
+   ! starting step size
+   f0 = f(t, y)
+   d0 = maxval(abs(y) / max(atol, rtol * abs(y)))
+   d1 = maxval(abs(f0) / max(atol, rtol * abs(f0)))
+   if (d0 < 1.0e-5_dp .or. d1 < 1.0e-5_dp) then
+      h0 = 1.0e-6_dp
+   else
+      h0 = 0.01_dp * (d0 / d1)
+   end if
+   f1 = f(t + h0, y + h0 * f0)
+   d2 = maxval(abs(f1 - f0) / max(atol, rtol * abs(f1 - f0))) / h0
+   if (max(d1, d2) <= 1.0e-15_dp) then
+      h1 = max(1.0e-6_dp, h0 * 1.0e-3_dp)
+   else
+      h1 = (1.0e-2_dp / max(d1, d2)) ** (1.0_dp / (order + 1))
+   end if
+   h = dir * min(abs(min(100.0_dp * h0, h1)), hmax)
+   if (ode_opt(4) > 0.0_dp) h = dir * ode_opt(4)
+   fac = 0.38_dp ** (1.0_dp / (order + 1))
+   comp = 0.0_dp
+   have_k = .false.
+   ireject = 0
+   do while (dir * t < dir * tf)
+      ! t + h with compensated summation
+      block
+         real(dp) :: yk, tk
+         yk = h - comp
+         tk = t + yk
+         comp = (tk - t) - yk
+         tnew = tk
+      end block
+      if (have_k) then
+         k(:, 1) = klast            ! the last stage of the last accepted step
+      else
+         k(:, 1) = f(t, y)
+      end if
+      do i = 2, s - 1
+         if (s == 7) then
+            ! Octave: x + k(:,1:i-1) * (dt*a(i,1:i-1)).' (a BLAS product)
+            incr = rk_mv(k(:, 1:i-1), h * a(i, 1:i-1))
+         else
+            incr = 0.0_dp * y
+            do j = 1, i - 1
+               incr = incr + k(:, j) * (h * a(i, j))
+            end do
+         end if
+         k(:, i) = f(t + h * c(i), y + incr)
+      end do
+      if (s == 7) then
+         incr = rk_mv(k(:, 1:s-1), h * b(1:s-1))
+      else
+         incr = 0.0_dp * y
+         do j = 1, s - 1
+            incr = incr + k(:, j) * (h * b(j))
+         end do
+      end if
+      ynew = y + incr
+      k(:, s) = f(tnew, ynew)
+      if (s == 7) then
+         incr = rk_mv(k(:, 1:s), h * bh(1:s))
+      else
+         incr = 0.0_dp * y
+         do j = 1, s
+            incr = incr + k(:, j) * (h * bh(j))
+         end do
+      end if
+      yest = y + incr
+      err = maxval(abs(ynew - yest) / max(atol, rtol * max(abs(ynew), abs(y))))
+      if (err <= 1.0_dp) then
+         ireject = 0
+         if (fixed) then
+            f0 = k(:, 1)
+            f1 = k(:, s)
+            do while (nq <= size(tspan))
+               tq = tspan(nq)
+               if (dir * (tq - tnew) > 0.0_dp) exit
+               theta = (tq - t) / (tnew - t)
+               call ode_add(tq, hermite(theta, tnew - t))
+               nq = nq + 1
+            end do
+         else
+            call ode_add(tnew, ynew)
+         end if
+         t = tnew
+         y = ynew
+         klast = k(:, s)
+         have_k = .true.
+      else
+         ireject = ireject + 1
+         if (ireject >= 5000) call error_stop("integrate_adaptive: Solving was not successful.")
+      end if
+      err = err + epsilon(1.0_dp)
+      h = h * min(1.5_dp, max(0.8_dp, fac * (1.0_dp / err) ** (1.0_dp / (order + 1))))
+      h = dir * min(abs(h), hmax)
+      if (.not. abs(h) > spacing(tbuf(n))) exit
+      h = dir * min(abs(h), abs(tf - t))
+   end do
+   tout = tbuf(1:n)
+   yout = transpose(ybuf(:, 1:n))
+contains
+   function rk_mv(kk, cf) result(r)
+      ! kk * cf as Octave computes it: a dot product (ddot) for one row, else dgemv
+      real(dp), intent(in) :: kk(:,:), cf(:)
+      real(dp), allocatable :: r(:)
+      if (size(kk, 1) == 1) then
+         r = [blas_dot(kk(1, :), cf)]
+      else if (size(kk, 2) == 1) then
+         r = kk(:, 1) * cf(1)
+      else
+         r = gemv_n(kk, cf)
+      end if
+   end function rk_mv
+   function hermite(th, hh) result(yy)
+      real(dp), intent(in) :: th, hh
+      real(dp), allocatable :: yy(:)
+      real(dp) :: h00, h10, h01, h11
+      h00 = 2*th**3 - 3*th**2 + 1
+      h10 = th**3 - 2*th**2 + th
+      h01 = -2*th**3 + 3*th**2
+      h11 = th**3 - th**2
+      yy = h00 * y + h10 * hh * f0 + h01 * ynew + h11 * hh * f1
+   end function hermite
+   subroutine ode_add(tt, yy)
+      real(dp), intent(in) :: tt, yy(:)
+      real(dp), allocatable :: tb(:), yb(:,:)
+      if (n == size(tbuf)) then
+         allocate(tb(2 * n), yb(m, 2 * n))
+         tb(1:n) = tbuf(1:n)
+         yb(:, 1:n) = ybuf(:, 1:n)
+         call move_alloc(tb, tbuf)
+         call move_alloc(yb, ybuf)
+      end if
+      n = n + 1
+      tbuf(n) = tt
+      ybuf(:, n) = yy
+   end subroutine ode_add
+end subroutine ode_solve_v
+
+subroutine ode_solve_s(f, tspan, y0, method, tout, yout)
+   ! a scalar ODE: yout is a column
+   procedure(fun_ss_s) :: f
+   real(dp), intent(in) :: tspan(:), y0
+   character(len=*), intent(in) :: method
+   real(dp), allocatable, intent(out) :: tout(:), yout(:,:)
+   call ode_solve_v(fv, tspan, [y0], method, tout, yout)
+contains
+   function fv(t, y) result(dy)
+      real(dp), intent(in) :: t
+      real(dp), intent(in) :: y(:)
+      real(dp), allocatable :: dy(:)
+      dy = [f(t, y(1))]
+   end function fv
+end subroutine ode_solve_s
+
+elemental real(dp) function sind(x)
+   ! sine of degrees, exactly zero at multiples of 180 (as in Octave)
+   real(dp), intent(in) :: x
+   real(dp) :: i
+   i = x / 180.0_dp
+   sind = sin(i * acos(-1.0_dp))
+   if (i == aint(i) .and. abs(i) <= huge(1.0_dp)) sind = 0.0_dp
+end function sind
+
+elemental real(dp) function cosd(x)
+   real(dp), intent(in) :: x
+   real(dp) :: i
+   i = x / 180.0_dp
+   cosd = cos(i * acos(-1.0_dp))
+   i = i + 0.5_dp
+   if (i == aint(i) .and. abs(i) <= huge(1.0_dp)) cosd = 0.0_dp
+end function cosd
+
+elemental real(dp) function tand(x)
+   real(dp), intent(in) :: x
+   real(dp) :: i0, i90
+   i0 = x / 180.0_dp
+   i90 = (x - 90.0_dp) / 180.0_dp
+   tand = tan(i0 * acos(-1.0_dp))
+   if (i0 == aint(i0) .and. abs(i0) <= huge(1.0_dp)) tand = 0.0_dp
+   if (i90 == aint(i90) .and. abs(i90) <= huge(1.0_dp)) tand = inf
+end function tand
+
+elemental real(dp) function asind(x)
+   real(dp), intent(in) :: x
+   asind = asin(x) * 180.0_dp / acos(-1.0_dp)
+end function asind
+
+elemental real(dp) function acosd(x)
+   real(dp), intent(in) :: x
+   acosd = acos(x) * 180.0_dp / acos(-1.0_dp)
+end function acosd
+
+elemental real(dp) function atand(x)
+   real(dp), intent(in) :: x
+   atand = atan(x) * 180.0_dp / acos(-1.0_dp)
+end function atand
+
+elemental real(dp) function sec(x)
+   real(dp), intent(in) :: x
+   sec = 1.0_dp / cos(x)
+end function sec
+
+elemental real(dp) function csc(x)
+   real(dp), intent(in) :: x
+   csc = 1.0_dp / sin(x)
+end function csc
+
+elemental real(dp) function cot(x)
+   real(dp), intent(in) :: x
+   cot = 1.0_dp / tan(x)
+end function cot
+
+elemental real(dp) function sech(x)
+   real(dp), intent(in) :: x
+   sech = 1.0_dp / cosh(x)
+end function sech
+
+elemental real(dp) function csch(x)
+   real(dp), intent(in) :: x
+   csch = 1.0_dp / sinh(x)
+end function csch
+
+elemental real(dp) function coth(x)
+   real(dp), intent(in) :: x
+   coth = 1.0_dp / tanh(x)
+end function coth
+
+elemental real(dp) function asec(x)
+   real(dp), intent(in) :: x
+   asec = acos(1.0_dp / x)
+end function asec
+
+elemental real(dp) function acsc(x)
+   real(dp), intent(in) :: x
+   acsc = asin(1.0_dp / x)
+end function acsc
+
+elemental real(dp) function acot(x)
+   real(dp), intent(in) :: x
+   acot = atan(1.0_dp / x)
+end function acot
+
+elemental real(dp) function asech(x)
+   real(dp), intent(in) :: x
+   asech = acosh(1.0_dp / x)
+end function asech
+
+elemental real(dp) function acsch(x)
+   real(dp), intent(in) :: x
+   acsch = asinh(1.0_dp / x)
+end function acsch
+
+elemental real(dp) function acoth(x)
+   real(dp), intent(in) :: x
+   acoth = atanh(1.0_dp / x)
+end function acoth
+
+elemental real(dp) function cbrt(x)
+   real(dp), intent(in) :: x
+   cbrt = sign(abs(x) ** (1.0_dp / 3.0_dp), x)
+end function cbrt
+
+subroutine hist_sub(y, nbins, centers, nn, xx)
+   ! [nn, xx] = hist(y, nbins) or hist(y, centers): counts per bin and bin centers
+   real(dp), intent(in) :: y(:)
+   integer, intent(in) :: nbins
+   real(dp), intent(in) :: centers(:)
+   real(dp), allocatable, intent(out) :: nn(:), xx(:)
+   real(dp) :: lo, hi
+   real(dp), allocatable :: cut(:)
+   integer :: i, k, n
+   if (size(centers) > 0) then
+      xx = centers
+   else
+      n = nbins
+      lo = minval(y)
+      hi = maxval(y)
+      if (lo == hi) then
+         lo = lo - 0.5_dp
+         hi = hi + 0.5_dp
+      end if
+      xx = [((real(i, dp) - 0.5_dp) / n, i = 1, n)]
+      xx = (hi - lo) * xx + lo
+   end if
+   n = size(xx)
+   cut = (xx(1:n-1) + xx(2:n)) / 2.0_dp
+   allocate(nn(n), source=0.0_dp)
+   do i = 1, size(y)
+      if (isnan_e(y(i))) cycle
+      k = 1 + count(cut < y(i))
+      nn(k) = nn(k) + 1.0_dp
+   end do
+end subroutine hist_sub
+
+subroutine sortrows_sub(a, cols, b, idx)
+   ! [b, idx] = sortrows(a, cols): stable sort of the rows by the given columns
+   ! (all columns when cols is empty; a negative column sorts descending)
+   real(dp), intent(in) :: a(:,:)
+   integer, intent(in) :: cols(:)
+   real(dp), allocatable, intent(out) :: b(:,:)
+   integer, allocatable, intent(out) :: idx(:)
+   integer, allocatable :: c(:), tmp(:)
+   integer :: n, width, lo, mid, hi, i, j, k
+   n = size(a, 1)
+   if (size(cols) == 0) then
+      c = [(i, i = 1, size(a, 2))]
+   else
+      c = cols
+   end if
+   idx = [(i, i = 1, n)]
+   allocate(tmp(n))
+   width = 1
+   do while (width < n)
+      lo = 1
+      do while (lo <= n)
+         mid = min(lo + width - 1, n)
+         hi = min(lo + 2 * width - 1, n)
+         i = lo
+         j = mid + 1
+         k = lo
+         do while (i <= mid .and. j <= hi)
+            if (row_before(idx(j), idx(i))) then
+               tmp(k) = idx(j)
+               j = j + 1
+            else
+               tmp(k) = idx(i)
+               i = i + 1
+            end if
+            k = k + 1
+         end do
+         tmp(k:k + mid - i) = idx(i:mid)
+         k = k + mid - i + 1
+         tmp(k:k + hi - j) = idx(j:hi)
+         idx(lo:hi) = tmp(lo:hi)
+         lo = lo + 2 * width
+      end do
+      width = 2 * width
+   end do
+   b = a(idx, :)
+contains
+   logical function row_before(u, v)
+      integer, intent(in) :: u, v
+      integer :: m, col
+      real(dp) :: x, y
+      row_before = .false.
+      do m = 1, size(c)
+         col = abs(c(m))
+         x = a(u, col)
+         y = a(v, col)
+         if (x == y) cycle
+         row_before = (x < y) .neqv. (c(m) < 0)
+         return
+      end do
+   end function row_before
+end subroutine sortrows_sub
+
+subroutine fileparts_sub(path, dir, name, ext)
+   ! [dir, name, ext] = fileparts(path)
+   character(len=*), intent(in) :: path
+   character(len=:), allocatable, intent(out) :: dir, name, ext
+   integer :: s, d
+   s = max(index(path, "/", back=.true.), index(path, "\", back=.true.))
+   dir = path(1:max(s - 1, 0))
+   if (s == 1) dir = path(1:1)
+   name = path(s + 1:)
+   d = index(name, ".", back=.true.)
+   if (d > 0) then
+      ext = name(d:)
+      name = name(1:d - 1)
+   else
+      ext = ""
+   end if
+end subroutine fileparts_sub
+
+function vander(x, n) result(a)
+   ! a(i, j) = x(i)**(n - j)
+   real(dp), intent(in) :: x(:)
+   integer, intent(in), optional :: n
+   real(dp), allocatable :: a(:,:)
+   integer :: m, j
+   m = size(x)
+   if (present(n)) m = n
+   allocate(a(size(x), m))
+   do j = 1, m
+      a(:, j) = x ** (m - j)
+   end do
+end function vander
+
+subroutine lu_sub(a, nout, l, u, p)
+   ! [L, U, P] = lu(A) (P*A = L*U); with two outputs L is P'*L
+   real(dp), intent(in) :: a(:,:)
+   integer, intent(in) :: nout
+   real(dp), allocatable, intent(out) :: l(:,:), u(:,:), p(:,:)
+   real(dp), allocatable :: f(:,:)
+   integer, allocatable :: piv(:)
+   real(dp) :: sgn
+   logical :: singular
+   integer :: n, i
+   n = size(a, 1)
+   if (size(a, 2) /= n) call error_stop("lu: only square matrices are supported")
+   f = a
+   allocate(piv(n))
+   call lu_factor(f, piv, sgn, singular)
+   l = eye(n, n)
+   u = 0.0_dp * f
+   do i = 1, n
+      l(i, 1:i-1) = f(i, 1:i-1)
+      u(i, i:n) = f(i, i:n)
+   end do
+   p = 0.0_dp * f
+   do i = 1, n
+      p(i, piv(i)) = 1.0_dp
+   end do
+   if (nout < 3) l = matmul(transpose(p), l)
+end subroutine lu_sub
+
+subroutine qr_sub(a, q, r)
+   ! [Q, R] = qr(A) by Householder reflections, with LAPACK's sign convention
+   real(dp), intent(in) :: a(:,:)
+   real(dp), allocatable, intent(out) :: q(:,:), r(:,:)
+   real(dp), allocatable :: v(:)
+   real(dp) :: alpha, beta, xnorm, tau
+   integer :: m, n, k
+   m = size(a, 1)
+   n = size(a, 2)
+   r = a
+   q = eye(m, m)
+   do k = 1, min(m - 1, n)
+      xnorm = norm2(r(k+1:m, k))
+      if (xnorm == 0.0_dp) cycle
+      alpha = r(k, k)
+      beta = -sign(hypot(alpha, xnorm), alpha)
+      tau = (beta - alpha) / beta
+      v = [1.0_dp, r(k+1:m, k) / (alpha - beta)]
+      r(k:m, k:n) = r(k:m, k:n) - tau * spread(v, 2, n - k + 1) * &
+         spread(matmul(v, r(k:m, k:n)), 1, m - k + 1)
+      q(:, k:m) = q(:, k:m) - tau * spread(matmul(q(:, k:m), v), 2, m - k + 1) * &
+         spread(v, 1, m)
+      r(k+1:m, k) = 0.0_dp
+   end do
+end subroutine qr_sub
+
+subroutine qrp_sub(a, vec, q, r, p)
+   ! [Q, R, P] = qr(A) with column pivoting (A*P = Q*R, as LAPACK dgeqp3): at each
+   ! step the remaining column of largest norm; vec /= 0 gives P as a vector
+   real(dp), intent(in) :: a(:,:)
+   integer, intent(in) :: vec
+   real(dp), allocatable, intent(out) :: q(:,:), r(:,:), p(:,:)
+   real(dp), allocatable :: v(:), col(:)
+   integer, allocatable :: perm(:)
+   real(dp) :: alpha, beta, xnorm, tau, best, nrm
+   integer :: m, n, k, j, jb, t
+   m = size(a, 1)
+   n = size(a, 2)
+   r = a
+   q = eye(m, m)
+   perm = [(j, j = 1, n)]
+   do k = 1, min(m, n)
+      jb = k
+      best = -1.0_dp
+      do j = k, n
+         nrm = norm2(r(k:m, j))
+         if (nrm > best) then
+            best = nrm
+            jb = j
+         end if
+      end do
+      if (jb /= k) then
+         col = r(:, k); r(:, k) = r(:, jb); r(:, jb) = col
+         t = perm(k); perm(k) = perm(jb); perm(jb) = t
+      end if
+      if (k == m) exit
+      xnorm = norm2(r(k+1:m, k))
+      if (xnorm == 0.0_dp) cycle
+      alpha = r(k, k)
+      beta = -sign(hypot(alpha, xnorm), alpha)
+      tau = (beta - alpha) / beta
+      v = [1.0_dp, r(k+1:m, k) / (alpha - beta)]
+      r(k:m, k:n) = r(k:m, k:n) - tau * spread(v, 2, n - k + 1) * &
+         spread(matmul(v, r(k:m, k:n)), 1, m - k + 1)
+      q(:, k:m) = q(:, k:m) - tau * spread(matmul(q(:, k:m), v), 2, m - k + 1) * &
+         spread(v, 1, m)
+      r(k+1:m, k) = 0.0_dp
+   end do
+   if (vec /= 0) then
+      allocate(p(1, n))
+      p(1, :) = real(perm, dp)
+   else
+      allocate(p(n, n), source=0.0_dp)
+      do j = 1, n
+         p(perm(j), j) = 1.0_dp
+      end do
+   end if
+end subroutine qrp_sub
+
+subroutine chol_sub(a, r, p)
+   ! [R, p] = chol(A): p = 0 when A is positive definite
+   real(dp), intent(in) :: a(:,:)
+   real(dp), allocatable, intent(out) :: r(:,:)
+   real(dp), intent(out) :: p
+   integer :: n, j, i
+   real(dp) :: s
+   n = size(a, 1)
+   allocate(r(n, n), source=0.0_dp)
+   p = 0.0_dp
+   do j = 1, n
+      s = a(j, j) - sum(r(1:j-1, j)**2)
+      if (s <= 0.0_dp) then
+         p = j
+         r = r(1:j-1, 1:j-1)
+         return
+      end if
+      r(j, j) = sqrt(s)
+      do i = j + 1, n
+         r(j, i) = (a(j, i) - sum(r(1:j-1, j) * r(1:j-1, i))) / r(j, j)
+      end do
+   end do
+end subroutine chol_sub
+
+subroutine unique_sub(x, u, i, j)
+   ! [u, i, j] = unique(x): u = x(i) (first occurrences, as Octave 6) and x = u(j)
+   real(dp), intent(in) :: x(:)
+   real(dp), allocatable, intent(out) :: u(:)
+   integer, allocatable, intent(out) :: i(:), j(:)
+   integer, allocatable :: p(:)
+   integer :: k, n, m
+   n = size(x)
+   p = sort_perm(x, .false.)
+   allocate(u(n), i(n), j(n))
+   m = 0
+   do k = 1, n
+      if (k == 1) then
+         m = 1
+         u(1) = x(p(1))
+         i(1) = p(1)
+      else if (x(p(k)) /= u(m)) then
+         m = m + 1
+         u(m) = x(p(k))
+         i(m) = p(k)
+      end if
+      j(p(k)) = m
+   end do
+   u = u(1:m)
+   i = i(1:m)
+end subroutine unique_sub
+
+subroutine find_rc(a, r, c, v)
+   ! [r, c, v] = find(A)
+   real(dp), intent(in) :: a(:,:)
+   integer, allocatable, intent(out) :: r(:), c(:)
+   real(dp), allocatable, intent(out) :: v(:)
+   integer :: i, j, k
+   k = count(a /= 0.0_dp)
+   allocate(r(k), c(k), v(k))
+   k = 0
+   do j = 1, size(a, 2)
+      do i = 1, size(a, 1)
+         if (a(i, j) /= 0.0_dp) then
+            k = k + 1
+            r(k) = i
+            c(k) = j
+            v(k) = a(i, j)
+         end if
+      end do
+   end do
+end subroutine find_rc
+
+function sparse_build(i, j, v, m, n) result(a)
+   ! sparse(i, j, v, m, n) as a dense matrix: repeated (i, j) pairs are summed;
+   ! a scalar v is used for every pair
+   integer, intent(in) :: i(:), j(:)
+   real(dp), intent(in) :: v(:)
+   integer, intent(in), optional :: m, n
+   real(dp), allocatable :: a(:,:)
+   integer :: k, nr, nc, np
+   np = max(size(i), size(j))
+   nr = 0
+   nc = 0
+   if (size(i) > 0) nr = maxval(i)
+   if (size(j) > 0) nc = maxval(j)
+   if (present(m)) nr = m
+   if (present(n)) nc = n
+   allocate(a(nr, nc), source=0.0_dp)
+   do k = 1, np
+      a(i(min(k, size(i))), j(min(k, size(j)))) = a(i(min(k, size(i))), j(min(k, size(j)))) &
+         + v(min(k, size(v)))
+   end do
+end function sparse_build
+
+function spdiags_build(b, d, m, n) result(a)
+   ! spdiags(B, d, m, n): column k of B on diagonal d(k), taken from row j of B
+   ! when m >= n (Octave's convention)
+   real(dp), intent(in) :: b(:,:)
+   integer, intent(in) :: d(:), m, n
+   real(dp), allocatable :: a(:,:)
+   integer :: k, j, i
+   allocate(a(m, n), source=0.0_dp)
+   do k = 1, size(d)
+      do j = max(1, 1 + d(k)), min(n, m + d(k))
+         i = j - d(k)
+         if (m >= n) then
+            if (j <= size(b, 1)) a(i, j) = b(j, k)
+         else
+            if (i <= size(b, 1)) a(i, j) = b(i, k)
+         end if
+      end do
+   end do
+end function spdiags_build
+
+! ====================================================================== formulas
+! str2func of a string built at run time, such as ['@(x)', 'cos(x) - x'], gives
+! a formula: its text is compiled to postfix code (cached) and evaluated
+! element-wise for scalar or vector arguments.
+
+subroutine formula_compile(text, prog)
+   character(len=*), intent(in) :: text
+   type(formula_t), intent(out) :: prog
+   integer :: pos, p0, k
+   character(len=:), allocatable :: s
+   s = text
+   pos = 1
+   call skip_blanks()
+   if (pos > len(s) .or. s(pos:pos) /= "@") call error_stop("str2func: expected '@(' in " // trim(text))
+   pos = pos + 1
+   call skip_blanks()
+   if (s(pos:pos) /= "(") call error_stop("str2func: expected '(' in " // trim(text))
+   pos = pos + 1
+   prog%nparam = 0
+   do
+      call skip_blanks()
+      if (s(pos:pos) == ")") exit
+      p0 = pos
+      do while (pos <= len(s))
+         if (.not. is_name_char(s(pos:pos))) exit
+         pos = pos + 1
+      end do
+      if (pos == p0) call error_stop("str2func: bad parameter list in " // trim(text))
+      prog%nparam = prog%nparam + 1
+      prog%params(prog%nparam) = s(p0:pos-1)
+      call skip_blanks()
+      if (s(pos:pos) == ",") pos = pos + 1
+   end do
+   pos = pos + 1
+   prog%n = 0
+   prog%nc = 0
+   call parse_expr()
+   call skip_blanks()
+   if (pos <= len(s)) call error_stop("str2func: cannot parse '" // s(pos:) // "' in " // trim(text))
+   prog%text = text
+contains
+   subroutine skip_blanks()
+      do while (pos <= len(s))
+         if (s(pos:pos) /= " " .and. s(pos:pos) /= achar(9)) exit
+         pos = pos + 1
+      end do
+   end subroutine skip_blanks
+
+   logical function is_name_char(c)
+      character, intent(in) :: c
+      is_name_char = (c >= "a" .and. c <= "z") .or. (c >= "A" .and. c <= "Z") .or. &
+                     (c >= "0" .and. c <= "9") .or. c == "_"
+   end function is_name_char
+
+   subroutine emit(op, arg)
+      integer, intent(in) :: op, arg
+      integer, allocatable :: t(:,:)
+      if (.not. allocated(prog%code)) allocate(prog%code(2, 64))
+      if (prog%n == size(prog%code, 2)) then
+         allocate(t(2, 2 * prog%n))
+         t(:, 1:prog%n) = prog%code(:, 1:prog%n)
+         call move_alloc(t, prog%code)
+      end if
+      prog%n = prog%n + 1
+      prog%code(:, prog%n) = [op, arg]
+   end subroutine emit
+
+   subroutine emit_const(x)
+      real(dp), intent(in) :: x
+      real(dp), allocatable :: t(:)
+      if (.not. allocated(prog%consts)) allocate(prog%consts(16))
+      if (prog%nc == size(prog%consts)) then
+         allocate(t(2 * prog%nc))
+         t(1:prog%nc) = prog%consts(1:prog%nc)
+         call move_alloc(t, prog%consts)
+      end if
+      prog%nc = prog%nc + 1
+      prog%consts(prog%nc) = x
+      call emit(F_CONST, prog%nc)
+   end subroutine emit_const
+
+   logical function accept(tok)
+      character(len=*), intent(in) :: tok
+      call skip_blanks()
+      accept = .false.
+      if (pos + len(tok) - 1 <= len(s)) then
+         if (s(pos:pos + len(tok) - 1) == tok) then
+            accept = .true.
+            pos = pos + len(tok)
+         end if
+      end if
+   end function accept
+
+   recursive subroutine parse_expr()
+      ! comparisons < additive
+      call parse_add()
+      do
+         if (accept("<=")) then
+            call parse_add(); call emit(F_LE, 0)
+         else if (accept(">=")) then
+            call parse_add(); call emit(F_GE, 0)
+         else if (accept("==")) then
+            call parse_add(); call emit(F_EQ, 0)
+         else if (accept("~=") .or. accept("!=")) then
+            call parse_add(); call emit(F_NE, 0)
+         else if (accept("<")) then
+            call parse_add(); call emit(F_LT, 0)
+         else if (accept(">")) then
+            call parse_add(); call emit(F_GT, 0)
+         else
+            exit
+         end if
+      end do
+   end subroutine parse_expr
+
+   recursive subroutine parse_add()
+      call parse_mul()
+      do
+         if (accept("+")) then
+            call parse_mul(); call emit(F_ADD, 0)
+         else if (accept("-")) then
+            call parse_mul(); call emit(F_SUB, 0)
+         else
+            exit
+         end if
+      end do
+   end subroutine parse_add
+
+   recursive subroutine parse_mul()
+      call parse_unary()
+      do
+         if (accept(".*") .or. accept("*")) then
+            call parse_unary(); call emit(F_MUL, 0)
+         else if (accept("./") .or. accept("/")) then
+            call parse_unary(); call emit(F_DIV, 0)
+         else
+            exit
+         end if
+      end do
+   end subroutine parse_mul
+
+   recursive subroutine parse_unary()
+      if (accept("-")) then
+         call parse_unary(); call emit(F_NEG, 0)
+      else if (accept("+")) then
+         call parse_unary()
+      else
+         call parse_power()
+      end if
+   end subroutine parse_unary
+
+   recursive subroutine parse_power()
+      ! Octave's power is left associative and binds tighter than unary minus,
+      ! but its exponent may carry a sign: 2^-1
+      call parse_primary()
+      do
+         if (accept(".^") .or. accept("^")) then
+            if (accept("-")) then
+               call parse_primary(); call emit(F_NEG, 0)
+            else
+               if (accept("+")) continue
+               call parse_primary()
+            end if
+            call emit(F_POW, 0)
+         else if (accept(".'") .or. accept("'")) then
+            cycle            ! transposes do not change element-wise values
+         else
+            exit
+         end if
+      end do
+   end subroutine parse_power
+
+   recursive subroutine parse_primary()
+      integer :: p0, k, nargs, ios
+      real(dp) :: x
+      character(len=:), allocatable :: name
+      call skip_blanks()
+      if (pos > len(s)) call error_stop("str2func: unexpected end of " // trim(text))
+      if (accept("(")) then
+         call parse_expr()
+         if (.not. accept(")")) call error_stop("str2func: missing ')' in " // trim(text))
+         return
+      end if
+      p0 = pos
+      if ((s(pos:pos) >= "0" .and. s(pos:pos) <= "9") .or. s(pos:pos) == ".") then
+         do while (pos <= len(s))
+            if (index("0123456789.", s(pos:pos)) == 0) exit
+            pos = pos + 1
+         end do
+         if (pos <= len(s)) then
+            if (s(pos:pos) == "e" .or. s(pos:pos) == "E" .or. s(pos:pos) == "d" &
+                .or. s(pos:pos) == "D") then
+               pos = pos + 1
+               if (pos <= len(s)) then
+                  if (s(pos:pos) == "+" .or. s(pos:pos) == "-") pos = pos + 1
+               end if
+               do while (pos <= len(s))
+                  if (index("0123456789", s(pos:pos)) == 0) exit
+                  pos = pos + 1
+               end do
+            end if
+         end if
+         read(s(p0:pos-1), *, iostat=ios) x
+         if (ios /= 0) call error_stop("str2func: bad number in " // trim(text))
+         call emit_const(x)
+         return
+      end if
+      do while (pos <= len(s))
+         if (.not. is_name_char(s(pos:pos))) exit
+         pos = pos + 1
+      end do
+      if (pos == p0) call error_stop("str2func: cannot parse '" // s(p0:) // "' in " // trim(text))
+      name = s(p0:pos-1)
+      do k = 1, prog%nparam
+         if (name == trim(prog%params(k))) then
+            call emit(F_PARAM, k)
+            return
+         end if
+      end do
+      if (accept("(")) then
+         nargs = 0
+         if (.not. accept(")")) then
+            do
+               call parse_expr()
+               nargs = nargs + 1
+               if (accept(")")) exit
+               if (.not. accept(",")) call error_stop("str2func: expected ',' in " // trim(text))
+            end do
+         end if
+         k = formula_function(name, nargs)
+         if (k == 0 .and. prog%nu < 16 .and. (nargs == 1 .and. associated(formula_hook) &
+             .or. nargs == 2 .and. associated(formula_hook2))) then
+            ! a function of the program
+            prog%nu = prog%nu + 1
+            prog%users(prog%nu) = name
+            prog%uargs(prog%nu) = nargs
+            call emit(F_UCALL, prog%nu)
+            return
+         end if
+         if (k == 0) call error_stop("str2func: unsupported function " // name // " in " // trim(text))
+         call emit(F_CALL, k)
+         return
+      end if
+      select case (name)
+      case ("pi")
+         call emit_const(acos(-1.0_dp))
+      case ("e")
+         call emit_const(exp(1.0_dp))
+      case ("Inf", "inf")
+         call emit_const(inf)
+      case ("NaN", "nan")
+         call emit_const(nan)
+      case ("eps")
+         call emit_const(epsilon(1.0_dp))
+      case default
+         call error_stop("str2func: unknown name " // name // " in " // trim(text))
+      end select
+   end subroutine parse_primary
+end subroutine formula_compile
+
+integer function formula_function(name, nargs) result(k)
+   ! code of a library function usable in a formula (0 if none)
+   character(len=*), intent(in) :: name
+   integer, intent(in) :: nargs
+   character(len=8), parameter :: one(24) = [character(len=8) :: "sin", "cos", "tan", &
+      "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log", "log10", "log2", "sqrt", &
+      "abs", "sign", "floor", "ceil", "round", "fix", "gamma", "erf", "erfc", "cbrt"]
+   character(len=8), parameter :: two(6) = [character(len=8) :: "atan2", "max", "min", &
+      "mod", "rem", "power"]
+   integer :: i
+   k = 0
+   if (nargs == 1) then
+      do i = 1, size(one)
+         if (name == trim(one(i))) k = i
+      end do
+   else if (nargs == 2) then
+      do i = 1, size(two)
+         if (name == trim(two(i))) k = 100 + i
+      end do
+   end if
+end function formula_function
+
+subroutine formula_set_hook(f)
+   procedure(fun_user) :: f
+   formula_hook => f
+end subroutine formula_set_hook
+
+subroutine formula_set_hook2(f)
+   procedure(fun_user2) :: f
+   formula_hook2 => f
+end subroutine formula_set_hook2
+
+function formula_apply(text, args) result(r)
+   ! evaluate formula text for arguments given as vectors (length 1 = scalar)
+   character(len=*), intent(in) :: text
+   type(vec_t), intent(in) :: args(:)
+   real(dp), allocatable :: r(:)
+   type(vec_t) :: stack(64)
+   integer :: i, sp, slot
+   type(formula_t), save :: cache(8)
+   integer, save :: next_slot = 0
+   slot = 0
+   do i = 1, size(cache)
+      if (allocated(cache(i)%text)) then
+         if (cache(i)%text == text) slot = i
+      end if
+   end do
+   if (slot == 0) then
+      next_slot = mod(next_slot, size(cache)) + 1
+      slot = next_slot
+      call formula_compile(text, cache(slot))
+   end if
+   associate (p => cache(slot))
+      if (size(args) /= p%nparam) call error_stop("formula called with the wrong number of arguments: " // trim(text))
+      sp = 0
+      do i = 1, p%n
+         select case (p%code(1, i))
+         case (F_CONST)
+            sp = sp + 1
+            stack(sp)%v = [p%consts(p%code(2, i))]
+         case (F_PARAM)
+            sp = sp + 1
+            stack(sp)%v = args(p%code(2, i))%v
+         case (F_NEG)
+            stack(sp)%v = -stack(sp)%v
+         case (F_UCALL)
+            block
+               integer :: m, nn
+               real(dp), allocatable :: a1(:), a2(:)
+               if (p%uargs(p%code(2, i)) == 1) then
+                  do m = 1, size(stack(sp)%v)
+                     stack(sp)%v(m) = formula_hook(trim(p%users(p%code(2, i))), stack(sp)%v(m))
+                  end do
+               else
+                  nn = max(size(stack(sp - 1)%v), size(stack(sp)%v))
+                  a1 = stack(sp - 1)%v
+                  a2 = stack(sp)%v
+                  if (size(a1) /= nn) a1 = spread(a1(1), 1, nn)
+                  if (size(a2) /= nn) a2 = spread(a2(1), 1, nn)
+                  do m = 1, nn
+                     a1(m) = formula_hook2(trim(p%users(p%code(2, i))), a1(m), a2(m))
+                  end do
+                  stack(sp - 1)%v = a1
+                  sp = sp - 1
+               end if
+            end block
+         case (F_CALL)
+            if (p%code(2, i) < 100) then
+               stack(sp)%v = fcall1(p%code(2, i), stack(sp)%v)
+            else
+               stack(sp - 1)%v = fcall2(p%code(2, i) - 100, stack(sp - 1)%v, stack(sp)%v)
+               sp = sp - 1
+            end if
+         case default
+            stack(sp - 1)%v = fbin(p%code(1, i), stack(sp - 1)%v, stack(sp)%v)
+            sp = sp - 1
+         end select
+      end do
+   end associate
+   r = stack(1)%v
+contains
+   function fbin(op, a, b) result(c)
+      integer, intent(in) :: op
+      real(dp), intent(in) :: a(:), b(:)
+      real(dp), allocatable :: c(:)
+      real(dp), allocatable :: x(:), y(:)
+      integer :: n
+      n = max(size(a), size(b))
+      if (size(a) /= n .and. size(a) /= 1 .or. size(b) /= n .and. size(b) /= 1) &
+         call error_stop("formula: nonconformant arguments in " // trim(text))
+      x = a
+      y = b
+      if (size(x) /= n) x = spread(a(1), 1, n)
+      if (size(y) /= n) y = spread(b(1), 1, n)
+      select case (op)
+      case (F_ADD); c = x + y
+      case (F_SUB); c = x - y
+      case (F_MUL); c = x * y
+      case (F_DIV); c = x / y
+      case (F_POW); c = x ** y
+      case (F_LT); c = merge(1.0_dp, 0.0_dp, x < y)
+      case (F_LE); c = merge(1.0_dp, 0.0_dp, x <= y)
+      case (F_GT); c = merge(1.0_dp, 0.0_dp, x > y)
+      case (F_GE); c = merge(1.0_dp, 0.0_dp, x >= y)
+      case (F_EQ); c = merge(1.0_dp, 0.0_dp, x == y)
+      case (F_NE); c = merge(1.0_dp, 0.0_dp, x /= y)
+      end select
+   end function fbin
+   function fcall1(k, a) result(c)
+      integer, intent(in) :: k
+      real(dp), intent(in) :: a(:)
+      real(dp), allocatable :: c(:)
+      select case (k)
+      case (1); c = sin(a)
+      case (2); c = cos(a)
+      case (3); c = tan(a)
+      case (4); c = asin(a)
+      case (5); c = acos(a)
+      case (6); c = atan(a)
+      case (7); c = sinh(a)
+      case (8); c = cosh(a)
+      case (9); c = tanh(a)
+      case (10); c = exp(a)
+      case (11); c = log(a)
+      case (12); c = log10(a)
+      case (13); c = log(a) / log(2.0_dp)
+      case (14); c = sqrt(a)
+      case (15); c = abs(a)
+      case (16); c = signum(a)
+      case (17); c = real(floor(a), dp)
+      case (18); c = real(ceiling(a), dp)
+      case (19); c = anint(a)
+      case (20); c = aint(a)
+      case (21); c = gamma(a)
+      case (22); c = erf(a)
+      case (23); c = erfc(a)
+      case (24); c = cbrt(a)
+      end select
+   end function fcall1
+   function fcall2(k, a, b) result(c)
+      integer, intent(in) :: k
+      real(dp), intent(in) :: a(:), b(:)
+      real(dp), allocatable :: c(:), x(:), y(:)
+      integer :: n
+      n = max(size(a), size(b))
+      x = a
+      y = b
+      if (size(x) /= n) x = spread(a(1), 1, n)
+      if (size(y) /= n) y = spread(b(1), 1, n)
+      select case (k)
+      case (1); c = atan2(x, y)
+      case (2); c = max(x, y)
+      case (3); c = min(x, y)
+      case (4); c = x - floor(x / y) * y
+      case (5); c = x - aint(x / y) * y
+      case (6); c = x ** y
+      end select
+   end function fcall2
+end function formula_apply
+
+real(dp) function formula_s(text, x1, x2, x3)
+   ! a formula of scalar arguments
+   character(len=*), intent(in) :: text
+   real(dp), intent(in) :: x1
+   real(dp), intent(in), optional :: x2, x3
+   type(vec_t), allocatable :: a(:)
+   real(dp), allocatable :: r(:)
+   if (present(x3)) then
+      allocate(a(3))
+      a(3)%v = [x3]
+   else if (present(x2)) then
+      allocate(a(2))
+   else
+      allocate(a(1))
+   end if
+   a(1)%v = [x1]
+   if (present(x2)) a(2)%v = [x2]
+   r = formula_apply(text, a)
+   formula_s = r(1)
+end function formula_s
+
+function formula_v(text, x1, x2, x3) result(r)
+   ! a formula with at least one vector argument (scalars broadcast)
+   character(len=*), intent(in) :: text
+   real(dp), intent(in) :: x1(:)
+   real(dp), intent(in), optional :: x2(:), x3(:)
+   real(dp), allocatable :: r(:)
+   type(vec_t), allocatable :: a(:)
+   if (present(x3)) then
+      allocate(a(3))
+      a(3)%v = x3
+   else if (present(x2)) then
+      allocate(a(2))
+   else
+      allocate(a(1))
+   end if
+   a(1)%v = x1
+   if (present(x2)) a(2)%v = x2
+   r = formula_apply(text, a)
+end function formula_v
+
+elemental real(dp) function eps_of(x)
+   ! eps(x): the spacing of doubles at x
+   real(dp), intent(in) :: x
+   if (isnan_e(x) .or. isinf_e(x)) then
+      eps_of = nan
+   else if (abs(x) < tiny(1.0_dp)) then
+      eps_of = 4.9406564584124654e-324_dp
+   else
+      eps_of = spacing(x)
+   end if
+end function eps_of
+
+logical function strncmp_s(a, b, n)
+   ! strncmp: the first n characters agree (both strings must have them)
+   character(len=*), intent(in) :: a, b
+   integer, intent(in) :: n
+   strncmp_s = .false.
+   if (n <= 0 .or. len(a) < n .or. len(b) < n) return
+   strncmp_s = a(1:n) == b(1:n)
+end function strncmp_s
+
+logical function strncmpi_s(a, b, n)
+   character(len=*), intent(in) :: a, b
+   integer, intent(in) :: n
+   strncmpi_s = strncmp_s(lower(a), lower(b), n)
+end function strncmpi_s
+
+subroutine strtok_sub(s, delim, tok, rem)
+   ! [tok, rem] = strtok(s, delim)
+   character(len=*), intent(in) :: s, delim
+   character(len=:), allocatable, intent(out) :: tok, rem
+   integer :: i, j
+   i = 1
+   do while (i <= len(s))
+      if (index(delim, s(i:i)) == 0) exit
+      i = i + 1
+   end do
+   j = i
+   do while (j <= len(s))
+      if (index(delim, s(j:j)) /= 0) exit
+      j = j + 1
+   end do
+   tok = s(i:j-1)
+   rem = s(j:)
+end subroutine strtok_sub
+
+subroutine sphere_sub(n, x, y, z)
+   ! [x, y, z] = sphere(n): (n+1) x (n+1) points of the unit sphere
+   integer, intent(in) :: n
+   real(dp), allocatable, intent(out) :: x(:,:), y(:,:), z(:,:)
+   real(dp) :: theta, phi, pi_
+   integer :: i, j
+   pi_ = acos(-1.0_dp)
+   allocate(x(n+1, n+1), y(n+1, n+1), z(n+1, n+1))
+   do j = 1, n + 1
+      theta = 2.0_dp * pi_ * (j - 1) / n
+      do i = 1, n + 1
+         phi = -pi_ / 2.0_dp + pi_ * (i - 1) / n
+         x(i, j) = cos(phi) * cos(theta)
+         y(i, j) = cos(phi) * sin(theta)
+         z(i, j) = sin(phi)
+      end do
+   end do
+end subroutine sphere_sub
+
+function sort_columns(a, descend) result(b)
+   ! sort(A) of a matrix: each column
+   real(dp), intent(in) :: a(:,:)
+   logical, intent(in), optional :: descend
+   real(dp), allocatable :: b(:,:)
+   logical :: d
+   integer :: j
+   d = .false.
+   if (present(descend)) d = descend
+   b = a
+   do j = 1, size(a, 2)
+      b(:, j) = a(sort_perm(a(:, j), d), j)
+   end do
+end function sort_columns
+
+real(dp) function undefined_function(name)
+   ! a call of a function that neither Octave nor the program defines
+   character(len=*), intent(in) :: name
+   call error_stop("'" // name // "' undefined")
+   undefined_function = 0.0_dp
+end function undefined_function
+
+real(dp) function invalid_call(name)
+   ! a function called with arguments Octave rejects (print_usage)
+   character(len=*), intent(in) :: name
+   call error_stop("Invalid call to " // name)
+   invalid_call = 0.0_dp
+end function invalid_call
+
+real(dp) function error_value(msg)
+   ! an expression whose evaluation is an Octave error
+   character(len=*), intent(in) :: msg
+   call error_stop(msg)
+   error_value = 0.0_dp
+end function error_value
+
+function sum_columns(x) result(r)
+   ! sum(X) of a matrix: column sums; Octave gives 0 for a 0x0 matrix
+   real(dp), intent(in) :: x(:,:)
+   real(dp), allocatable :: r(:)
+   if (size(x, 1) == 0 .and. size(x, 2) == 0) then
+      r = [0.0_dp]
+   else
+      r = sum(x, 1)
+   end if
+end function sum_columns
+
+function prod_columns(x) result(r)
+   real(dp), intent(in) :: x(:,:)
+   real(dp), allocatable :: r(:)
+   if (size(x, 1) == 0 .and. size(x, 2) == 0) then
+      r = [1.0_dp]
+   else
+      r = product(x, 1)
+   end if
+end function prod_columns
+
+function pinv_m(a) result(x)
+   ! the pseudo-inverse V * diag(1/s) * U', dropping singular values at or below
+   ! max(size(A)) * s(1) * eps (Octave's default tolerance)
+   real(dp), intent(in) :: a(:,:)
+   real(dp), allocatable :: x(:,:)
+   real(dp), allocatable :: u(:,:), s(:,:), v(:,:)
+   real(dp) :: tol
+   integer :: k, r
+   allocate(x(size(a, 2), size(a, 1)), source=0.0_dp)
+   if (size(a) == 0) return
+   call svd_sub(a, 1, u, s, v)
+   r = min(size(s, 1), size(s, 2))
+   tol = max(size(a, 1), size(a, 2)) * s(1, 1) * epsilon(1.0_dp)
+   do k = 1, r
+      if (s(k, k) > tol) x = x + matmul(v(:, k:k), transpose(u(:, k:k))) / s(k, k)
+   end do
+end function pinv_m
+
+subroutine svd_sub(a, econ, u, s, v)
+   ! [U, S, V] = svd(A) (econ /= 0: svd(A, 0)) by one-sided Jacobi rotations
+   real(dp), intent(in) :: a(:,:)
+   integer, intent(in) :: econ
+   real(dp), allocatable, intent(out) :: u(:,:), s(:,:), v(:,:)
+   real(dp), allocatable :: w(:,:), vv(:,:), sv(:), q(:,:), col(:)
+   integer, allocatable :: p(:)
+   integer :: m, n, i, j, k, sweep, r
+   real(dp) :: alpha, beta, gamma, zeta, t, c, sn, off
+   logical :: trans
+   trans = size(a, 1) < size(a, 2)
+   if (trans) then
+      w = transpose(a)
+   else
+      w = a
+   end if
+   m = size(w, 1)
+   n = size(w, 2)
+   vv = eye(n, n)
+   do sweep = 1, 60
+      off = 0.0_dp
+      do j = 1, n - 1
+         do k = j + 1, n
+            alpha = sum(w(:, j)**2)
+            beta = sum(w(:, k)**2)
+            gamma = sum(w(:, j) * w(:, k))
+            if (abs(gamma) <= epsilon(1.0_dp) * sqrt(alpha * beta)) cycle
+            off = max(off, abs(gamma) / sqrt(alpha * beta))
+            zeta = (beta - alpha) / (2.0_dp * gamma)
+            t = sign(1.0_dp, zeta) / (abs(zeta) + sqrt(1.0_dp + zeta**2))
+            c = 1.0_dp / sqrt(1.0_dp + t**2)
+            sn = c * t
+            col = w(:, j)
+            w(:, j) = c * col - sn * w(:, k)
+            w(:, k) = sn * col + c * w(:, k)
+            col = vv(:, j)
+            vv(:, j) = c * col - sn * vv(:, k)
+            vv(:, k) = sn * col + c * vv(:, k)
+         end do
+      end do
+      if (off <= epsilon(1.0_dp)) exit
+   end do
+   allocate(sv(n))
+   do j = 1, n
+      sv(j) = norm2(w(:, j))
+   end do
+   p = sort_perm(sv, .true.)
+   sv = sv(p)
+   w = w(:, p)
+   vv = vv(:, p)
+   ! left vectors: normalized columns, completed to an orthonormal basis
+   allocate(q(m, m), source=0.0_dp)
+   r = 0
+   do j = 1, n
+      if (sv(j) > epsilon(1.0_dp) * max(1.0_dp, sv(1)) * max(m, n)) then
+         r = r + 1
+         q(:, r) = w(:, j) / sv(j)
+      else
+         exit
+      end if
+   end do
+   do i = 1, m
+      if (r == m .or. econ /= 0 .and. r >= n) exit
+      col = 0.0_dp * q(:, 1)
+      col(i) = 1.0_dp
+      do k = 1, r
+         col = col - dot_product(q(:, k), col) * q(:, k)
+      end do
+      do k = 1, r
+         col = col - dot_product(q(:, k), col) * q(:, k)
+      end do
+      if (norm2(col) > 1.0e-10_dp) then
+         r = r + 1
+         q(:, r) = col / norm2(col)
+      end if
+   end do
+   if (econ /= 0) then
+      u = q(:, 1:n)
+      s = diag(sv)
+   else
+      u = q
+      allocate(s(m, n), source=0.0_dp)
+      do j = 1, n
+         s(j, j) = sv(j)
+      end do
+   end if
+   v = vv
+   if (trans) then
+      ! A' = U S V'  =>  A = V S' U'
+      w = u
+      u = v
+      v = w
+      s = transpose(s)
+   end if
+end subroutine svd_sub
+
+subroutine histc_sub(x, edges, n, idx)
+   ! [n, idx] = histc(x, edges): edges(k) <= x < edges(k+1); x == edges(end) counts last
+   real(dp), intent(in) :: x(:), edges(:)
+   real(dp), allocatable, intent(out) :: n(:), idx(:)
+   integer :: i, k, ne
+   ne = size(edges)
+   allocate(n(ne), source=0.0_dp)
+   allocate(idx(size(x)), source=0.0_dp)
+   do i = 1, size(x)
+      if (ne == 0) exit
+      if (x(i) == edges(ne)) then
+         k = ne
+      else
+         k = 0
+         do while (k < ne)
+            if (edges(k + 1) > x(i)) exit
+            k = k + 1
+         end do
+         if (k == ne) k = 0
+      end if
+      if (k > 0) then
+         n(k) = n(k) + 1.0_dp
+         idx(i) = k
+      end if
+   end do
+end subroutine histc_sub
+
+subroutine rref_sub(a, r, jb)
+   ! [R, jb] = rref(A) with Octave's default tolerance
+   real(dp), intent(in) :: a(:,:)
+   real(dp), allocatable, intent(out) :: r(:,:), jb(:)
+   real(dp) :: tol
+   real(dp), allocatable :: tmp(:)
+   integer :: m, n, i, j, k, p
+   r = a
+   m = size(r, 1)
+   n = size(r, 2)
+   tol = epsilon(1.0_dp) * max(m, n) * maxval([0.0_dp, sum(abs(a), 2)])
+   allocate(jb(0))
+   i = 1
+   do j = 1, n
+      if (i > m) exit
+      p = i - 1 + maxloc(abs(r(i:m, j)), 1)
+      if (abs(r(p, j)) <= tol) then
+         r(i:m, j) = 0.0_dp
+         cycle
+      end if
+      jb = [jb, real(j, dp)]
+      tmp = r(i, j:n)
+      r(i, j:n) = r(p, j:n)
+      r(p, j:n) = tmp
+      r(i, j:n) = r(i, j:n) / r(i, j)
+      do k = 1, m
+         if (k /= i) r(k, j:n) = r(k, j:n) - r(k, j) * r(i, j:n)
+      end do
+      i = i + 1
+   end do
+end subroutine rref_sub
+
+subroutine gcd_ext(a, b, g, c, d)
+   ! [g, c, d] = gcd(a, b): g = a*c + b*d
+   real(dp), intent(in) :: a, b
+   real(dp), intent(out) :: g, c, d
+   real(dp) :: r0, r1, s0, s1, t0, t1, q, tmp
+   r0 = abs(a); r1 = abs(b)
+   s0 = 1; s1 = 0; t0 = 0; t1 = 1
+   do while (r1 /= 0)
+      q = aint(r0 / r1)
+      tmp = r0 - q * r1; r0 = r1; r1 = tmp
+      tmp = s0 - q * s1; s0 = s1; s1 = tmp
+      tmp = t0 - q * t1; t0 = t1; t1 = tmp
+   end do
+   g = r0
+   c = s0 * sign(1.0_dp, a)
+   d = t0 * sign(1.0_dp, b)
+   if (a == 0) c = 0
+   if (b == 0) d = 0
+end subroutine gcd_ext
+
+subroutine gcd_ext_v(a, b, g, c, d)
+   ! [g, c, d] = gcd(a, b) of vectors (one of them may hold a single value)
+   real(dp), intent(in) :: a(:), b(:)
+   real(dp), allocatable, intent(out) :: g(:), c(:), d(:)
+   integer :: i, n
+   n = max(size(a), size(b))
+   allocate(g(n), c(n), d(n))
+   do i = 1, n
+      call gcd_ext(a(min(i, size(a))), b(min(i, size(b))), g(i), c(i), d(i))
+   end do
+end subroutine gcd_ext_v
+
+subroutine ismember_loc(a, s, tf, loc)
+   ! [tf, loc] = ismember(a, s): loc is the index of each a in s
+   real(dp), intent(in) :: a(:), s(:)
+   logical, allocatable, intent(out) :: tf(:)
+   real(dp), allocatable, intent(out) :: loc(:)
+   integer :: i, j
+   allocate(tf(size(a)), loc(size(a)))
+   tf = .false.
+   loc = 0
+   do i = 1, size(a)
+      do j = 1, size(s)
+         if (s(j) == a(i)) then
+            tf(i) = .true.
+            loc(i) = j          ! Octave 6 gives the last occurrence
+         end if
+      end do
+   end do
+end subroutine ismember_loc
+
+subroutine ismember_loc_s(a, s, tf, loc)
+   real(dp), intent(in) :: a, s(:)
+   logical, intent(out) :: tf
+   real(dp), intent(out) :: loc
+   logical, allocatable :: t1(:)
+   real(dp), allocatable :: l1(:)
+   call ismember_loc([a], s, t1, l1)
+   tf = t1(1)
+   loc = l1(1)
+end subroutine ismember_loc_s
+
+subroutine fscanf_sub(fid, fmt, nmax, v, count)
+   ! [v, count] = fscanf(fid, fmt [, nmax]) (nmax < 0: no limit)
+   integer, intent(in) :: fid, nmax
+   character(len=*), intent(in) :: fmt
+   real(dp), allocatable, intent(out) :: v(:)
+   real(dp), intent(out) :: count
+   v = fscanf(fid, fmt, nmax)
+   count = size(v)
+end subroutine fscanf_sub
+
+subroutine fscanf_sub_m(fid, fmt, m, a, count)
+   ! [A, count] = fscanf(fid, fmt, [m, Inf])
+   integer, intent(in) :: fid, m
+   character(len=*), intent(in) :: fmt
+   real(dp), allocatable, intent(out) :: a(:,:)
+   real(dp), intent(out) :: count
+   real(dp), allocatable :: v(:)
+   v = fscanf(fid, fmt)
+   count = size(v)
+   a = fill_matrix(v, m)
+end subroutine fscanf_sub_m
+
+! ====================================================================== 3-D arrays
+function zeros3(m, n, p) result(a)
+   integer, intent(in) :: m, n, p
+   real(dp), allocatable :: a(:,:,:)
+   allocate(a(max(m, 0), max(n, 0), max(p, 0)), source=0.0_dp)
+end function zeros3
+
+function ones3(m, n, p) result(a)
+   integer, intent(in) :: m, n, p
+   real(dp), allocatable :: a(:,:,:)
+   allocate(a(max(m, 0), max(n, 0), max(p, 0)), source=1.0_dp)
+end function ones3
+
+function get_linear3_rv(a, k) result(v)
+   ! a(k) of a 3-D array, k a vector of linear indices
+   real(dp), intent(in) :: a(:,:,:)
+   integer, intent(in) :: k(:)
+   real(dp), allocatable :: v(:)
+   real(dp) :: f(size(a))
+   f = reshape(a, [size(a)])
+   v = f(k)
+end function get_linear3_rv
+
+real(dp) function get_linear3_r(a, k)
+   real(dp), intent(in) :: a(:,:,:)
+   integer, intent(in) :: k
+   real(dp) :: f(size(a))
+   f = reshape(a, [size(a)])
+   get_linear3_r = f(k)
+end function get_linear3_r
+
+integer function get_linear3_i(a, k)
+   integer, intent(in) :: a(:,:,:)
+   integer, intent(in) :: k
+   integer :: f(size(a))
+   f = reshape(a, [size(a)])
+   get_linear3_i = f(k)
+end function get_linear3_i
+
+logical function get_linear3_l(a, k)
+   logical, intent(in) :: a(:,:,:)
+   integer, intent(in) :: k
+   logical :: f(size(a))
+   f = reshape(a, [size(a)])
+   get_linear3_l = f(k)
+end function get_linear3_l
+
+subroutine ensure_size_r3(x, m, n, p)
+   real(dp), allocatable, intent(inout) :: x(:,:,:)
+   integer, intent(in) :: m, n, p
+   real(dp), allocatable :: t(:,:,:)
+   if (.not. allocated(x)) allocate(x(0, 0, 0))
+   if (size(x, 1) >= m .and. size(x, 2) >= n .and. size(x, 3) >= p) return
+   allocate(t(max(m, size(x, 1)), max(n, size(x, 2)), max(p, size(x, 3))), source=0.0_dp)
+   t(1:size(x, 1), 1:size(x, 2), 1:size(x, 3)) = x
+   call move_alloc(t, x)
+end subroutine ensure_size_r3
+
+subroutine ensure_size_i3(x, m, n, p)
+   integer, allocatable, intent(inout) :: x(:,:,:)
+   integer, intent(in) :: m, n, p
+   integer, allocatable :: t(:,:,:)
+   if (.not. allocated(x)) allocate(x(0, 0, 0))
+   if (size(x, 1) >= m .and. size(x, 2) >= n .and. size(x, 3) >= p) return
+   allocate(t(max(m, size(x, 1)), max(n, size(x, 2)), max(p, size(x, 3))), source=0)
+   t(1:size(x, 1), 1:size(x, 2), 1:size(x, 3)) = x
+   call move_alloc(t, x)
+end subroutine ensure_size_i3
+
+subroutine ensure_size_l3(x, m, n, p)
+   logical, allocatable, intent(inout) :: x(:,:,:)
+   integer, intent(in) :: m, n, p
+   logical, allocatable :: t(:,:,:)
+   if (.not. allocated(x)) allocate(x(0, 0, 0))
+   if (size(x, 1) >= m .and. size(x, 2) >= n .and. size(x, 3) >= p) return
+   allocate(t(max(m, size(x, 1)), max(n, size(x, 2)), max(p, size(x, 3))), source=.false.)
+   t(1:size(x, 1), 1:size(x, 2), 1:size(x, 3)) = x
+   call move_alloc(t, x)
+end subroutine ensure_size_l3
+
+subroutine show_r3(name, x)
+   ! a 3-D array: each page as Octave shows it
+   character(len=*), intent(in) :: name
+   real(dp), intent(in) :: x(:,:,:)
+   call put_line(name // " =")
+   call put_line("")
+   call disp_r3(x)
+end subroutine show_r3
+
+subroutine disp_r3(x)
+   real(dp), intent(in) :: x(:,:,:)
+   integer :: k
+   do k = 1, size(x, 3)
+      call show_r2("ans(:,:," // itoa(int(k, int64)) // ")", x(:, :, k))
+   end do
+end subroutine disp_r3
+
+subroutine show_i3(name, x)
+   character(len=*), intent(in) :: name
+   integer, intent(in) :: x(:,:,:)
+   call put_line(name // " =")
+   call put_line("")
+   call disp_i3(x)
+end subroutine show_i3
+
+subroutine disp_i3(x)
+   integer, intent(in) :: x(:,:,:)
+   integer :: k
+   do k = 1, size(x, 3)
+      call show_i2("ans(:,:," // itoa(int(k, int64)) // ")", x(:, :, k))
+   end do
+end subroutine disp_i3
+
+subroutine show_l3(name, x)
+   character(len=*), intent(in) :: name
+   logical, intent(in) :: x(:,:,:)
+   call put_line(name // " =")
+   call put_line("")
+   call disp_l3(x)
+end subroutine show_l3
+
+subroutine disp_l3(x)
+   logical, intent(in) :: x(:,:,:)
+   integer :: k
+   do k = 1, size(x, 3)
+      call show_l2("ans(:,:," // itoa(int(k, int64)) // ")", x(:, :, k))
+   end do
+end subroutine disp_l3
+
+integer function run_command(cmd)
+   ! status = system(cmd)
+   character(len=*), intent(in) :: cmd
+   integer :: stat
+   call execute_command_line(cmd, exitstat=stat)
+   run_command = stat
+end function run_command
+
+subroutine unique_rows_sub(a, u, i, j)
+   ! [u, i, j] = unique(A, "rows"): sorted distinct rows, u = A(i, :), A = u(j, :)
+   real(dp), intent(in) :: a(:,:)
+   real(dp), allocatable, intent(out) :: u(:,:), i(:), j(:)
+   real(dp), allocatable :: b(:,:)
+   integer, allocatable :: p(:)
+   integer :: k, n, m
+   n = size(a, 1)
+   call sortrows_sub(a, [integer ::], b, p)
+   allocate(u(n, size(a, 2)), i(n), j(n))
+   m = 0
+   do k = 1, n
+      if (k == 1) then
+         m = 1
+      else if (any(b(k, :) /= u(m, :))) then
+         m = m + 1
+      else
+         j(p(k)) = m
+         cycle
+      end if
+      u(m, :) = b(k, :)
+      i(m) = p(k)
+      j(p(k)) = m
+   end do
+   u = u(1:m, :)
+   i = i(1:m)
+end subroutine unique_rows_sub
+
+function spline_eval(x, y, xi) result(yi)
+   ! cubic spline through (x, y) at xi: not-a-knot ends, or a clamped spline when
+   ! y has two more values than x (its first and last values are the end slopes)
+   real(dp), intent(in) :: x(:), y(:), xi(:)
+   real(dp), allocatable :: yi(:), a(:,:), rhs(:), m(:), h(:), yy(:)
+   real(dp) :: s0, sn, t
+   integer :: n, i, k
+   logical :: clamped
+   n = size(x)
+   clamped = size(y) == n + 2
+   if (clamped) then
+      s0 = y(1)
+      sn = y(n + 2)
+      yy = y(2:n + 1)
+   else
+      yy = y
+   end if
+   allocate(yi(size(xi)))
+   if (n < 2) then
+      yi = yy(1)
+      return
+   end if
+   h = x(2:n) - x(1:n-1)
+   allocate(a(n, n), source=0.0_dp)
+   allocate(rhs(n), source=0.0_dp)
+   do i = 2, n - 1
+      a(i, i-1) = h(i-1)
+      a(i, i) = 2.0_dp * (h(i-1) + h(i))
+      a(i, i+1) = h(i)
+      rhs(i) = 6.0_dp * ((yy(i+1) - yy(i)) / h(i) - (yy(i) - yy(i-1)) / h(i-1))
+   end do
+   if (clamped) then
+      a(1, 1:2) = [2.0_dp * h(1), h(1)]
+      rhs(1) = 6.0_dp * ((yy(2) - yy(1)) / h(1) - s0)
+      a(n, n-1:n) = [h(n-1), 2.0_dp * h(n-1)]
+      rhs(n) = 6.0_dp * (sn - (yy(n) - yy(n-1)) / h(n-1))
+   else if (n == 2) then
+      ! a straight line
+      a(1, 1) = 1.0_dp
+      a(2, 2) = 1.0_dp
+   else if (n == 3) then
+      ! not-a-knot with three points: the parabola through them
+      a(1, 1:3) = [1.0_dp, -1.0_dp, 0.0_dp]
+      a(3, 1:3) = [0.0_dp, 1.0_dp, -1.0_dp]
+   else
+      a(1, 1:3) = [h(2), -(h(1) + h(2)), h(1)]
+      a(n, n-2:n) = [h(n-1), -(h(n-2) + h(n-1)), h(n-2)]
+   end if
+   m = solve(a, rhs)
+   do k = 1, size(xi)
+      t = xi(k)
+      i = 1
+      do while (i < n - 1)
+         if (t < x(i + 1)) exit
+         i = i + 1
+      end do
+      yi(k) = m(i) * (x(i+1) - t)**3 / (6.0_dp * h(i)) + m(i+1) * (t - x(i))**3 / (6.0_dp * h(i)) &
+         + (yy(i) / h(i) - m(i) * h(i) / 6.0_dp) * (x(i+1) - t) &
+         + (yy(i+1) / h(i) - m(i+1) * h(i) / 6.0_dp) * (t - x(i))
+   end do
+end function spline_eval
+
+function mat2str_bool(x, sep) result(s)
+   ! mat2str of a logical vector: [true false ...]
+   logical, intent(in) :: x(:)
+   character(len=*), intent(in) :: sep
+   character(len=:), allocatable :: s
+   integer :: i
+   s = "["
+   do i = 1, size(x)
+      if (i > 1) s = s // sep
+      s = s // trim(merge("true ", "false", x(i)))
+   end do
+   s = s // "]"
+   if (size(x) == 1) s = s(2:len(s) - 1)
+end function mat2str_bool
+
+function sparse_build_z(i, j, v, m, n) result(a)
+   ! sparse(i, j, v, m, n) with complex values, as a dense matrix
+   integer, intent(in) :: i(:), j(:)
+   complex(dp), intent(in) :: v(:)
+   integer, intent(in), optional :: m, n
+   complex(dp), allocatable :: a(:,:)
+   integer :: k, nr, nc, np
+   np = max(size(i), size(j))
+   nr = 0
+   nc = 0
+   if (size(i) > 0) nr = maxval(i)
+   if (size(j) > 0) nc = maxval(j)
+   if (present(m)) nr = m
+   if (present(n)) nc = n
+   allocate(a(nr, nc), source=(0.0_dp, 0.0_dp))
+   do k = 1, np
+      a(i(min(k, size(i))), j(min(k, size(j)))) = a(i(min(k, size(i))), j(min(k, size(j)))) &
+         + v(min(k, size(v)))
+   end do
+end function sparse_build_z
+
+subroutine inpolygon_sub(x, y, xv, yv, inside, on)
+   ! [in, on] = inpolygon(x, y, xv, yv): in includes the points on the boundary
+   real(dp), intent(in) :: x(:), y(:), xv(:), yv(:)
+   logical, allocatable, intent(out) :: inside(:), on(:)
+   integer :: k, i, j, n
+   real(dp) :: cross, xi, yi, xj, yj
+   n = size(xv)
+   allocate(inside(size(x)), on(size(x)))
+   inside = .false.
+   on = .false.
+   do k = 1, size(x)
+      j = n
+      do i = 1, n
+         xi = xv(i); yi = yv(i); xj = xv(j); yj = yv(j)
+         ! on the edge from vertex j to vertex i?
+         cross = (x(k) - xi) * (yj - yi) - (y(k) - yi) * (xj - xi)
+         if (cross == 0.0_dp .and. min(xi, xj) <= x(k) .and. x(k) <= max(xi, xj) .and. &
+             min(yi, yj) <= y(k) .and. y(k) <= max(yi, yj)) on(k) = .true.
+         if ((yi > y(k)) .neqv. (yj > y(k))) then
+            if (x(k) < (xj - xi) * (y(k) - yi) / (yj - yi) + xi) inside(k) = .not. inside(k)
+         end if
+         j = i
+      end do
+      inside(k) = inside(k) .or. on(k)
+   end do
+end subroutine inpolygon_sub
+
+function inpolygon_v(x, y, xv, yv) result(inside)
+   real(dp), intent(in) :: x(:), y(:), xv(:), yv(:)
+   logical, allocatable :: inside(:), on(:)
+   call inpolygon_sub(x, y, xv, yv, inside, on)
+end function inpolygon_v
+
+function vectorize_str(f) result(s)
+   ! vectorize('x^2*y'): '.' before each *, / and ^ that lacks one
+   character(len=*), intent(in) :: f
+   character(len=:), allocatable :: s
+   integer :: i
+   s = ""
+   do i = 1, len(f)
+      if (index("*/^", f(i:i)) > 0) then
+         if (i == 1) then
+            s = s // "."
+         else if (f(i-1:i-1) /= ".") then
+            s = s // "."
+         end if
+      end if
+      s = s // f(i:i)
+   end do
+end function vectorize_str
+
+subroutine set_char_row(m, i, j1, j2, val)
+   ! m(i, j1:j2) = val for a character matrix, which grows as needed (padding
+   ! with NUL characters, as Octave does)
+   character(len=:), allocatable, intent(inout) :: m(:)
+   integer, intent(in) :: i, j1, j2
+   character(len=*), intent(in) :: val
+   character(len=:), allocatable :: t(:)
+   integer :: nr, nc, k
+   if (.not. allocated(m)) allocate(character(len=0) :: m(0))
+   nr = max(size(m), i)
+   nc = max(len(m), j2)
+   if (nr /= size(m) .or. nc /= len(m)) then
+      allocate(character(len=nc) :: t(nr))
+      do k = 1, nr
+         t(k) = repeat(achar(0), nc)
+         if (k <= size(m)) t(k)(1:len(m)) = m(k)
+      end do
+      call move_alloc(t, m)
+   end if
+   if (len(val) == 1) then
+      m(i)(j1:j2) = repeat(val, j2 - j1 + 1)
+   else
+      m(i)(j1:j2) = val
+   end if
+end subroutine set_char_row
+
+! element-wise operations where an operand may be a 1x1 matrix (Octave expands it)
+
+function ew_v(a, b, op) result(c)
+   ! a op b for vectors either of which may hold one value (a scalar assigned to a
+   ! vector variable): the one value is expanded, as Octave's scalar rule
+   real(dp), intent(in) :: a(:), b(:)
+   character, intent(in) :: op
+   real(dp), allocatable :: c(:)
+   real(dp), allocatable :: aa(:), bb(:)
+   if (size(a) == 1 .and. size(b) /= 1) then
+      allocate(aa(size(b)), source=a(1))
+      bb = b
+   else if (size(b) == 1 .and. size(a) /= 1) then
+      allocate(bb(size(a)), source=b(1))
+      aa = a
+   else
+      aa = a
+      bb = b
+   end if
+   select case (op)
+   case ("+")
+      c = aa + bb
+   case ("-")
+      c = aa - bb
+   case ("*")
+      c = aa * bb
+   case default
+      c = aa / bb
+   end select
+end function ew_v
+
+function ew_add(a, b) result(c)
+   real(dp), intent(in) :: a(:,:), b(:,:)
+   real(dp), allocatable :: c(:,:)
+   if (size(a) == 1 .and. size(b) /= 1) then
+      c = a(1, 1) + b
+   else if (size(b) == 1 .and. size(a) /= 1) then
+      c = a + b(1, 1)
+   else
+      c = a + b
+   end if
+end function ew_add
+
+function ew_sub(a, b) result(c)
+   real(dp), intent(in) :: a(:,:), b(:,:)
+   real(dp), allocatable :: c(:,:)
+   if (size(a) == 1 .and. size(b) /= 1) then
+      c = a(1, 1) - b
+   else if (size(b) == 1 .and. size(a) /= 1) then
+      c = a - b(1, 1)
+   else
+      c = a - b
+   end if
+end function ew_sub
+
+function ew_mul(a, b) result(c)
+   real(dp), intent(in) :: a(:,:), b(:,:)
+   real(dp), allocatable :: c(:,:)
+   if (size(a) == 1 .and. size(b) /= 1) then
+      c = a(1, 1) * b
+   else if (size(b) == 1 .and. size(a) /= 1) then
+      c = a * b(1, 1)
+   else
+      c = a * b
+   end if
+end function ew_mul
+
+function ew_div(a, b) result(c)
+   real(dp), intent(in) :: a(:,:), b(:,:)
+   real(dp), allocatable :: c(:,:)
+   if (size(a) == 1 .and. size(b) /= 1) then
+      c = a(1, 1) / b
+   else if (size(b) == 1 .and. size(a) /= 1) then
+      c = a / b(1, 1)
+   else
+      c = a / b
+   end if
+end function ew_div
+
+function num2str_mat(x) result(c)
+   ! num2str of a real matrix: Octave's format chosen from the data, one string
+   ! per row, blank columns at both edges removed
+   real(dp), intent(in) :: x(:,:)
+   character(len=:), allocatable :: c(:)
+   character(len=:), allocatable :: fmt, row
+   real(dp) :: big
+   integer :: ndgt, i, j, w, lo, hi
+   logical :: frac, invalid
+   big = 0.0_dp
+   frac = .false.
+   invalid = .false.
+   do j = 1, size(x, 2)
+      do i = 1, size(x, 1)
+         if (isnan_e(x(i, j)) .or. isinf_e(x(i, j))) then
+            invalid = .true.
+         else
+            big = max(big, abs(x(i, j)))
+            if (x(i, j) /= aint(x(i, j))) frac = .true.
+         end if
+      end do
+   end do
+   if (big > 0.0_dp) then
+      ndgt = floor(log10(big))
+   else
+      ndgt = 0
+   end if
+   if (ndgt > 15 .or. frac) then
+      ndgt = min(max(ndgt + 5, 5), 16)
+      fmt = "%" // itoa(int(ndgt + 7, int64)) // "." // itoa(int(ndgt, int64)) // "g"
+   else
+      ndgt = ndgt + 3
+      if (invalid) ndgt = max(ndgt, 5)
+      fmt = "%" // itoa(int(ndgt, int64)) // ".0f"
+   end if
+   w = 0
+   do i = 1, size(x, 1)
+      row = ""
+      do j = 1, size(x, 2)
+         row = row // sprintf(fmt, [oarg(x(i, j))])
+      end do
+      w = max(w, len(row))
+   end do
+   allocate(character(len=w) :: c(size(x, 1)))
+   do i = 1, size(x, 1)
+      row = ""
+      do j = 1, size(x, 2)
+         row = row // sprintf(fmt, [oarg(x(i, j))])
+      end do
+      c(i) = row
+   end do
+   ! remove blank columns at both edges
+   lo = w + 1
+   hi = 0
+   do i = 1, size(c)
+      do j = 1, w
+         if (c(i)(j:j) /= " ") then
+            lo = min(lo, j)
+            hi = max(hi, j)
+         end if
+      end do
+   end do
+   if (hi < lo) then
+      c = [character(len=0) :: ]
+   else
+      c = c(:)(lo:hi)
+   end if
+end function num2str_mat
+
+function toeplitz(c, r) result(a)
+   ! Toeplitz matrix with first column c and first row r (c(1) wins)
+   real(dp), intent(in) :: c(:), r(:)
+   real(dp), allocatable :: a(:,:)
+   integer :: i, j
+   allocate(a(size(c), size(r)))
+   do j = 1, size(r)
+      do i = 1, size(c)
+         if (i >= j) then
+            a(i, j) = c(i - j + 1)
+         else
+            a(i, j) = r(j - i + 1)
+         end if
+      end do
+   end do
+end function toeplitz
+
+function wilkinson(n) result(a)
+   ! Wilkinson's eigenvalue test matrix
+   integer, intent(in) :: n
+   real(dp), allocatable :: a(:,:)
+   integer :: i
+   allocate(a(n, n), source=0.0_dp)
+   do i = 1, n
+      a(i, i) = abs(0.5_dp * (n - 1) - (i - 1))
+      if (i < n) then
+         a(i, i + 1) = 1.0_dp
+         a(i + 1, i) = 1.0_dp
+      end if
+   end do
+end function wilkinson
+
+function rcond_m(a) result(rc)
+   ! reciprocal condition number in the 1-norm (0 for a singular matrix)
+   real(dp), intent(in) :: a(:,:)
+   real(dp) :: rc
+   real(dp), allocatable :: b(:,:)
+   real(dp) :: na, nb
+   if (size(a, 1) /= size(a, 2)) then
+      write(error_unit, '(a)') "error: rcond: A must be a square matrix"
+      error stop 1
+   end if
+   if (size(a) == 0) then
+      rc = huge(1.0_dp)
+      return
+   end if
+   na = maxval(sum(abs(a), dim=1))
+   if (na == 0.0_dp .or. det(a) == 0.0_dp) then
+      rc = 0.0_dp
+      return
+   end if
+   b = inv(a)
+   nb = maxval(sum(abs(b), dim=1))
+   rc = 1.0_dp / (na * nb)
+end function rcond_m
+
+function poly_v(r) result(p)
+   ! coefficients of the polynomial with roots r
+   real(dp), intent(in) :: r(:)
+   real(dp), allocatable :: p(:)
+   integer :: k
+   allocate(p(size(r) + 1), source=0.0_dp)
+   p(1) = 1.0_dp
+   do k = 1, size(r)
+      p(2:k+1) = p(2:k+1) - r(k) * p(1:k)
+   end do
+end function poly_v
+
+logical function is_true_1(b)
+   ! the condition of if/while on an array: not empty and all true
+   logical, intent(in) :: b(:)
+   is_true_1 = size(b) > 0 .and. all(b)
+end function is_true_1
+
+logical function is_true_2(b)
+   logical, intent(in) :: b(:,:)
+   is_true_2 = size(b) > 0 .and. all(b)
+end function is_true_2
+
+function delaunay2(x, y) result(t)
+   ! Delaunay triangulation of the points (x(i), y(i)) by Bowyer and Watson's
+   ! algorithm: one row of vertex indices per triangle (the triangles are not in
+   ! the order Octave's Qhull gives)
+   real(dp), intent(in) :: x(:), y(:)
+   real(dp), allocatable :: t(:,:)
+   real(dp), allocatable :: px(:), py(:)
+   integer, allocatable :: tri(:,:), edges(:,:)
+   logical, allocatable :: alive(:), bad(:)
+   real(dp) :: xmin, xmax, ymin, ymax, d, cx, cy
+   integer :: n, nt, i, k, e, ne, a, b, c, j, cnt, maxt
+   n = size(x)
+   if (size(y) /= n) then
+      write(error_unit, '(a)') "error: delaunay: X and Y must be the same size"
+      error stop 1
+   end if
+   if (n < 3) then
+      allocate(t(0, 3))
+      return
+   end if
+   xmin = minval(x); xmax = maxval(x); ymin = minval(y); ymax = maxval(y)
+   d = max(xmax - xmin, ymax - ymin, tiny(1.0_dp))
+   cx = 0.5_dp * (xmin + xmax); cy = 0.5_dp * (ymin + ymax)
+   allocate(px(n + 3), py(n + 3))
+   px(1:n) = x; py(1:n) = y
+   ! a triangle containing every point
+   px(n+1) = cx - 20.0_dp * d; py(n+1) = cy - 10.0_dp * d
+   px(n+2) = cx + 20.0_dp * d; py(n+2) = cy - 10.0_dp * d
+   px(n+3) = cx;               py(n+3) = cy + 20.0_dp * d
+   maxt = 2 * (n + 3) + 10
+   allocate(tri(3, maxt), alive(maxt), bad(maxt), edges(2, 3 * maxt))
+   alive = .false.
+   nt = 1
+   tri(:, 1) = [n + 1, n + 2, n + 3]
+   alive(1) = .true.
+   do i = 1, n
+      bad = .false.
+      do k = 1, nt
+         if (alive(k)) bad(k) = in_circle(tri(1, k), tri(2, k), tri(3, k), i)
+      end do
+      ! the edges of the cavity: edges of exactly one bad triangle
+      ne = 0
+      do k = 1, nt
+         if (.not. bad(k)) cycle
+         do e = 1, 3
+            a = tri(e, k)
+            b = tri(mod(e, 3) + 1, k)
+            cnt = 0
+            do j = 1, nt
+               if (j == k .or. .not. bad(j)) cycle
+               if (any(tri(:, j) == a) .and. any(tri(:, j) == b)) cnt = cnt + 1
+            end do
+            if (cnt == 0) then
+               ne = ne + 1
+               if (ne > size(edges, 2)) call grow_tri()
+               edges(:, ne) = [a, b]
+            end if
+         end do
+      end do
+      do k = 1, nt
+         if (bad(k)) alive(k) = .false.
+      end do
+      do e = 1, ne
+         ! reuse a free slot
+         c = 0
+         do k = 1, nt
+            if (.not. alive(k)) then
+               c = k
+               exit
+            end if
+         end do
+         if (c == 0) then
+            nt = nt + 1
+            if (nt > size(tri, 2)) call grow_tri()
+            c = nt
+         end if
+         tri(:, c) = [edges(1, e), edges(2, e), i]
+         alive(c) = .true.
+         bad(c) = .false.
+      end do
+   end do
+   cnt = 0
+   do k = 1, nt
+      if (alive(k) .and. all(tri(:, k) <= n)) cnt = cnt + 1
+   end do
+   allocate(t(cnt, 3))
+   cnt = 0
+   do k = 1, nt
+      if (alive(k) .and. all(tri(:, k) <= n)) then
+         cnt = cnt + 1
+         t(cnt, :) = real(tri(:, k), dp)
+      end if
+   end do
+contains
+   logical function in_circle(i1, i2, i3, ip)
+      ! is point ip strictly inside the circle through i1, i2, i3?
+      integer, intent(in) :: i1, i2, i3, ip
+      real(dp) :: adx, ady, bdx, bdy, cdx, cdy, det_, orient
+      adx = px(i1) - px(ip); ady = py(i1) - py(ip)
+      bdx = px(i2) - px(ip); bdy = py(i2) - py(ip)
+      cdx = px(i3) - px(ip); cdy = py(i3) - py(ip)
+      det_ = (adx * adx + ady * ady) * (bdx * cdy - cdx * bdy) &
+           - (bdx * bdx + bdy * bdy) * (adx * cdy - cdx * ady) &
+           + (cdx * cdx + cdy * cdy) * (adx * bdy - bdx * ady)
+      orient = (px(i2) - px(i1)) * (py(i3) - py(i1)) - (py(i2) - py(i1)) * (px(i3) - px(i1))
+      if (orient < 0.0_dp) det_ = -det_
+      in_circle = det_ > 0.0_dp
+   end function in_circle
+   subroutine grow_tri()
+      integer, allocatable :: t2(:,:), e2(:,:)
+      logical, allocatable :: a2(:), b2(:)
+      integer :: m
+      m = 2 * size(tri, 2)
+      allocate(t2(3, m), a2(m), b2(m), e2(2, 3 * m))
+      t2(:, 1:size(tri, 2)) = tri
+      a2 = .false.; b2 = .false.
+      a2(1:size(alive)) = alive
+      b2(1:size(bad)) = bad
+      e2(:, 1:size(edges, 2)) = edges
+      call move_alloc(t2, tri); call move_alloc(a2, alive)
+      call move_alloc(b2, bad); call move_alloc(e2, edges)
+   end subroutine grow_tri
+end function delaunay2
+
+function delaunayn_m(p) result(t)
+   ! delaunayn of points in the rows of p (two dimensions only)
+   real(dp), intent(in) :: p(:,:)
+   real(dp), allocatable :: t(:,:)
+   if (size(p, 2) /= 2) then
+      write(error_unit, '(a)') "error: delaunayn: only points in the plane are supported"
+      error stop 1
+   end if
+   t = delaunay2(p(:, 1), p(:, 2))
+end function delaunayn_m
+
+function dsearchn_m(x, xi) result(k)
+   ! index of the point (row of x) nearest to each row of xi
+   real(dp), intent(in) :: x(:,:), xi(:,:)
+   real(dp), allocatable :: k(:)
+   real(dp) :: best, d2
+   integer :: i, j
+   allocate(k(size(xi, 1)))
+   do i = 1, size(xi, 1)
+      best = huge(1.0_dp)
+      k(i) = 0.0_dp
+      do j = 1, size(x, 1)
+         d2 = sum((x(j, :) - xi(i, :))**2)
+         if (d2 < best) then
+            best = d2
+            k(i) = real(j, dp)
+         end if
+      end do
+   end do
+end function dsearchn_m
+
+function accum_sum(k, v, n) result(a)
+   ! accumarray(k, v): a(i) is the sum of the v(j) with k(j) = i; length max(k),
+   ! or n when n > 0; v of one element is used for every subscript
+   real(dp), intent(in) :: k(:), v(:)
+   integer, intent(in) :: n
+   real(dp), allocatable :: a(:)
+   integer :: j, m
+   if (size(v) /= 1 .and. size(v) /= size(k)) then
+      write(error_unit, '(a)') "error: accumarray: dimension mismatch"
+      error stop 1
+   end if
+   m = n
+   if (m <= 0) then
+      m = 0
+      if (size(k) > 0) m = nint(maxval(k))
+   end if
+   allocate(a(m), source=0.0_dp)
+   do j = 1, size(k)
+      if (k(j) < 1.0_dp .or. k(j) /= aint(k(j))) then
+         write(error_unit, '(a)') "error: accumarray: subscripts must be positive integers"
+         error stop 1
+      end if
+      if (nint(k(j)) > m) then
+         write(error_unit, '(a)') "error: accumarray: dimensions mismatch"
+         error stop 1
+      end if
+      if (size(v) == 1) then
+         a(nint(k(j))) = a(nint(k(j))) + v(1)
+      else
+         a(nint(k(j))) = a(nint(k(j))) + v(j)
+      end if
+   end do
+end function accum_sum
+
+subroutine ismember_rows(a, s, tf, loc)
+   ! [tf, loc] = ismember(a, s, 'rows'): loc is the first row of s equal to each row of a
+   real(dp), intent(in) :: a(:,:), s(:,:)
+   logical, allocatable, intent(out) :: tf(:)
+   real(dp), allocatable, intent(out) :: loc(:)
+   integer :: i, j
+   allocate(tf(size(a, 1)), source=.false.)
+   allocate(loc(size(a, 1)), source=0.0_dp)
+   if (size(a, 2) /= size(s, 2)) then
+      write(error_unit, '(a)') "error: ismember: number of columns in A and S must match"
+      error stop 1
+   end if
+   do i = 1, size(a, 1)
+      do j = 1, size(s, 1)
+         if (all(a(i, :) == s(j, :))) then
+            tf(i) = .true.
+            loc(i) = real(j, dp)
+            exit
+         end if
+      end do
+   end do
+end subroutine ismember_rows
+
+subroutine gradient2(z, hx, hy, gx, gy)
+   ! [gx, gy] = gradient(z, hx, hy): centred differences inside, one-sided at the edges
+   real(dp), intent(in) :: z(:,:), hx, hy
+   real(dp), allocatable, intent(out) :: gx(:,:), gy(:,:)
+   integer :: m, n
+   m = size(z, 1)
+   n = size(z, 2)
+   allocate(gx(m, n), gy(m, n))
+   gx = 0.0_dp
+   gy = 0.0_dp
+   if (n > 1) then
+      gx(:, 1) = (z(:, 2) - z(:, 1)) / hx
+      gx(:, n) = (z(:, n) - z(:, n-1)) / hx
+      if (n > 2) gx(:, 2:n-1) = (z(:, 3:n) - z(:, 1:n-2)) / (2.0_dp * hx)
+   end if
+   if (m > 1) then
+      gy(1, :) = (z(2, :) - z(1, :)) / hy
+      gy(m, :) = (z(m, :) - z(m-1, :)) / hy
+      if (m > 2) gy(2:m-1, :) = (z(3:m, :) - z(1:m-2, :)) / (2.0_dp * hy)
+   end if
+end subroutine gradient2
+
+real(dp) function norm_p(x, p)
+   ! norm(x, p) with p known at run time: the vector p-norm for a row or a column,
+   ! otherwise the matrix 1-, 2- or Inf-norm
+   real(dp), intent(in) :: x(:,:), p
+   if (size(x, 1) == 1 .or. size(x, 2) == 1) then
+      if (p > huge(1.0_dp)) then
+         norm_p = maxval(abs(x))
+      else if (p == 2.0_dp) then
+         norm_p = norm_oct(reshape(x, [size(x)]))
+      else
+         norm_p = sum(abs(x)**p)**(1.0_dp / p)
+      end if
+   else if (p == 1.0_dp) then
+      norm_p = maxval(sum(abs(x), 1))
+   else if (p == 2.0_dp) then
+      norm_p = norm_mat(x)
+   else if (p > huge(1.0_dp)) then
+      norm_p = maxval(sum(abs(x), 2))
+   else
+      write(error_unit, '(a)') "error: norm: only P = 1, 2 or Inf is supported for a matrix"
+      error stop 1
+   end if
+end function norm_p
+
+real(dp) function norm_s(x, p)
+   ! norm(x, p) with p a string known at run time: 'inf', '-inf' or 'fro'
+   real(dp), intent(in) :: x(:,:)
+   character(len=*), intent(in) :: p
+   select case (lower(p))
+   case ("inf")
+      norm_s = norm_p(x, inf)
+   case ("fro")
+      norm_s = norm_oct(reshape(x, [size(x)]))
+   case ("-inf")
+      if (size(x, 1) == 1 .or. size(x, 2) == 1) then
+         norm_s = minval(abs(x))
+      else
+         write(error_unit, '(a)') "error: norm: unrecognized option: -inf"
+         error stop 1
+      end if
+   case default
+      write(error_unit, '(a)') "error: norm: unrecognized option: " // p
+      error stop 1
+   end select
+end function norm_s
+
+subroutine log2_sub(x, f, e)
+   ! [f, e] = log2(x): x = f * 2^e, 0.5 <= |f| < 1 (f = e = 0 for x = 0)
+   real(dp), intent(in) :: x
+   real(dp), intent(out) :: f, e
+   if (x == 0.0_dp .or. isnan_e(x) .or. isinf_e(x)) then
+      f = x
+      e = 0.0_dp
+      return
+   end if
+   e = real(exponent(x), dp)
+   f = fraction(x)
+end subroutine log2_sub
+
+function imread_stub(filename) result(a)
+   ! imread: image files are not read; a missing file fails with Octave's message
+   character(len=*), intent(in) :: filename
+   real(dp), allocatable :: a(:,:)
+   logical :: there
+   inquire(file=filename, exist=there)
+   if (.not. there) then
+      call error_stop("imread: unable to find file '" // filename // "'")
+   end if
+   call error_stop("imread: reading image files is not supported")
+   allocate(a(0, 0))
+end function imread_stub
+
+function input_str(prompt) result(line)
+   ! input(prompt, 's'): a line from standard input
+   character(len=*), intent(in) :: prompt
+   character(len=:), allocatable :: line
+   character(len=4096) :: buf
+   integer :: ios
+   write(output_unit, '(a)', advance='no') prompt
+   flush(output_unit)
+   read(*, '(a)', iostat=ios) buf
+   if (ios /= 0) call error_stop("input: reading user-input failed!")
+   line = trim(buf)
+end function input_str
+
+real(dp) function input_num(prompt)
+   ! input(prompt): a number read from standard input
+   character(len=*), intent(in) :: prompt
+   character(len=:), allocatable :: line
+   integer :: ios
+   line = input_str(prompt)
+   read(line, *, iostat=ios) input_num
+   if (ios /= 0) call error_stop("input: the value entered is not a number")
+end function input_num
+
+function convhull2(x, y) result(k)
+   ! indices of the convex hull of the points (x, y), counterclockwise and closed
+   ! (Andrew's monotone chain; collinear points are left out, as by Octave; the
+   ! starting point need not be Octave's)
+   real(dp), intent(in) :: x(:), y(:)
+   real(dp), allocatable :: k(:)
+   integer, allocatable :: idx(:), h(:)
+   integer :: n, i, m, lo, t
+   n = size(x)
+   allocate(idx(n), h(2 * n + 1))
+   idx = [(i, i = 1, n)]
+   ! sort by x, then y (insertion sort keeps it simple)
+   do i = 2, n
+      t = idx(i)
+      m = i - 1
+      do while (m >= 1)
+         if (x(idx(m)) < x(t) .or. (x(idx(m)) == x(t) .and. y(idx(m)) <= y(t))) exit
+         idx(m + 1) = idx(m)
+         m = m - 1
+      end do
+      idx(m + 1) = t
+   end do
+   m = 0
+   do i = 1, n                       ! lower hull
+      do while (m >= 2)
+         if (cross3(h(m - 1), h(m), idx(i)) > 0.0_dp) exit
+         m = m - 1
+      end do
+      m = m + 1
+      h(m) = idx(i)
+   end do
+   lo = m + 1
+   do i = n - 1, 1, -1               ! upper hull
+      do while (m >= lo)
+         if (cross3(h(m - 1), h(m), idx(i)) > 0.0_dp) exit
+         m = m - 1
+      end do
+      m = m + 1
+      h(m) = idx(i)
+   end do
+   k = real(h(1:m), dp)              ! the last point repeats the first
+contains
+   real(dp) function cross3(a, b, c)
+      integer, intent(in) :: a, b, c
+      cross3 = (x(b) - x(a)) * (y(c) - y(a)) - (y(b) - y(a)) * (x(c) - x(a))
+   end function cross3
+end function convhull2
+
+function expm_m(a) result(e)
+   ! matrix exponential as Octave's expm: trace reduction, scaling and squaring
+   ! with the degree-8 Pade approximant
+   real(dp), intent(in) :: a(:,:)
+   real(dp), allocatable :: e(:,:)
+   real(dp), parameter :: c(8) = [5.0000000000000000e-1_dp, 1.1666666666666667e-1_dp, &
+      1.6666666666666667e-2_dp, 1.6025641025641026e-3_dp, 1.0683760683760684e-4_dp, &
+      4.8562548562548563e-6_dp, 1.3875013875013875e-7_dp, 1.9270852604185938e-9_dp]
+   real(dp), allocatable :: x(:,:), id(:,:), x2(:,:), xp(:,:), p(:,:), q(:,:)
+   real(dp) :: tr, nrm
+   integer :: n, i, s, k
+   n = size(a, 1)
+   if (n /= size(a, 2)) then
+      write(error_unit, '(a)') "error: expm: A must be a square matrix"
+      error stop 1
+   end if
+   if (n == 0) then
+      allocate(e(0, 0))
+      return
+   end if
+   allocate(id(n, n), source=0.0_dp)
+   do i = 1, n
+      id(i, i) = 1.0_dp
+   end do
+   tr = 0.0_dp
+   do i = 1, n
+      tr = tr + a(i, i)
+   end do
+   tr = tr / n
+   x = a - tr * id
+   nrm = maxval(sum(abs(x), 1))
+   s = 0
+   if (nrm > 0.0_dp) s = max(0, exponent(nrm) + 1)
+   x = x / 2.0_dp**s
+   ! Pade approximant: p = sum c_k x^k (even terms + odd terms), q with odd signs flipped
+   x2 = id
+   p = id
+   q = id
+   do k = 1, 8
+      x2 = matmul(x, x2)
+      p = p + c(k) * x2
+      if (mod(k, 2) == 1) then
+         q = q - c(k) * x2
+      else
+         q = q + c(k) * x2
+      end if
+   end do
+   xp = solve_m(q, p)
+   do k = 1, s
+      xp = matmul(xp, xp)
+   end do
+   e = exp(tr) * xp
+contains
+   function solve_m(aa, bb) result(r)
+      real(dp), intent(in) :: aa(:,:), bb(:,:)
+      real(dp), allocatable :: r(:,:)
+      integer :: j
+      allocate(r(size(bb, 1), size(bb, 2)))
+      do j = 1, size(bb, 2)
+         r(:, j) = solve(aa, bb(:, j))
+      end do
+   end function solve_m
+end function expm_m
+
+subroutine fread_sub(fid, n, v, count)
+   ! [v, count] = fread(fid, n): the next n bytes (all that remain for n < 0) as numbers
+   integer, intent(in) :: fid, n
+   real(dp), allocatable, intent(out) :: v(:)
+   real(dp), intent(out) :: count
+   integer :: m, i
+   if (.not. valid_fid(fid)) call error_stop("fread: invalid stream number = " // itoa(int(fid, int64)))
+   associate (f => files(fid - 2))
+      m = len(f%buf) - f%pos + 1
+      if (n >= 0) m = min(m, n)
+      m = max(m, 0)
+      allocate(v(m))
+      do i = 1, m
+         v(i) = real(iachar(f%buf(f%pos + i - 1:f%pos + i - 1)), dp)
+      end do
+      f%pos = f%pos + m
+   end associate
+   count = m
+end subroutine fread_sub
+
+elemental real(dp) function ipow(x, n)
+   ! x^n for an integer n known at run time: repeated products for n >= 0 (as
+   ! x**n), pow() for n < 0 (as Octave)
+   real(dp), intent(in) :: x
+   integer, intent(in) :: n
+   if (n < 0) then
+      ipow = x**real(n, dp)
+   else
+      ipow = x**n
+   end if
+end function ipow
+
+real(dp) function blas_dot(x, y)
+   ! x . y summed in the order of OpenBLAS's ddot kernel (which Octave uses for a
+   ! row times a column): 16 lanes with fused multiply-adds over whole blocks of
+   ! 16, the lanes combined pairwise, then the remaining terms in order
+   real(dp), intent(in) :: x(:), y(:)
+   real(dp) :: acc(4, 4), f(2, 4), p(2), q(2), r(2)
+   integer :: n, n1, i, g, k, j
+   n = min(size(x), size(y))
+   n1 = n - mod(n, 16)
+   acc = 0.0_dp
+   do i = 1, n1, 16
+      do g = 1, 4
+         do k = 1, 4
+            j = i + 4 * (g - 1) + k - 1
+            acc(k, g) = fma_dd(x(j), y(j), acc(k, g))
+         end do
+      end do
+   end do
+   do g = 1, 4
+      f(1, g) = acc(1, g) + acc(3, g)
+      f(2, g) = acc(2, g) + acc(4, g)
+   end do
+   p = f(:, 1) + f(:, 2)
+   q = f(:, 3) + f(:, 4)
+   r = p + q
+   blas_dot = r(1) + r(2)
+   do i = n1 + 1, n
+      blas_dot = blas_dot + x(i) * y(i)
+   end do
+end function blas_dot
+
+real(dp) function fma_dd(a, b, c)
+   ! a*b + c rounded once: the product split exactly (Dekker), the sum with its
+   ! error (Knuth), the errors added last
+   real(dp), intent(in) :: a, b, c
+   real(dp), parameter :: split = 134217729.0_dp     ! 2**27 + 1
+   real(dp) :: p, e, ah, al, bh, bl, t, s, z, err
+   p = a * b
+   t = split * a
+   ah = t - (t - a)
+   al = a - ah
+   t = split * b
+   bh = t - (t - b)
+   bl = b - bh
+   e = ((ah * bh - p) + ah * bl + al * bh) + al * bl
+   s = p + c
+   z = s - p
+   err = (p - (s - z)) + (c - z)
+   fma_dd = s + (err + e)
+end function fma_dd
+
+function setdiff_rows(a, b) result(c)
+   ! setdiff(A, B, 'rows'): the rows of A not in B, sorted and distinct
+   real(dp), intent(in) :: a(:,:), b(:,:)
+   real(dp), allocatable :: c(:,:), keep(:,:), i(:), j(:)
+   logical, allocatable :: ok(:)
+   integer :: r, q, m
+   allocate(ok(size(a, 1)), source=.true.)
+   do r = 1, size(a, 1)
+      do q = 1, size(b, 1)
+         if (size(b, 2) == size(a, 2)) then
+            if (all(a(r, :) == b(q, :))) then
+               ok(r) = .false.
+               exit
+            end if
+         end if
+      end do
+   end do
+   m = count(ok)
+   allocate(keep(m, size(a, 2)))
+   q = 0
+   do r = 1, size(a, 1)
+      if (ok(r)) then
+         q = q + 1
+         keep(q, :) = a(r, :)
+      end if
+   end do
+   call unique_rows_sub(keep, c, i, j)
+end function setdiff_rows
+
+function gemv_n(a, x) result(y)
+   ! a * x summed as OpenBLAS's dgemv ("N"), which Octave uses: rows in groups of
+   ! four take the columns four at a time (two fused multiply-add pairs), then the
+   ! leftover columns; the last rows (m mod 4) are summed in order
+   real(dp), intent(in) :: a(:,:), x(:)
+   real(dp), allocatable :: y(:)
+   integer :: m, n, m1, i, j, nb, r
+   real(dp) :: yb, p, q, t
+   m = size(a, 1)
+   n = size(a, 2)
+   allocate(y(m))
+   m1 = m - mod(m, 4)
+   nb = n / 4
+   r = mod(n, 4)
+   do i = 1, m1
+      yb = 0.0_dp
+      do j = 1, 4 * nb, 4
+         p = fma_dd(a(i, j + 2), x(j + 2), a(i, j) * x(j))
+         q = fma_dd(a(i, j + 3), x(j + 3), a(i, j + 1) * x(j + 1))
+         yb = yb + (p + q)
+      end do
+      j = 4 * nb + 1
+      if (r >= 2) then
+         yb = yb + (a(i, j) * x(j) + a(i, j + 1) * x(j + 1))
+         j = j + 2
+      end if
+      if (mod(r, 2) == 1) yb = yb + a(i, j) * x(j)
+      y(i) = yb
+   end do
+   do i = m1 + 1, m
+      t = 0.0_dp
+      do j = 1, n
+         t = t + a(i, j) * x(j)
+      end do
+      y(i) = t
+   end do
+end function gemv_n
+
+function gemv_t(a, x) result(y)
+   ! a' * x summed as OpenBLAS's dgemv ("T"), which Octave uses for x' * a and
+   ! a' * x: rows in groups of four in lanes (with fused multiply-adds for whole
+   ! groups of four columns), the last rows (m mod 4) added as one expression
+   real(dp), intent(in) :: a(:,:), x(:)
+   real(dp), allocatable :: y(:)
+   integer :: m, n, m1, i, j, k, n4, r
+   real(dp) :: acc(4), e
+   m = size(a, 1)
+   n = size(a, 2)
+   allocate(y(n))
+   m1 = m - mod(m, 4)
+   r = mod(n, 4)
+   n4 = n - r
+   do j = 1, n
+      acc = 0.0_dp
+      if (j <= n4) then
+         do i = 1, m1, 4
+            do k = 0, 3
+               acc(k + 1) = fma_dd(a(i + k, j), x(i + k), acc(k + 1))
+            end do
+         end do
+         y(j) = (acc(1) + acc(3)) + (acc(2) + acc(4))
+      else if (r >= 2 .and. j <= n4 + 2) then
+         do i = 1, m1, 2
+            acc(1) = acc(1) + a(i, j) * x(i)
+            acc(2) = acc(2) + a(i + 1, j) * x(i + 1)
+         end do
+         y(j) = acc(1) + acc(2)
+      else
+         do i = 1, m1, 4
+            do k = 0, 3
+               acc(k + 1) = acc(k + 1) + a(i + k, j) * x(i + k)
+            end do
+         end do
+         y(j) = (acc(1) + acc(3)) + (acc(2) + acc(4))
+      end if
+      if (m1 < m) then
+         e = a(m1 + 1, j) * x(m1 + 1)
+         do i = m1 + 2, m
+            e = e + a(i, j) * x(i)
+         end do
+         y(j) = y(j) + e
+      end if
+   end do
+end function gemv_t
+
+function gemm_o(a, b) result(c)
+   ! a * b with each element accumulated over k by fused multiply-adds, in order,
+   ! as OpenBLAS's dgemm kernel does (Octave's results agree except, sometimes, in
+   ! a last single column); large products use matmul
+   real(dp), intent(in) :: a(:,:), b(:,:)
+   real(dp), allocatable :: c(:,:)
+   integer :: i, j, p
+   real(dp) :: s
+   if (size(a, 2) /= size(b, 1)) then
+      write(error_unit, '(a)') "error: operator *: nonconformant arguments"
+      error stop 1
+   end if
+   if (real(size(a, 1), dp) * size(b, 2) * size(a, 2) > 2.0e7_dp) then
+      c = matmul(a, b)
+      return
+   end if
+   allocate(c(size(a, 1), size(b, 2)))
+   do j = 1, size(b, 2)
+      do i = 1, size(a, 1)
+         s = 0.0_dp
+         do p = 1, size(a, 2)
+            s = fma_dd(a(i, p), b(p, j), s)
+         end do
+         c(i, j) = s
+      end do
+   end do
+end function gemm_o
+
+function perms_m(v) result(p)
+   ! all permutations of v, one per row, in Octave's order (reverse lexicographic
+   ! order of the positions)
+   real(dp), intent(in) :: v(:)
+   real(dp), allocatable :: p(:,:), sv(:)
+   integer, allocatable :: idx(:)
+   integer :: n, r, nr, i, j, k, t
+   n = size(v)
+   nr = 1
+   do i = 2, n
+      nr = nr * i
+   end do
+   allocate(p(nr, n))
+   idx = [(n - i + 1, i = 1, n)]          ! n, n-1, ..., 1: the first in reverse order
+   sv = sort(v)                           ! the order is that of the values
+   do r = 1, nr
+      p(r, :) = sv(idx)
+      ! previous permutation in lexicographic order
+      i = n - 1
+      do while (i >= 1)
+         if (idx(i) > idx(i + 1)) exit
+         i = i - 1
+      end do
+      if (i < 1) exit
+      j = n
+      do while (idx(j) >= idx(i))
+         j = j - 1
+      end do
+      t = idx(i); idx(i) = idx(j); idx(j) = t
+      k = n
+      j = i + 1
+      do while (j < k)
+         t = idx(j); idx(j) = idx(k); idx(k) = t
+         j = j + 1
+         k = k - 1
+      end do
+   end do
+end function perms_m
+
+function peaks_m(n) result(z)
+   ! Octave's peaks(n) on [-3, 3] x [-3, 3]
+   integer, intent(in) :: n
+   real(dp), allocatable :: z(:,:)
+   real(dp), allocatable :: t(:)
+   real(dp) :: x, y
+   integer :: i, j
+   t = linspace(-3.0_dp, 3.0_dp, n)
+   allocate(z(n, n))
+   do j = 1, n
+      do i = 1, n
+         x = t(j)
+         y = t(i)
+         z(i, j) = 3 * (1 - x)**2 * exp(-x**2 - (y + 1)**2) &
+                 - 10 * (x / 5 - x**3 - y**5) * exp(-x**2 - y**2) &
+                 - 1.0_dp / 3 * exp(-(x + 1)**2 - y**2)
+      end do
+   end do
+end function peaks_m
+
+function nargchk_s(lo, hi, n) result(msg)
+   ! nargchk: an empty message when lo <= n <= hi
+   real(dp), intent(in) :: lo, hi, n
+   character(len=:), allocatable :: msg
+   msg = ""
+   if (n < lo) msg = "not enough input arguments"
+   if (n > hi) msg = "too many input arguments"
+end function nargchk_s
+
+real(dp) function etime_v(t1, t0)
+   ! seconds from clock vector t0 to t1 ([year month day hour minute seconds])
+   real(dp), intent(in) :: t1(:), t0(:)
+   etime_v = (day_number(t1) - day_number(t0)) * 86400.0_dp &
+      + (t1(4) - t0(4)) * 3600.0_dp + (t1(5) - t0(5)) * 60.0_dp + (t1(6) - t0(6))
+contains
+   real(dp) function day_number(t)
+      real(dp), intent(in) :: t(:)
+      integer :: y, m, d
+      y = nint(t(1)); m = nint(t(2)); d = nint(t(3))
+      if (m <= 2) then
+         y = y - 1
+         m = m + 12
+      end if
+      day_number = 365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d
+   end function day_number
+end function etime_v
+
+real(dp) function norm_oct(v)
+   ! the 2-norm as Octave accumulates it: a running scale and a sum of squares
+   ! of the values divided by it
+   real(dp), intent(in) :: v(:)
+   real(dp) :: scl, sm, t
+   integer :: i
+   scl = 0.0_dp
+   sm = 1.0_dp
+   do i = 1, size(v)
+      t = abs(v(i))
+      if (scl == t) then
+         sm = sm + 1.0_dp
+      else if (scl < t) then
+         sm = sm * (scl / t)**2
+         sm = sm + 1.0_dp
+         scl = t
+      else if (t /= 0.0_dp) then
+         sm = sm + (t / scl)**2
+      end if
+   end do
+   norm_oct = scl * sqrt(sm)
+end function norm_oct
+
+function bwlabel2(a, conn) result(lab)
+   ! connected components of the nonzero entries (conn 4 or 8; 0 means 8),
+   ! numbered in the column-major order of their first entries
+   real(dp), intent(in) :: a(:,:)
+   integer, intent(in) :: conn
+   real(dp), allocatable :: lab(:,:)
+   real(dp), allocatable :: a3(:,:,:), l3(:,:,:)
+   integer :: c
+   c = conn
+   if (c == 0) c = 8
+   a3 = reshape(a, [size(a, 1), size(a, 2), 1])
+   l3 = bwlabel3(a3, merge(6, 26, c == 4))
+   lab = l3(:, :, 1)
+end function bwlabel2
+
+function bwlabel3(a, conn) result(lab)
+   ! connected components of the nonzero entries of a 3-D array (conn 6, 18 or
+   ! 26; 0 means 26), numbered in column-major order of their first entries
+   real(dp), intent(in) :: a(:,:,:)
+   integer, intent(in) :: conn
+   real(dp), allocatable :: lab(:,:,:)
+   integer, allocatable :: qi(:), qj(:), qk(:)
+   integer :: n1, n2, n3, i, j, k, c, next, head, tail, di, dj, dk, ii, jj, kk, ci, cj, ck, nz
+   c = conn
+   if (c == 0) c = 26
+   n1 = size(a, 1); n2 = size(a, 2); n3 = size(a, 3)
+   allocate(lab(n1, n2, n3), source=0.0_dp)
+   allocate(qi(n1 * n2 * n3), qj(n1 * n2 * n3), qk(n1 * n2 * n3))
+   next = 0
+   do k = 1, n3
+      do j = 1, n2
+         do i = 1, n1
+            if (a(i, j, k) == 0.0_dp .or. lab(i, j, k) /= 0.0_dp) cycle
+            next = next + 1
+            lab(i, j, k) = next
+            head = 1; tail = 1
+            qi(1) = i; qj(1) = j; qk(1) = k
+            do while (head <= tail)
+               ci = qi(head); cj = qj(head); ck = qk(head)
+               head = head + 1
+               do dk = -1, 1
+                  do dj = -1, 1
+                     do di = -1, 1
+                        nz = abs(di) + abs(dj) + abs(dk)
+                        if (nz == 0) cycle
+                        if (c == 6 .and. nz > 1) cycle
+                        if (c == 18 .and. nz > 2) cycle
+                        ii = ci + di; jj = cj + dj; kk = ck + dk
+                        if (ii < 1 .or. ii > n1 .or. jj < 1 .or. jj > n2 .or. kk < 1 .or. kk > n3) cycle
+                        if (a(ii, jj, kk) == 0.0_dp .or. lab(ii, jj, kk) /= 0.0_dp) cycle
+                        lab(ii, jj, kk) = next
+                        tail = tail + 1
+                        qi(tail) = ii; qj(tail) = jj; qk(tail) = kk
+                     end do
+                  end do
+               end do
+            end do
+         end do
+      end do
+   end do
+end function bwlabel3
+
+subroutine addpath_warn(dir, fname, line, col)
+   ! addpath(dir): Octave's warning when the directory does not exist
+   character(len=*), intent(in) :: dir, fname
+   integer, intent(in) :: line, col
+   logical :: there
+   inquire(file=dir, exist=there)
+   if (there) return
+   flush(output_unit)
+   write(error_unit, '(a)') "warning: addpath: " // dir // ": No such file or directory"
+   write(error_unit, '(a)') "warning: called from"
+   write(error_unit, '(a)') "    " // fname // " at line " // i2s(line) // " column " // i2s(col)
+   write(error_unit, '(a)') ""
+   flush(error_unit)
+end subroutine addpath_warn
+
+subroutine save_text_begin(name)
+   ! save FILE VAR...: a new file in Octave's text format
+   character(len=*), intent(in) :: name
+   integer :: u
+   open(newunit=u, file=name, status="replace", action="write")
+   write(u, '(a)') "# Created by Octave 6.2.0"
+   close(u)
+end subroutine save_text_begin
+
+subroutine save_text_mat(name, var, a, scalar)
+   character(len=*), intent(in) :: name, var
+   real(dp), intent(in) :: a(:,:)
+   logical, intent(in) :: scalar
+   integer :: u, i, j
+   character(len=:), allocatable :: line
+   open(newunit=u, file=name, position="append", action="write")
+   write(u, '(a)') "# name: " // var
+   if (scalar) then
+      write(u, '(a)') "# type: scalar"
+      write(u, '(a)') trim(sprintf("%.17g", [oarg(a(1, 1))]))
+   else
+      write(u, '(a)') "# type: matrix"
+      write(u, '(a)') "# rows: " // i2s(size(a, 1))
+      write(u, '(a)') "# columns: " // i2s(size(a, 2))
+      do i = 1, size(a, 1)
+         line = ""
+         do j = 1, size(a, 2)
+            line = line // " " // trim(sprintf("%.17g", [oarg(a(i, j))]))
+         end do
+         write(u, '(a)') line
+      end do
+   end if
+   write(u, '(a)') ""
+   write(u, '(a)') ""
+   close(u)
+end subroutine save_text_mat
+
+subroutine save_text_str(name, var, s)
+   character(len=*), intent(in) :: name, var, s
+   integer :: u
+   open(newunit=u, file=name, position="append", action="write")
+   write(u, '(a)') "# name: " // var
+   write(u, '(a)') "# type: string"
+   write(u, '(a)') "# elements: 1"
+   write(u, '(a)') "# length: " // i2s(len(s))
+   write(u, '(a)') s
+   write(u, '(a)') ""
+   write(u, '(a)') ""
+   close(u)
+end subroutine save_text_str
 
 end module octave_rt

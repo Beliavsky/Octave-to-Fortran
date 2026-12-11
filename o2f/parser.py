@@ -16,11 +16,15 @@ END_WORDS = {"end", "endif", "endwhile", "endfor", "endparfor", "endfunction", "
 COMPARISON = {"==", "~=", "!=", "<", "<=", ">", ">="}
 
 
+_ANON_IDS = 0
+
+
 class Parser:
     def __init__(self, tokens: list[Token]):
         self.toks = tokens
         self.pos = 0
         self.index_depth = 0      # >0 while parsing index arguments ('end' allowed)
+        self.end_ok = 0           # >0 inside index arguments, also within [...] there
         self.matrix_depth = 0
         self.anon_counter = 0
 
@@ -61,11 +65,19 @@ class Parser:
         functions: dict = {}
         self.skip_newlines()
         while self.tok.kind != "EOF":
+            if self.is_kw("end", "endfunction") and functions:
+                # the end of a function whose nested functions came before it
+                self.advance()
+                self.skip_newlines()
+                continue
             if self.is_kw("function"):
                 f = self.parse_function()
                 functions[f.name] = f
             else:
+                start = self.pos
                 body.extend(self.parse_statement_list(stop_at_function=True))
+                if self.pos == start:
+                    self.error(f"unexpected {self.tok.value!r}")
             self.skip_newlines()
         return A.Program(body=body, functions=functions)
 
@@ -166,7 +178,7 @@ class Parser:
         if t.kind == "CMD":
             self.advance()
             self.stmt_terminator()
-            return A.Command(words=t.value.split(), line=line)
+            return A.Command(words=t.value.split("\0"), line=line)
         if t.kind == "KW":
             kw = t.value
             if kw == "if":
@@ -477,6 +489,7 @@ class Parser:
     def parse_args(self, close: str) -> list:
         args = []
         self.index_depth += 1
+        self.end_ok += 1
         saved_matrix = self.matrix_depth
         self.matrix_depth = 0
         try:
@@ -488,12 +501,21 @@ class Parser:
                     self.advance()
                     args.append(A.Colon(line=self.tok.line))
                     continue
+                if self.tok.kind == "ID" and self.peek().kind == "OP" and self.peek().value == "=" \
+                        and close == ")":
+                    # name=value (Octave 7 keyword syntax): the same as 'name', value
+                    t = self.advance()
+                    self.advance()
+                    args.append(A.Str(value=t.value, line=t.line))
+                    args.append(self.parse_expr())
+                    continue
                 args.append(self.parse_expr())
                 if not self.is_op(",", close):
                     self.error(f"expected ',' or '{close}' in argument list, found {self.tok.value!r}")
             self.advance()
         finally:
             self.index_depth -= 1
+            self.end_ok -= 1
             self.matrix_depth = saved_matrix
         return args
 
@@ -508,7 +530,7 @@ class Parser:
         if t.kind == "ID":
             self.advance()
             return A.Id(name=t.value, line=t.line)
-        if t.kind == "KW" and t.value == "end" and self.index_depth:
+        if t.kind == "KW" and t.value == "end" and (self.index_depth or self.end_ok):
             self.advance()
             return A.End(line=t.line)
         if t.kind == "OP":
@@ -538,12 +560,14 @@ class Parser:
                         else:
                             self.error("bad anonymous function parameter list")
                     self.advance()
-                    saved_i, saved_m = self.index_depth, self.matrix_depth
-                    self.index_depth = self.matrix_depth = 0
+                    saved_i, saved_m, saved_e = self.index_depth, self.matrix_depth, self.end_ok
+                    self.index_depth = self.matrix_depth = self.end_ok = 0
                     body = self.parse_expr()
-                    self.index_depth, self.matrix_depth = saved_i, saved_m
-                    self.anon_counter += 1
-                    return A.AnonFunc(params=params, body=body, line=t.line, uid=self.anon_counter)
+                    self.index_depth, self.matrix_depth, self.end_ok = saved_i, saved_m, saved_e
+                    # ids are unique across all parsed files (function files are parsed apart)
+                    global _ANON_IDS
+                    _ANON_IDS += 1
+                    return A.AnonFunc(params=params, body=body, line=t.line, uid=_ANON_IDS)
                 name = self.expect_id()
                 return A.FuncHandle(name=name, line=t.line)
             if t.value == ":" and self.index_depth:

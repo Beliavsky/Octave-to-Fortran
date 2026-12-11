@@ -39,7 +39,7 @@ COMMAND_WORDS = {
 }
 
 OPERATORS = [
-    "...", ".^'", "==", "~=", "!=", "<=", ">=", "&&", "||", ".*", "./", ".\\",
+    "...", ".^'", ".**", "**", "==", "~=", "!=", "<=", ">=", "&&", "||", ".*", "./", ".\\",
     ".^", ".'", "++", "--", "+=", "-=", "*=", "/=", "^=",
     "+", "-", "*", "/", "\\", "^", "<", ">", "=", "&", "|", "!", "~",
     "(", ")", "[", "]", "{", "}", ",", ";", ":", ".", "@",
@@ -112,6 +112,58 @@ def _ends_operand(tok: Token | None) -> bool:
     return tok.kind == "OP" and tok.value in (")", "]", "}", "'", ".'")
 
 
+def _command_args(src: str, k: int):
+    """Arguments of command syntax from src[k:]: words separated by blanks, up to a
+    newline, ';', ',' or comment outside quotes; quoted words lose their quotes."""
+    n = len(src)
+    e = k
+    args, cur, quote, depth = [], "", None, 0
+    while e < n:
+        ch = src[e]
+        if quote:
+            if ch == quote:
+                if e + 1 < n and src[e + 1] == quote:
+                    cur += ch
+                    e += 2
+                    continue
+                quote = None
+            else:
+                cur += ch
+            e += 1
+            continue
+        if ch == "\n" or ch in ";,%#" and depth == 0:
+            break
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}" and depth > 0:
+            depth -= 1
+        if ch in "'\"" and not cur:
+            quote = ch
+        elif ch in " \t":
+            if cur:
+                args.append(cur)
+            cur = ""
+        else:
+            cur += ch
+        e += 1
+    if cur:
+        args.append(cur)
+    return e, args
+
+
+def _variable_names(src: str) -> set:
+    """Names assigned or declared in the source: these never start a command."""
+    names = set(re.findall(r"\b([A-Za-z]\w*)\s*(?:\([^()=]*\)|\{[^{}=]*\})?\s*=(?!=)", src))
+    for m in re.finditer(r"\[([^\]\n]*)\]\s*=(?!=)", src):
+        names.update(re.findall(r"[A-Za-z]\w*", m.group(1)))
+    for m in re.finditer(r"^\s*function\b([^\n]*)", src, re.M):
+        names.update(re.findall(r"[A-Za-z]\w*", m.group(1)))
+    for m in re.finditer(r"^\s*(?:global|persistent)\b([^\n;]*)", src, re.M):
+        names.update(re.findall(r"[A-Za-z]\w*", m.group(1)))
+    names.update(re.findall(r"\bfor\s+\(?\s*([A-Za-z]\w*)\s*=", src))
+    return names
+
+
 def tokenize(src: str) -> list[Token]:
     src = _strip_block_comments(src.replace("\r\n", "\n").replace("\r", "\n"))
     toks: list[Token] = []
@@ -121,6 +173,7 @@ def tokenize(src: str) -> list[Token]:
     line = 1
     at_stmt_start = True
     _space_flag = [False]
+    variables = _variable_names(src)
 
     def prev() -> Token | None:
         return toks[-1] if toks else None
@@ -179,7 +232,9 @@ def tokenize(src: str) -> list[Token]:
             i += 1
             if in_matrix():
                 p = prev()
-                if p is not None and not (p.kind == "OP" and p.value in (";", ",", "[", "{")):
+                if p is not None and p.kind == "OP" and p.value == ",":
+                    p.value = ";"           # [a, <newline> b]: the newline ends the row
+                elif p is not None and not (p.kind == "OP" and p.value in (";", ",", "[", "{")):
                     toks.append(Token("OP", ";", line - 1, True, True))
                 _space_flag[0] = True
                 continue
@@ -260,6 +315,22 @@ def tokenize(src: str) -> list[Token]:
             assert m
             word = m.group(0)
             j = i + len(word)
+            if at_stmt_start and not brackets and word not in KEYWORDS \
+                    and word not in COMMAND_WORDS and word not in variables:
+                # command syntax for any function: 'hold on', 'shading interp'
+                k = j
+                while k < n and src[k] in " \t":
+                    k += 1
+                rest = src[k:]
+                if k > j and k < n and (src[k].isalnum() or src[k] in "./_'\"" or (
+                        src[k] == "-" and k + 1 < n and src[k + 1].isalpha())) \
+                        and not re.match(r"=(?!=)|\(|[+\-*/^<>=~|&.]+\s|'\s*[,;\n]?\s*$", rest) \
+                        and not re.match(r"[A-Za-z_]\w*\s*=(?!=)", rest):
+                    e, args = _command_args(src, k)
+                    toks.append(Token("CMD", "\0".join([word] + args), line, sb))
+                    i = e
+                    at_stmt_start = False
+                    continue
             if at_stmt_start and not brackets and word in COMMAND_WORDS:
                 k = j
                 while k < n and src[k] in " \t":
@@ -273,11 +344,8 @@ def tokenize(src: str) -> list[Token]:
                     if not re.match(r"[=(]|[+\-*/^]\s", rest):
                         is_cmd = True
                 if is_cmd:
-                    e = k
-                    while e < n and src[e] not in "\n;,%#":
-                        e += 1
-                    args = src[k:e].split()
-                    toks.append(Token("CMD", " ".join([word] + args), line, sb))
+                    e, args = _command_args(src, k)
+                    toks.append(Token("CMD", "\0".join([word] + args), line, sb))
                     i = e
                     at_stmt_start = False
                     continue
@@ -296,12 +364,17 @@ def tokenize(src: str) -> list[Token]:
             raise OctaveSyntaxError(f"unexpected character {c!r}", line)
         if op == ".^'":
             op = ".^"
+        width = 0
+        if op == ".**":
+            op, width = ".^", 3
+        elif op == "**":
+            op, width = "^", 2
         if op in ("++", "--"):
             # only treat as increment when it really is x++ / x-- at stmt end
             rest = src[i + 2:].lstrip(" \t")
             if not (_ends_operand(p) and (rest == "" or rest[0] in ";\n,%#")):
                 op = op[0]
-        i += len(op)
+        i += width or len(op)
         if op in "([{":
             brackets.append(op)
         elif op in ")]}":

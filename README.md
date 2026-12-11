@@ -256,29 +256,41 @@ preallocated are grown with `ensure_size`.
 
 ## Supported library functions
 
-* Elementwise math: `abs sign sqrt exp log log2 log10 log1p expm1 sin cos tan asin acos
-  atan atan2 sinh cosh tanh asinh acosh atanh hypot gamma gammaln erf erfc floor ceil
-  round fix mod rem nthroot factorial nchoosek gcd lcm isprime primes deg2rad rad2deg
-  power`
-* Construction: `zeros ones eye rand randn randi linspace logspace colon repmat reshape
-  diag` (with an offset) `magic true false Inf NaN cat horzcat vertcat meshgrid`
+* Elementwise math: `abs sign sqrt cbrt exp log log2 log10 log1p expm1 sin cos tan asin
+  acos atan atan2 sinh cosh tanh asinh acosh atanh sec csc cot sech csch coth asec acsc
+  acot asech acsch acoth sind cosd tand asind acosd atand hypot gamma gammaln erf erfc
+  besselj bessely` (integer orders) `floor ceil round fix mod rem nthroot factorial
+  nchoosek gcd lcm isprime primes deg2rad rad2deg power xor`
+* Construction: `zeros ones eye rand randn randi randperm linspace logspace colon repmat
+  reshape diag` (with an offset) `magic vander true false Inf NaN cat horzcat vertcat
+  meshgrid ndgrid`
 * Reductions and statistics: `sum prod cumsum cumprod cummax cummin max min mean median
   mode std var skewness kurtosis quantile prctile corr corrcoef cov any all nnz numel
   length size rows columns isempty trapz diff`
-* Linear algebra: `\ / inv det trace norm dot cross kron triu tril chol eig` (symmetric
+* Linear algebra: `\ / inv det trace norm dot cross kron triu tril chol` (also
+  `[R, p] = chol(A)`) `lu qr` (`[L, U, P] = lu(A)`, `[Q, R] = qr(A)`) `eig` (symmetric
   matrices, Jacobi method) `svd` (singular values) `cond rank mpower`
-* Sorting and sets: `sort` (with indices and `'descend'`), `find unique ismember setdiff
-  intersect union fliplr flipud flip circshift isequal`
+* Sorting and sets: `sort` (with indices and `'descend'`; complex values by absolute
+  value and angle), `sortrows find` (also `[r, c, v] = find(A)`) `unique` (also
+  `[u, i, j]`) `ismember setdiff intersect union fliplr flipud flip circshift isequal`,
+  `hist` (counts and centers)
 * Polynomials and interpolation: `polyval polyfit interp1` (linear)
 * Functions of functions: `fzero` (Brent), `fminbnd` (Brent), `fminsearch`
   (Nelder-Mead), `fsolve` (damped Newton with a finite-difference Jacobian; options are
   ignored), `integral`/`quad`/`quadgk` (adaptive Gauss-Kronrod, infinite limits
-  allowed), `arrayfun`, `feval`
+  allowed), `arrayfun`, `feval`, `str2func` (see below)
+* ODEs: `[t, y] = ode45(f, tspan, y0)` (Dormand-Prince) and `ode23` (Bogacki-Shampine)
+  with Octave 6's defaults and step-size control, so they take the same steps as
+  Octave; `odeset` options `RelTol`, `AbsTol`, `MaxStep` and `InitialStep` are used
+  (others, such as events, are ignored), and `ode15s`/`ode23s` use the explicit `ode23`
 * Bits: `bitand bitor bitxor bitshift bitget`
 * Dates and times: `tic toc cputime clock now datevec datestr` (format 0), `version`
 * Strings and output: `disp display fprintf printf sprintf num2str int2str mat2str
   upper lower strtrim deblank strcat strrep strcmp strcmpi strfind str2num str2double
-  blanks dec2bin char error warning assert format`.  Arithmetic on characters uses their
+  blanks dec2bin char error warning assert format fileparts isfile`, and
+  `[x, count, errmsg, next] = sscanf(...)`.  Character matrices (`['abc'; 'def']`,
+  `char('a', 'bcd')`) are arrays of strings: rows `m(i, :)`, elements `m(i, j)` and
+  `size` work.  Arithmetic on characters uses their
   codes (`s + 1`, `c - '0'`), `<`/`>` compare codes element by element, and assigning
   past the end of a string lengthens it.
 * Type queries: `isscalar isvector isrow iscolumn ischar isnumeric islogical isreal
@@ -316,12 +328,29 @@ the line number:
 * `varargout`, `eval`, classes, function handles stored in structs or cells, cells of
   structs or of cells, 2-D cell arrays, dynamic field names `s.(name)`, and arrays of
   more than two dimensions;
-* character matrices;
+* columns of character matrices and other subscripts beyond `m(i, :)` and `m(i, j)`;
 * a variable whose kind changes (for example numeric to string) other than by a
   conversion such as `x = char(x)`;
 * functions that are only defined, not called: types come from call sites, so translate
   a script that calls them.  A function file run as a program (`octave NAME_test.m`)
   works when its first function takes no arguments: the program calls it.
+
+`str2func` of a literal string gives an ordinary handle.  `str2func` of a string made at
+run time, such as `str2func(['@(x)', f_string])`, gives a formula that the runtime
+compiles and evaluates element-wise: arithmetic, comparisons and the common
+elementary functions, plus the program's own functions of one argument whose names
+appear in its string literals.
+
+Arrays of three dimensions (`zeros(m, n, p)`, `a(i, j, k)`, `a(:, :, k)`, `size`,
+`sum(a, 3)`, display by pages) are supported for numbers and logicals.  An array
+assigned beyond its end grows, as in Octave.  A persistent variable is shared by all
+specializations of its function.
+
+`addpath('../lib')` with a literal directory makes the translator look for function
+files there too.  Command syntax (`hold on`, `fclose all`, `shading interp`) is a call
+with string arguments.  Sparse matrices (`sparse`, `speye`, `spdiags`, `full`) are
+stored as ordinary matrices, so a sparse matrix displayed without `full` looks like a
+full one.
 
 A function-handle variable may be reassigned to different functions when each
 assignment is a statement of the same body (not inside a loop or `if`), and
@@ -342,7 +371,7 @@ Other differences:
 * Random numbers come from the Fortran `random_number` generator.  They do not match
   Octave's stream, and `rng(seed)` makes runs repeatable.
 * `eye` returns an ordinary matrix, so it displays without Octave's
-  "Diagonal Matrix" header.  Results computed by LAPACK in Octave may differ in the last
+  "Diagonal Matrix" header (likewise the "Permutation Matrix" of `lu`).  Results computed by LAPACK in Octave may differ in the last
   bits.
 * Only an unmodified range assigned to a variable (`x = 0:0.1:1`) gets Octave's wider
   range display.  Octave also keeps some arithmetic on ranges (`2*(0:0.1:1)`) as a
@@ -355,6 +384,9 @@ Other differences:
   to a matrix, unless the result is stored in a vector, where Octave accepts it only for
   one-element vectors.  The product of two vectors of the same orientation, and an
   array stored in one element, are checked at run time to hold one element.
+* `[t, y] = ode45(...)` with more than two times in `tspan` interpolates with cubic
+  Hermite polynomials, so values between steps differ slightly from Octave's.
+* Integer classes (`uint8`, `int32`, ...) are ordinary numbers: they do not saturate.
 * `fsolve` solves to near machine precision; Octave's stops at a tolerance of about
   1e-6, so results agree to about 6 significant digits.
 
@@ -392,12 +424,31 @@ with `python tests/test_examples.py --update NAME`.
 
 `tools/burkardt_corpus.py` downloads libraries and their test drivers from
 [John Burkardt's Octave collection](https://people.sc.fsu.edu/~jburkardt/octave_src/octave_src.html)
-into `build/burkardt`, translates each `NAME_test.m`, and compares its output with
-Octave's (ignoring timestamps).  In its default set of 43 libraries, chosen from a
-sample of 88, 42 give output identical to Octave; `jacobi_eigenvalue` differs only in
-the round-off of a residual norm.  Most of the remaining differences in the sample come
-from random numbers, timings, round-off, files missing on the server, plotting, and the
-limitations above.
+into `build/burkardt`, translates each `NAME_test.m`, compiles and runs it, and compares
+its output with Octave's.  Timestamps, version strings, Octave's warnings and the text
+of error messages are ignored; when the outputs differ, Octave is run a second time to
+recognize tests that print random numbers or timings.  `--all` runs the whole
+collection (several hours).
+
+On the whole collection (1419 libraries, with Octave 6.2), 1340 test drivers translate
+and compile.  Compared with Octave: 801 give identical output and 77 more stop with the
+same error after identical output; 293 print random numbers or timings, so Octave's own
+runs differ (166 of these agree with Octave on every line where two Octave runs
+agree); Octave took more than four minutes on 88 (mostly plotting); 81
+differ, mostly in round-off of results printed with 15 or more digits (LAPACK's `eig`,
+`svd` signs), in long ODE integrations, and in the limitations above.  Most drivers that
+do not translate use three-dimensional computational geometry (`convhulln`,
+`delaunayn` in 3-D), image arrays, symbolic functions, dynamic field names, or nested
+data structures.  `delaunay` triangulates points in the plane (Bowyer and Watson's
+algorithm), so its triangles cover the same hull as Octave's but come in another order;
+`convhull` likewise may start its loop at another point.  `imread` does not read images:
+it fails as Octave does for a missing file.  `input` reads a line from standard input.
+A row times a column (and `dot`) adds its terms in the order of OpenBLAS's `ddot` kernel,
+a matrix times a vector (`A*x`, `x'*A`, `A'*x`) in the order of its `dgemv` kernels,
+and a matrix product element by element with fused multiply-adds as its `dgemm` kernel
+(except, sometimes, in a single last column), so such sums agree with Octave's to the
+last bit; `linspace` builds its points from both ends, and `norm` scales its sum of
+squares, as Octave does.
 
 ## Numerical code and attribution
 

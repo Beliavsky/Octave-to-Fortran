@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -47,8 +48,11 @@ def compile_runtime(fc: str, flags: list[str]) -> Path:
 
 def compile_program(f90: Path, exe: Path, fc: str, flags: list[str]) -> bool:
     obj = compile_runtime(fc, flags)
-    cmd = [fc, *flags, f"-I{obj.parent}", str(f90), str(obj), "-o", str(exe)]
-    r = subprocess.run(cmd, capture_output=True, text=True, cwd=obj.parent)
+    # the program's own module files go to a scratch directory, not the runtime's
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd = [fc, *flags, f"-I{obj.parent}", f"-J{tmp}", str(Path(f90).resolve()), str(obj),
+               "-o", str(Path(exe).resolve())]
+        r = subprocess.run(cmd, capture_output=True, text=True, cwd=tmp)
     if r.returncode != 0:
         sys.stderr.write(r.stdout + r.stderr)
         return False
