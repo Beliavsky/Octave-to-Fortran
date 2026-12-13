@@ -208,6 +208,7 @@ class Return(Node):
 class Command(Node):
     words: list
     line: int = 0
+    printed: bool = False      # no ';': a function's result is shown as ans
 
 
 @dataclass

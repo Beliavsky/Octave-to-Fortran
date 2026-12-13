@@ -177,8 +177,8 @@ class Parser:
         line = t.line
         if t.kind == "CMD":
             self.advance()
-            self.stmt_terminator()
-            return A.Command(words=t.value.split("\0"), line=line)
+            printed = self.stmt_terminator()
+            return A.Command(words=t.value.split("\0"), line=line, printed=bool(printed))
         if t.kind == "KW":
             kw = t.value
             if kw == "if":

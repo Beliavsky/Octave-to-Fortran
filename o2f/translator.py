@@ -49,6 +49,7 @@ class Ex:
     neg: bool = False         # code starts with a unary minus
     lit: Optional[str] = None  # numeric literal text, if a literal
     as_real: Optional[str] = None  # real-valued code for an integer result (floor of a real)
+    flex: bool = False        # A(v) of a matrix: a column if A has one column at run time
 
     def __str__(self) -> str:
         return self.code
@@ -922,7 +923,8 @@ class Translator:
             call = A.Index(base=A.Id(name=cmd, line=st.line),
                            args=[A.Str(value=x.strip("'\""), line=st.line) for x in w[1:]],
                            line=st.line)
-            self.stmt_expr(A.ExprStmt(expr=call, printed=False, line=st.line))
+            self.stmt_expr(A.ExprStmt(expr=call, printed=getattr(st, "printed", False),
+                                      line=st.line))
             return
         self.emit(f"! {' '.join(w)}")
 
@@ -1000,6 +1002,13 @@ class Translator:
                 self.flush_pre()
                 self.emit_show("ans", ex, is_range=isinstance(e, A.Range))
             return
+        if not self.ans_is_read() and not st.printed:
+            # a function called for its effects: its value goes to a temporary of its
+            # own type ('ans' may hold values of other shapes elsewhere)
+            tmp = self.temp_for(ex.t)
+            self.flush_pre()
+            self.emit(f"{tmp} = {ex.code}")
+            return
         self.set_var(self.scope, "ans", ex.t)
         self.scope.uses_ans = True
         tgt = self.scope.vars.get("ans", ex.t)
@@ -1056,6 +1065,28 @@ class Translator:
         if isinstance(tgt, A.Tilde):
             return
         if isinstance(tgt, A.Id):
+            if isinstance(rhs, A.Index) and isinstance(rhs.base, A.Id) \
+                    and rhs.base.name == "input" and len(rhs.args) == 1 \
+                    and self.lookup_var("input")[0] is None:
+                # x = input(prompt) for a variable that holds text (a file name not
+                # given): read the reply as text
+                _, xt = self.lookup_var(tgt.name)
+                texty = xt is not None and xt.known and xt.base == "char"
+                if not texty and self.scope is not None and self.scope.spec is not None:
+                    # or another assignment gives it text (a literal or a text argument)
+                    ptypes = self.scope.param_types
+                    for n in walk_nodes(self.scope.spec.func.body):
+                        if isinstance(n, A.Assign) and len(n.targets) == 1 \
+                                and isinstance(n.targets[0], A.Id) \
+                                and n.targets[0].name == tgt.name and (
+                                    isinstance(n.expr, A.Str) or
+                                    isinstance(n.expr, A.Id) and n.expr.name in ptypes
+                                    and ptypes[n.expr.name].known
+                                    and ptypes[n.expr.name].base == "char"):
+                            texty = True
+                            break
+                if texty:
+                    rhs = A.Index(rhs.base, list(rhs.args) + [A.Str("s", st.line)], st.line)
             # a single-output assignment from a multi-output user function
             if isinstance(rhs, (A.Index, A.Id)) and self.is_multi_output_call(rhs):
                 self.stmt_multi_assign(A.Assign(targets=[tgt], expr=rhs, printed=st.printed,
@@ -1741,6 +1772,11 @@ class Translator:
                 and any(k == "colon" for k in kinds):
             # A(:, j) = v: a one-element v fills the column (Octave's scalar rule)
             return lines + [f"{code} = fill_like({val.code}, {code})"]
+        if nd == 1 and t.rank == 1 and val.t.rank == 1 and kinds[0] == "vector" \
+                and val.t.base in ("real", "int") and t.base == val.t.base:
+            # v(k) = w with a vector of indices: a one-element w fills them all (none
+            # when k is empty), as Octave's scalar rule
+            return lines + [f"{code} = fill_like({val.code}, {code})"]
         return lines + [f"{code} = {val.code}"]
 
     def charmat_index(self, v: str, t: T, args: list) -> Ex:
@@ -2024,6 +2060,13 @@ class Translator:
             return e.name == "true"
         if isinstance(e, A.Num) and not e.is_imag:
             return float(e.text.replace("d", "e").replace("D", "e")) != 0
+        if isinstance(e, (A.Id, A.Index)) and not (isinstance(e, A.Index) and e.args):
+            nm = e.name if isinstance(e, A.Id) else getattr(e.base, "name", None)
+            f_ = self.functions.get(nm) if nm in ("is_octave", "isoctave") else None
+            if f_ is not None and not f_.params and self.lookup_var(nm)[0] is None and any(
+                    isinstance(n, A.Str) and n.value == "OCTAVE_VERSION"
+                    for n in walk_nodes(f_.body)):
+                return True       # the program runs as under Octave
         if isinstance(e, A.Id) and self.scope.kind == "func" and e.name not in self.scope.params \
                 and e.name not in self.scope.globals and e.name not in self.scope.persistents:
             seen = self.scope.bool_lits.get(e.name)
@@ -2600,6 +2643,15 @@ class Translator:
         self._cur_binop = e
         if not (l.t.known and r.t.known):
             return unknown()
+        if op in ("+", "-", ".*", "./", ".^", "==", "~=", "<", "<=", ">", ">=", "&", "|") \
+                and l.t.rank == 1 and r.t.rank == 1 and l.t.orient != r.t.orient \
+                and l.flex != r.flex:
+            # A(v) of a matrix with one column (or row) at run time, and a vector: the
+            # vector's orientation (Octave gives the column or row of A, not v's shape)
+            if l.flex:
+                l = Ex(l.code, T(l.t.base, 1, r.t.orient), l.prec)
+            else:
+                r = Ex(r.code, T(r.t.base, 1, l.t.orient), r.prec)
         if op in ("&", "|"):
             lb, rb = self.to_bool(l), self.to_bool(r)
             lb, rb, st = self.broadcast(lb, rb, op)
@@ -3072,6 +3124,16 @@ class Translator:
                 return self.index_value(Ex(sc.fname(name), t), e.args)
             self._call_node = e
             return self.call_function(name, e.args, e)
+        if isinstance(base, A.Field):
+            # s.f(i): index the field's value like any other array
+            fx = self.expr(base)
+            if not fx.t.known:
+                return unknown()
+            if fx.t.base in ("func", "struct", "cell"):
+                raise TranslateError("indexing this kind of struct field is not supported")
+            if len(e.args) > 2:
+                e = A.Index(base=e.base, args=trailing_ones_dropped(e.args), line=e.line)
+            return self.index_value(fx, e.args)
         if isinstance(base, A.Index):
             raise TranslateError("chained indexing such as f(x)(i) is not supported")
         # (expr)(args) is not valid Octave; anonymous call @(x)..(3) is rare
@@ -3310,7 +3372,8 @@ class Translator:
                 return Ex(f"reshape(get_linear({v}, {subs[0]}), shape({m}))", T(t.base, 2))
             # a matrix indexed by a vector takes the shape of the index
             orient = "row" if k == "range" else self.index_orient(args[0])
-            return Ex(f"get_linear({v}, {range_to_vector(subs[0], k)})", T(t.base, 1, orient))
+            return Ex(f"get_linear({v}, {range_to_vector(subs[0], k)})", T(t.base, 1, orient),
+                      flex=True)
         subs = [f"find({s})" if k == "mask" else s for s, k in zip(subs, kinds)]
         code = f"{v}({', '.join(subs)})"
         s0, s1 = kinds[0] == "scalar", kinds[1] == "scalar"
@@ -3582,14 +3645,65 @@ class Translator:
         return x.code
 
     # ------------------------------------------------------------ user functions
-    def get_spec(self, name: str, argtypes: tuple, nargout: int) -> FuncSpec:
+    def option_params(self, f) -> set:
+        """Parameters never assigned that are compared with integer constants in
+        conditions (an 'option' argument): a call with literal values for them gets
+        its own specialization, so that dead branches can be dropped."""
+        cache = getattr(self, "_option_params", None)
+        if cache is None:
+            cache = self._option_params = {}
+        if f.name in cache:
+            return cache[f.name]
+        assigned = set()
+        collect_assigned(f.body, assigned)
+        compared = set()
+        copies = {}
+        for n in walk_nodes(f.body):
+            if isinstance(n, A.If):
+                for c, _ in n.clauses:
+                    for m in walk_nodes(c):
+                        if isinstance(m, A.BinOp) and m.op in ("==", "~=") and \
+                                isinstance(m.left, A.Id) and isinstance(m.right, A.Num) \
+                                and m.right.is_int:
+                            compared.add(m.left.name)
+            elif isinstance(n, A.Assign) and len(n.targets) == 1 \
+                    and isinstance(n.targets[0], A.Id) and isinstance(n.expr, A.Id) \
+                    and n.expr.name in f.params:
+                copies.setdefault(n.expr.name, set()).add(n.targets[0].name)
+        found = {p for p in f.params
+                 if p in compared or copies.get(p, set()) & compared}
+        res = cache[f.name] = found - assigned
+        return res
+
+    def spec_lits(self, name: str, exs: list):
+        f = self.functions.get(name)
+        if f is None:
+            return None
+        opts = self.option_params(f)
+        if not opts:
+            return None
+        lits = []
+        for p, x in zip(f.params, exs):
+            if p in opts and x.lit is not None and x.t.base in ("int", "real") and x.t.rank == 0:
+                try:
+                    v = float(x.lit.replace("_dp", "").replace("d", "e"))
+                except ValueError:
+                    continue
+                if v == int(v):
+                    lits.append((p, int(v)))
+        return tuple(lits) or None
+
+    def get_spec(self, name: str, argtypes: tuple, nargout: int, lits=None) -> FuncSpec:
         f = self.functions[name]
         uses_nargout = any(isinstance(n, A.Id) and n.name == "nargout" for n in walk_nodes(f.body))
         key = (name, argtypes, nargout if uses_nargout else None)
+        if lits:
+            key = key + (lits,)
         spec = self.specs.get(key)
         if spec is None:
             if len(argtypes) > len(f.params) and not (f.params and f.params[-1] == "varargin"):
                 raise TooManyInputs(name)
+            f = self.pruned_for_args(f, argtypes, dict(lits or ()))
             spec = FuncSpec(func=f, argtypes=argtypes, nargout=nargout if uses_nargout else None)
             spec.is_function = len(f.outputs) == 1
             self.specs[key] = spec
@@ -3605,6 +3719,132 @@ class Translator:
         if self.mode == "infer" and spec.last_pass != self.pass_no and not spec.in_progress:
             self.analyze_spec(spec, nargout)
         return spec
+
+    def pruned_for_args(self, f, argtypes, lits=None):
+        """A copy of function f without the branches that cannot run for these
+        argument types (if nargin < k ... elseif ischar(p) ...), its variables split
+        again; f itself when nothing changes."""
+        if f.params and f.params[-1] == "varargin":
+            return f
+        nargin = len(argtypes)
+        ptypes = {p: t for p, t in zip(f.params, argtypes)}
+        lits = lits or {}
+
+        def static(c, assigned):
+            if isinstance(c, A.UnOp) and c.op == "!":
+                v = static(c.operand, assigned)
+                return None if v is None else not v
+            if isinstance(c, A.BinOp) and c.op in ("||", "&&", "|", "&"):
+                a, b = static(c.left, assigned), static(c.right, assigned)
+                if c.op in ("||", "|"):
+                    if a is True or b is True:
+                        return True
+                    return False if a is False and b is False else None
+                if a is False or b is False:
+                    return False
+                return True if a is True and b is True else None
+            if isinstance(c, A.BinOp) and c.op in ("<", "<=", ">", ">=", "==", "~="):
+                vals = []
+                for sd in (c.left, c.right):
+                    if isinstance(sd, A.Num) and sd.is_int:
+                        vals.append(int(sd.text))
+                    elif isinstance(sd, A.Id) and sd.name == "nargin":
+                        vals.append(nargin)
+                    elif isinstance(sd, A.Id) and sd.name in lits:
+                        vals.append(lits[sd.name])
+                    else:
+                        return None
+                a, b = vals
+                return {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b, "==": a == b,
+                        "~=": a != b}[c.op]
+            if isinstance(c, A.Index) and isinstance(c.base, A.Id) \
+                    and c.base.name in self.TYPE_TESTS and len(c.args) == 1 \
+                    and isinstance(c.args[0], A.Id) and c.args[0].name in ptypes \
+                    and c.args[0].name not in assigned:
+                t = ptypes[c.args[0].name]
+                if t is not None and t.known:
+                    return bool(self.TYPE_TESTS[c.base.name](t))
+            return None
+
+        if not any(isinstance(n, A.If) and any(static(c, set()) is not None for c, _ in n.clauses)
+                   for n in walk_nodes(f.body)):
+            return f
+        changed = False
+        assign_count = {}
+        for n in walk_nodes(f.body):
+            if isinstance(n, A.Assign):
+                for t in n.targets:
+                    if isinstance(t, A.Id):
+                        assign_count[t.name] = assign_count.get(t.name, 0) + 1
+
+        def prune(stmts, assigned):
+            nonlocal changed
+            out = []
+            for st in stmts:
+                known = None
+                if isinstance(st, A.Assign) and len(st.targets) == 1 and st.op == "=" \
+                        and isinstance(st.targets[0], A.Id) \
+                        and st.targets[0].name not in f.params:
+                    e_ = st.expr
+                    v_ = st.targets[0].name
+                    if isinstance(e_, A.Id) and e_.name in lits:
+                        known = lits[e_.name]          # v = p, p a literal argument
+                    elif isinstance(e_, A.Num) and e_.is_int:
+                        known = int(e_.text)           # v = 3
+                    elif isinstance(e_, A.BinOp) and e_.op in ("+", "-") \
+                            and isinstance(e_.left, A.Id) and e_.left.name == v_ \
+                            and v_ in lits and isinstance(e_.right, A.Num) and e_.right.is_int:
+                        d_ = int(e_.right.text)        # v = v + 1
+                        known = lits[v_] + (d_ if e_.op == "+" else -d_)
+                if isinstance(st, A.If):
+                    clauses, els = [], st.else_body
+                    for c, b in st.clauses:
+                        v = static(c, assigned)
+                        if v is False:
+                            changed = True
+                            continue
+                        if v is True:
+                            changed = True
+                            if not clauses:
+                                clauses = None
+                                els = b
+                            else:
+                                els = b
+                            break
+                        clauses.append((c, b))
+                    if clauses is None or (not clauses):
+                        out.extend(prune(list(els or []), assigned))
+                        continue
+                    st = A.If(clauses=[(c, prune(b, set(assigned))) for c, b in clauses],
+                              else_body=prune(list(els), set(assigned)) if els else els,
+                              line=st.line)
+                is_copy = known is not None
+                for n in walk_nodes(st):
+                    if isinstance(n, A.Assign):
+                        for t in n.targets:
+                            r = t
+                            while isinstance(r, (A.Index, A.Field, A.CellIndex)):
+                                r = r.base
+                            if isinstance(r, A.Id):
+                                assigned.add(r.name)
+                                if not is_copy and r.name in lits and r.name not in f.params:
+                                    del lits[r.name]      # reassigned: no longer known
+                if known is not None:
+                    lits[st.targets[0].name] = known
+                out.append(st)
+            return out
+
+        import copy as _copy
+        g = _copy.deepcopy(f)
+        g.body = prune(g.body, set())
+        if not changed:
+            return f
+        from . import rewrite as _rw
+        _rw.split_reorientations(g.body, g.params, g.outputs, protected={"varargin"})
+        aliases = getattr(self.program, "aliases", None)
+        if aliases is not None:
+            aliases.update(_rw.ALIASES)
+        return g
 
     def analyze_spec(self, spec: FuncSpec, nargout: int):
         spec.last_pass = self.pass_no
@@ -3691,7 +3931,13 @@ class Translator:
                 raise TranslateError("varargin{k} with a variable k needs extra arguments of "
                                      "one kind (all numeric or all strings)")
             if sc.varargin_count == 0:
-                raise TranslateError("varargin{k}: no extra arguments were passed")
+                # no extra arguments: Octave fails only if this is evaluated
+                self.end_ctx.append(("?", UNKNOWN, 0, 1))
+                try:
+                    self.expr(e.args[0])
+                finally:
+                    self.end_ctx.pop()
+                return Ex('error_text("index (_): out of bound; value _ out of bound 0")', CHAR)
             sc.varargin_cell = item
             v = sc.fname("varargin")
             cell_t = T("cell", 1, "row", None, item)
@@ -3761,7 +4007,7 @@ class Translator:
         if any(not x.t.known for x in exs):
             return "! ?"
         argtypes = tuple(normalize_arg(x.t) for x in exs)
-        spec = self.get_spec(name, argtypes, nargout)
+        spec = self.get_spec(name, argtypes, nargout, self.spec_lits(name, exs))
         codes = self.actual_args(spec, exs)
         fname = spec.fname or name
         if spec.is_function and statement:
@@ -3772,6 +4018,11 @@ class Translator:
                 # which does not ask for the value of a call used as a statement)
                 t = REAL
             if t.known:
+                if not self.ans_is_read():
+                    # 'ans' is never read: the value goes to a temporary of its own type
+                    # ('ans' may hold values of other shapes elsewhere)
+                    tmp = self.temp_for(t)
+                    return f"{tmp} = {fname}({', '.join(codes)})"
                 self.set_var(self.scope, "ans", t)
                 self.scope.uses_ans = True
                 return f"{self.scope.fname('ans')} = {fname}({', '.join(codes)})"
@@ -3803,7 +4054,7 @@ class Translator:
         if any(not x.t.known for x in exs):
             return ("exprs", [unknown()] * nout)
         argtypes = tuple(normalize_arg(x.t) for x in exs)
-        spec = self.get_spec(name, argtypes, nout)
+        spec = self.get_spec(name, argtypes, nout, self.spec_lits(name, exs))
         codes = self.actual_args(spec, exs)
         fname = spec.fname or name
         if spec.is_function:
@@ -3833,7 +4084,7 @@ class Translator:
             if any(not x.t.known for x in exs):
                 return unknown()
             argtypes = tuple(normalize_arg(x.t) for x in exs)
-            spec = self.get_spec(name, argtypes, 1)
+            spec = self.get_spec(name, argtypes, 1, self.spec_lits(name, exs))
             codes = self.actual_args(spec, exs)
             fname = spec.fname or name
             t = spec.out_types[0] if spec.out_types else UNKNOWN

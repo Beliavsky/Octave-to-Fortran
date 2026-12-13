@@ -33,6 +33,9 @@ def _called_names(prog: A.Program) -> set[str]:
                 names.add(node.name)
             elif isinstance(node, A.FuncHandle):
                 names.add(node.name)
+    for node in walk_nodes([prog.body] + [f.body for f in prog.functions.values()]):
+        if isinstance(node, A.Command) and node.words:
+            names.add(node.words[0])        # command syntax: f a b
     return names
 
 
@@ -263,7 +266,7 @@ def load_function_files(prog: A.Program, search_dirs: list[Path]) -> list[Path]:
         # addpath('../lib') names more directories, relative to the script's
         if search_dirs:
             for d in _addpath_dirs(prog, search_dirs[0]):
-                if d not in search_dirs:
+                if d not in search_dirs and d.resolve() not in {x.resolve() for x in search_dirs}:
                     search_dirs.append(d)
         _feval_name_rewrite(prog, search_dirs)
         wanted = [n for n in sorted(_called_names(prog))
@@ -300,7 +303,8 @@ def load_function_files(prog: A.Program, search_dirs: list[Path]) -> list[Path]:
                     first = next(iter(sub.functions.values()))
                     # another directory on the path with a file of this name: which one
                     # Octave calls depends on the path at the time of the call
-                    if any((d2 / f"{name}.m").is_file() for d2 in search_dirs if d2 != d):
+                    if any((d2 / f"{name}.m").is_file() for d2 in search_dirs
+                           if d2.resolve() != d.resolve()):
                         ambiguous = getattr(prog, "ambiguous_names", set())
                         ambiguous.add(name)
                         prog.ambiguous_names = ambiguous

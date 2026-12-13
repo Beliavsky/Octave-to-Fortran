@@ -19,7 +19,7 @@ RUNTIME_NAMES = {
     "inv", "det", "mpower", "mean", "median", "std", "var", "mode", "cumsum", "cumprod",
     "sort", "find", "diag", "trace", "triu", "tril", "cross", "kron", "flip", "fliplr",
     "flipud", "diff", "unique", "ismember", "setdiff", "intersect", "union", "trapz",
-    "polyval", "polyfit", "interp1", "o2f_scalar_of", "o2f_eig_c", "spconvert", "rgb2gray", "datenum", "factorial", "nchoosek", "gcd", "lcm", "isprime",
+    "polyval", "polyfit", "interp1", "o2f_scalar_of", "o2f_sat", "o2f_dbl", "o2f_row2col", "row2col_m", "o2f_eig_c", "spconvert", "rgb2gray", "datenum", "factorial", "nchoosek", "gcd", "lcm", "isprime",
     "primes", "fzero", "fminsearch", "fminbnd", "integral", "fsolve", "num2str", "mat2str",
     "sprintf", "fprintf", "disp", "show", "oarg", "error_stop", "warning", "upper", "lower",
     "strrep", "strcmp", "strcmpi", "str2double", "strfind", "isnan", "isinf", "isfinite",
@@ -29,7 +29,7 @@ RUNTIME_NAMES = {
     "svd", "matrix_rank", "cond", "isequal", "quantile", "prctile", "corr", "corrcoef",
     "dec2bin", "reverse_str", "fzero_sub", "fminsearch_sub", "fminbnd_sub", "sort_index",
     "fun_s_s", "fun_v_s", "octave_rt", "assert_true", "norm_mat", "cov", "dp", "cummax", "cummin",
-    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "spconvert_m", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
+    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "spconvert_m", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
 }
 
 
@@ -217,6 +217,14 @@ def statement_builtin(self, name: str, args: list, printed: bool):
             return
         self.flush_pre()
         self.emit(f"call fprintf({code}{unit})")
+        if not unit and _is_str(args[0]) and len(args) > 1:
+            # Octave 6 leaves the screen stream justified as its last %s asked
+            convs = re.findall(r"%(%|[-+ 0#]*(?:\*|\d+)?(?:\.(?:\*|\d+))?[a-zA-Z])",
+                               args[0].value)
+            last_s = [c for c in convs if c.endswith("s")]
+            if last_s:
+                left = "-" in last_s[-1]
+                self.emit(f"oct_left_zero = {'.true.' if left else '.false.'}")
         return
     if name == "error":
         if not args:
@@ -377,6 +385,13 @@ def statement_builtin(self, name: str, args: list, printed: bool):
         self.save_statement([a.value for a in args])
         return
     if name in ("system", "unix", "dos") and args:
+        if _is_str(args[0]) and args[0].value.lstrip().startswith(("rm ", "del ")):
+            # removing files the program made (often plots, which are not drawn
+            # here): quiet when they are missing, as they are not in Octave's run
+            from .translator import fortran_string
+            self.flush_pre()
+            self.emit(f"call execute_command_line({fortran_string(args[0].value + ' 2>NUL')})")
+            return
         cmd = self.expr(args[0])
         self.flush_pre()
         self.emit(f"call execute_command_line({cmd.code})")
@@ -1066,14 +1081,45 @@ def _builtin(self, name: str, args: list):
         if not x.t.known:
             return unknown()
         return _ex(f"spconvert_m({self.as_matrix(self.to_real(self.to_num(x)))})", mat("real"))
+    if name == "eigs" and 1 <= nargs <= 3:
+        # Octave's eigs.m for a small matrix: eig, then the k eigenvalues SIGMA asks
+        # for (ARPACK, for larger matrices, is not available here)
+        x = self.expr(args[0])
+        if not x.t.known:
+            return unknown()
+        if x.t.base == "complex" or x.t.rank != 2:
+            raise TranslateError("eigs is supported for a real matrix only")
+        x = self.to_real(self.to_num(x))
+        k = self.to_int(self.expr(args[1])).code if nargs >= 2 else "-1"
+        code, sig = "lm", "0.0_dp"
+        if nargs == 3:
+            if _is_str(args[2]):
+                code = args[2].value.lower()
+                if code not in ("lm", "sm", "la", "sa", "lr", "sr", "li", "si"):
+                    raise TranslateError(f"eigs: SIGMA '{args[2].value}' is not supported")
+            else:
+                code, sig = "nu", self.to_real(self.expr(args[2])).code
+        return _ex(f'eigs_small({x.code}, {k}, "{code}", {sig})', vec("complex", "col"))
     if name == "o2f_eig_c" and nargs == 1:
         x = self.expr(args[0])
         if not x.t.known:
             return unknown()
         if x.t.base == "complex":
-            return _ex(f"cmplx(eig_herm({x.code}), 0.0_dp, kind=dp)", vec("complex", "col"))
+            return _ex(f"eig_zg({x.code})", vec("complex", "col"))
         x = self.to_real(self.to_num(x))
         return _ex(f"eig_c({self.as_matrix(x)})", vec("complex", "col"))
+    if name == "o2f_row2col" and nargs == 1:
+        # if size(x, 1) == 1, x = x'; end: a vector becomes a column, a matrix is
+        # transposed only when it has one row
+        x = self.expr(args[0])
+        if not x.t.known:
+            return unknown()
+        if x.t.rank == 0 or x.t.base == "char":
+            return x
+        if x.t.rank == 1:
+            return _ex(x.code, T(x.t.base, 1, "col"), x.prec)
+        x = self.to_real(self.to_num(x))
+        return _ex(f"row2col_m({x.code})", mat("real"))
     if name == "o2f_scalar_of" and nargs == 1:
         # internal: the one value of a one-element array (for handles that must
         # return a scalar)
@@ -1290,6 +1336,11 @@ def _builtin(self, name: str, args: list):
     if name == "eig" and nargs == 1 and exs[0].t.base == "complex" and exs[0].t.rank == 2:
         # a complex matrix that is real or Hermitian: real eigenvalues
         return _ex(f"eig_herm({exs[0].code})", vec("real", "col"))
+    if name == "sign" and nargs == 1 and exs[0].t.base == "complex":
+        # z / abs(z), and 0 for 0
+        z = exs[0]
+        return _ex(f"merge({z.code} / merge(1.0_dp, abs({z.code}), abs({z.code}) == 0.0_dp), "
+                   f"(0.0_dp, 0.0_dp), abs({z.code}) /= 0.0_dp)", z.t)
     if name == "diag" and nargs in (1, 2) and exs[0].t.base == "complex" and exs[0].t.rank >= 1:
         # the real and imaginary parts separately
         z = exs[0]
@@ -1406,6 +1457,30 @@ def _builtin(self, name: str, args: list):
         return x
     if name == "logical":
         return self.to_bool(exs[0])
+    if name == "o2f_dbl" and nargs == 1:
+        # internal: a real value (integer-class arithmetic is done in double)
+        x = self.expr(args[0])
+        if not x.t.known:
+            return unknown()
+        return self.to_real(self.to_num(x))
+    if name == "o2f_sat" and nargs == 3:
+        # internal: Octave's integer-class arithmetic rounds and saturates
+        x = self.to_real(self.to_num(self.expr(args[0])))
+        lo, hi = (self.to_real(self.expr(a)).code for a in args[1:])
+        return _ex(f"min({hi}, max({lo}, anint({x.code})))", T("real", x.t.rank, x.t.orient))
+    if name in ("int8", "int16", "int32", "uint8", "uint16") and exs[0].t.base != "char":
+        lo, hi = {"int8": ("-128", "127"), "uint8": ("0", "255"),
+                  "int16": ("-32768", "32767"), "uint16": ("0", "65535"),
+                  "int32": ("(-2147483647 - 1)", "2147483647")}[name]
+        x = self.to_num(exs[0])
+        if x.t.base == "int":
+            if name == "int32":
+                return x
+            return _ex(f"min({hi}, max({lo}, {x.code}))", x.t)
+        x = self.to_real(x)
+        lor = "-2147483648.0_dp" if name == "int32" else f"{lo}.0_dp"
+        return _ex(f"nint(min({hi}.0_dp, max({lor}, {x.code})))",
+                   T("int", x.t.rank, x.t.orient))
     if name in ("int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"):
         x = self.to_num(exs[0])
         if x.t.base == "int":
@@ -1584,6 +1659,13 @@ def _builtin(self, name: str, args: list):
         if nargs == 2:
             return _ex("0", INT)
         return _ex("[0, 0]", vec("int"))
+    if name == "size" and isinstance(args[0], A.Id) and self.scope.kind == "func" \
+            and args[0].name in self.scope.persistents and exs[0].t.rank == 0:
+        # a persistent variable is [] (size 0 0) until it is first set
+        flag = self.persistent_flag(args[0].name)
+        if nargs == 1:
+            return _ex(f"merge([1, 1], [0, 0], {flag})", vec("int", "row"))
+        return _ex(f"merge(1, 0, {flag})", INT)
     if name == "size":
         x = exs[0]
         if nargs == 2:
@@ -1794,6 +1876,23 @@ def _builtin(self, name: str, args: list):
     if name == "circshift":
         x = exs[0]
         k = self.to_int(exs[1])
+        if x.t.rank == 2 and k.t.rank == 1 and nargs == 2:
+            # circshift(A, [r c]): rows by r, then columns by c
+            a1 = args[1]
+            if isinstance(a1, A.Matrix) and len(a1.rows) == 1 and len(a1.rows[0]) == 2:
+                r, c = (self.to_int(self.to_num(self.expr(v))).code for v in a1.rows[0])
+            else:
+                kv = self.temp_for(vec("int"))
+                self.pre.append(f"{kv} = {k.code}")
+                r, c = f"{kv}(1)", f"{kv}(2)"
+            return _ex(f"cshift(cshift({x.code}, -({r}), 1), -({c}), 2)", x.t)
+        if x.t.rank == 1 and k.t.rank == 1:
+            # a vector shifted by [r c]: the shift along its own direction
+            a1 = args[1]
+            idx = 1 if x.t.orient == "col" else 2
+            kv = self.temp_for(vec("int"))
+            self.pre.append(f"{kv} = {k.code}")
+            return _ex(f"cshift({x.code}, -({kv}({idx})))", x.t)
         if x.t.rank == 1:
             return _ex(f"cshift({x.code}, -({k.code}))", x.t)
         d = _reduce_dim(self, args, 2) or 1

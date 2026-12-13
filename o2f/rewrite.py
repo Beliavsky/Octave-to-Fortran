@@ -269,8 +269,117 @@ def fminbnd_output_rewrite(body: list) -> None:
                                     v[i] = A.Id(new, x.line)
 
 
+INT_RANGES = {"int8": (-128, 127), "uint8": (0, 255), "int16": (-32768, 32767),
+              "uint16": (0, 65535), "int32": (-2147483648, 2147483647)}
+_SAT_OPS = ("+", "-", "*", "/", ".*", "./")
+
+
+def _int_class(e, var_cls: dict):
+    """The integer class (int8, uint8, ...) of an expression, as far as it is known."""
+    if isinstance(e, A.Id):
+        return var_cls.get(e.name)
+    if isinstance(e, A.Index) and isinstance(e.base, A.Id):
+        name = e.base.name
+        if name in INT_RANGES and len(e.args) == 1 and name not in var_cls:
+            return name
+        if name == "o2f_sat" and len(e.args) == 3:
+            return e.args[0].cls if hasattr(e.args[0], "cls") else _sat_class(e)
+        if name in ("mod", "rem", "abs", "min", "max") and e.args:
+            for a in e.args:
+                c = _int_class(a, var_cls)
+                if c:
+                    return c
+        return None
+    if isinstance(e, A.BinOp) and e.op in _SAT_OPS:
+        return _int_class(e.left, var_cls) or _int_class(e.right, var_cls)
+    if isinstance(e, A.UnOp) and e.op in ("-", "+"):
+        return _int_class(e.operand, var_cls)
+    return None
+
+
+def _sat_class(e):
+    lo, hi = (float(a.text) if isinstance(a, A.Num) else -float(a.operand.text)
+              for a in e.args[1:])
+    for k, (l, h) in INT_RANGES.items():
+        if (l, h) == (lo, hi):
+            return k
+    return None
+
+
+def _num(v: int, line: int):
+    return A.Num(str(v), line) if v >= 0 else A.UnOp("-", A.Num(str(-v), line), line)
+
+
+def integer_class_rewrite(body: list, params=()) -> None:
+    """Arithmetic on integer-class values (x = uint8(...)) rounds and saturates in
+    Octave: wrap each such operation in o2f_sat(value, lo, hi). Variables count as
+    one class when every assignment to them gives that class."""
+    if not any(isinstance(n, A.Index) and isinstance(n.base, A.Id)
+               and n.base.name in INT_RANGES for n in _walk(body)):
+        return
+    assigns, banned = {}, set(params)
+    for n in _walk(body):
+        if isinstance(n, A.Assign):
+            for t in n.targets:
+                if isinstance(t, A.Id) and len(n.targets) == 1 and n.op == "=":
+                    assigns.setdefault(t.name, []).append(n.expr)
+                else:
+                    root = t
+                    while isinstance(root, (A.Index, A.Field, A.CellIndex)):
+                        root = root.base
+                    if isinstance(root, A.Id):
+                        banned.add(root.name)
+        elif isinstance(n, A.For):
+            banned.add(n.var)
+        elif isinstance(n, (A.Global,)):
+            banned.update(n.names)
+    var_cls = {}
+    changed = True
+    while changed:
+        changed = False
+        for v, exprs in assigns.items():
+            if v in banned or v in var_cls:
+                continue
+            cs = {_int_class(e, var_cls) for e in exprs}
+            if len(cs) == 1 and None not in cs:
+                var_cls[v] = cs.pop()
+                changed = True
+    if not var_cls:
+        return
+
+    def tr(node):
+        if isinstance(node, list):
+            return [tr(x) for x in node]
+        if isinstance(node, tuple):
+            return tuple(tr(x) for x in node)
+        if not isinstance(node, A.Node):
+            return node
+        for k, v in vars(node).items():
+            if isinstance(v, (A.Node, list, tuple)):
+                setattr(node, k, tr(v))
+        if isinstance(node, A.BinOp) and node.op in _SAT_OPS or \
+                isinstance(node, A.UnOp) and node.op == "-":
+            c = _int_class(node, var_cls)
+            if c:
+                lo, hi = INT_RANGES[c]
+                line = getattr(node, "line", 0)
+                # computed in double (no 32-bit overflow), then rounded and saturated
+                if isinstance(node, A.BinOp):
+                    node.left = A.Index(A.Id("o2f_dbl", line), [node.left], line)
+                    node.right = A.Index(A.Id("o2f_dbl", line), [node.right], line)
+                else:
+                    node.operand = A.Index(A.Id("o2f_dbl", line), [node.operand], line)
+                return A.Index(A.Id("o2f_sat", line), [node, _num(lo, line), _num(hi, line)],
+                               line)
+        return node
+    body[:] = tr(body)
+
+
 def split_program(prog) -> None:
     ALIASES.clear()
+    integer_class_rewrite(prog.body)
+    for f in prog.functions.values():
+        integer_class_rewrite(f.body, f.params)
     fminbnd_output_rewrite(prog.body)
     for f in prog.functions.values():
         fminbnd_output_rewrite(f.body)
@@ -294,6 +403,7 @@ def split_program(prog) -> None:
         # a global that this function overwrites before reading it can have its
         # earlier (local) shapes kept apart like any variable
         free_globals = {g for g in glob if _first_use_is_whole_assign(f.body, g)}
+        row_to_col_rewrite(f.body)
         split_reorientations(f.body, f.params, f.outputs,
                              protected=(glob - free_globals) | {"varargin"})
         split_branch_reorientations(f.body, set(f.outputs) | glob | {"varargin"})
@@ -302,7 +412,7 @@ def split_program(prog) -> None:
 
 
 # x = f(x) with these f changes the class of x
-CONVERSIONS = {"char", "double", "num2str", "str2double", "str2num", "int2str", "logical",
+CONVERSIONS = {"o2f_row2col", "char", "double", "num2str", "str2double", "str2num", "int2str", "logical",
                "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"}
 
 
@@ -339,6 +449,13 @@ def _reorient_target(st, params=()):
         # x = char(x + 32) and the like: x holds another kind of value from here on
         return name if any(isinstance(n, A.Id) and n.name == name
                            for n in _walk(e.args[0])) else None
+    if isinstance(e, A.BinOp) and e.op in ("*", ".*"):
+        # x = x * ones(size(y)) and the like: a scalar x becomes an array
+        for a, b in ((e.left, e.right), (e.right, e.left)):
+            if isinstance(a, A.Id) and a.name == name and isinstance(b, A.Index) \
+                    and isinstance(b.base, A.Id) and b.base.name in ("ones", "zeros", "repmat") \
+                    and not any(isinstance(n, A.Id) and n.name == name for n in _walk(b)):
+                return name
     if isinstance(e, A.Index) and isinstance(e.base, A.Id) and e.base.name in SHAPE_REDUCERS \
             and e.args and isinstance(e.args[0], A.Id) and e.args[0].name == name \
             and not any(isinstance(n, A.Id) and n.name == name for n in _walk(e.args[1:])):
@@ -395,6 +512,62 @@ def _insert_before_returns(stmts: list, make) -> None:
                         if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
                             _insert_before_returns(x[1], make)
         i += 1
+
+
+def _size_of(e, x: str) -> bool:
+    """e is size(x) or size(x, ...)."""
+    return isinstance(e, A.Index) and isinstance(e.base, A.Id) and e.base.name == "size" \
+        and e.args and isinstance(e.args[0], A.Id) and e.args[0].name == x
+
+
+def row_to_col_rewrite(body: list) -> None:
+    """[m, n] = size(x); if (m == 1) x = x'; [m, n] = size(x); end -- the idiom that
+    makes a vector a column -- becomes x = o2f_row2col(x) (and the size statements),
+    so that the column x can have its own variable."""
+    for k, st in enumerate(list(body)):
+        if not (isinstance(st, A.If) and len(st.clauses) == 1 and not st.else_body):
+            continue
+        cond, b = st.clauses[0]
+        if not (b and isinstance(b[0], A.Assign) and len(b[0].targets) == 1
+                and isinstance(b[0].targets[0], A.Id) and isinstance(b[0].expr, A.Postfix)
+                and b[0].expr.op in ("'", ".'") and isinstance(b[0].expr.operand, A.Id)
+                and b[0].expr.operand.name == b[0].targets[0].name):
+            continue
+        x = b[0].targets[0].name
+        if not all(isinstance(s2, A.Assign) and _size_of(s2.expr, x) for s2 in b[1:]):
+            continue
+        if not (isinstance(cond, A.BinOp) and cond.op == "=="):
+            continue
+        sides = [cond.left, cond.right]
+        one = [isinstance(sd, A.Num) and sd.text == "1" for sd in sides]
+        if not any(one):
+            continue
+        other = sides[1] if one[0] else sides[0]
+        ok = False
+        if isinstance(other, A.Index) and _size_of(other, x) and len(other.args) == 2 \
+                and isinstance(other.args[1], A.Num) and other.args[1].text == "1":
+            ok = True               # size(x, 1) == 1
+        elif isinstance(other, A.Id):
+            # m == 1, with m the first output of the last size(x) before the if
+            for prev in reversed(body[:body.index(st)]):
+                if isinstance(prev, A.Assign) and any(
+                        isinstance(t, A.Id) and t.name == other.name for t in prev.targets):
+                    ok = _size_of(prev.expr, x) and isinstance(prev.targets[0], A.Id) \
+                        and prev.targets[0].name == other.name \
+                        and (len(prev.expr.args) == 1 and len(prev.targets) >= 2
+                             or len(prev.expr.args) == 2 and isinstance(prev.expr.args[1], A.Num)
+                             and prev.expr.args[1].text == "1")
+                    break
+                if any(isinstance(n, A.Id) and n.name in (other.name, x) for n in _walk(prev)):
+                    break
+        if not ok:
+            continue
+        line = b[0].line
+        conv = A.Assign(targets=[A.Id(x, line)],
+                        expr=A.Index(A.Id("o2f_row2col", line), [A.Id(x, line)], line),
+                        printed=False, line=line)
+        i = body.index(st)
+        body[i:i + 1] = [conv] + b[1:]
 
 
 def split_reorientations(body: list, params=None, outputs=(), protected=()) -> None:
@@ -491,8 +664,10 @@ def split_loop_reorientations(body: list, protected=()) -> None:
             _rename(st.expr, name, new)
 
 
-def _first_use_is_whole_assign(body: list, name: str) -> bool:
-    """The first statement mentioning ``name`` assigns it whole without reading it."""
+def _first_use_is_whole_assign(body: list, name: str, indexed: bool = False) -> bool:
+    """The first statement mentioning ``name`` assigns it whole without reading it
+    (with ``indexed``, also name(i, ...) = value, which creates a variable that does
+    not exist yet)."""
     for st in body:
         if isinstance(st, A.Global):
             continue
@@ -500,6 +675,11 @@ def _first_use_is_whole_assign(body: list, name: str) -> bool:
             or isinstance(st, A.For) and st.var == name
         if not mentions:
             continue
+        if indexed and isinstance(st, A.Assign) and len(st.targets) == 1 \
+                and isinstance(st.targets[0], A.Index) \
+                and isinstance(st.targets[0].base, A.Id) and st.targets[0].base.name == name:
+            return not any(isinstance(n, A.Id) and n.name == name
+                           for n in _walk([st.expr] + list(st.targets[0].args)))
         return isinstance(st, A.Assign) and len(st.targets) == 1 \
             and isinstance(st.targets[0], A.Id) and st.targets[0].name == name \
             and not any(isinstance(n, A.Id) and n.name == name for n in _walk(st.expr))
@@ -530,13 +710,31 @@ def split_branch_reorientations(body: list, protected=()) -> None:
     # a variable local to each branch (assigned whole at its first mention there, not
     # used before or after the if): its own name in each branch, so that each can
     # have its own type
+    _split_branch_locals(body, set(protected), used)
+
+
+def _split_branch_locals(body: list, protected: set, used: set, in_loop=False) -> None:
     for k, st in enumerate(body):
-        if not isinstance(st, A.If):
+        if isinstance(st, (A.For, A.While)):
+            # inside a loop: names used anywhere outside it (or as its variable) stay
+            outside = {n.name for n in _walk(body[:k] + body[k + 1:]) if isinstance(n, A.Id)}
+            if isinstance(st, A.For):
+                outside |= {st.var} | {n.name for n in _walk(st.expr) if isinstance(n, A.Id)}
+            else:
+                outside |= {n.name for n in _walk(st.cond) if isinstance(n, A.Id)}
+            _split_branch_locals(st.body, protected | outside, used, True)
+            continue
+        if isinstance(st, A.If):
+            conds = {n.name for c, _ in st.clauses for n in _walk(c) if isinstance(n, A.Id)}
+            branches = [b for _, b in st.clauses] + ([st.else_body] if st.else_body else [])
+        elif isinstance(st, A.Switch):
+            conds = {n.name for n in _walk([st.expr] + [v for v, _ in st.cases])
+                     if isinstance(n, A.Id)}
+            branches = [b for _, b in st.cases] + ([st.otherwise] if st.otherwise else [])
+        else:
             continue
         before = {n.name for n in _walk(body[:k]) if isinstance(n, A.Id)}
         later = {n.name for n in _walk(body[k + 1:]) if isinstance(n, A.Id)}
-        conds = {n.name for c, _ in st.clauses for n in _walk(c) if isinstance(n, A.Id)}
-        branches = [b for _, b in st.clauses] + ([st.else_body] if st.else_body else [])
         names = {}
         for bi, b in enumerate(branches):
             for n in _walk(b):
@@ -546,7 +744,8 @@ def split_branch_reorientations(body: list, protected=()) -> None:
             if len(where) < 2 or name in before or name in later or name in conds \
                     or name in protected:
                 continue
-            if not all(_first_use_is_whole_assign(branches[bi], name) for bi in where):
+            if not all(_first_use_is_whole_assign(branches[bi], name, not in_loop)
+                       for bi in where):
                 continue
             for bi in sorted(where)[1:]:
                 new = _fresh_name(name, used)

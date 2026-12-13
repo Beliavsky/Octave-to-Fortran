@@ -19,6 +19,10 @@ real(dp), parameter, public :: nan = transfer(9221120237041090560_int64, 1.0_dp)
 ! number of significant digits used for display ("format short" / "format long")
 integer, save :: out_prec = 5
 logical, save :: out_e = .false.     ! format short e / format long e
+integer, save :: gk_budget = 5000
+! Octave 6 leaves its output stream left-justified after printf's %-Ns, which shows
+! exact zeros in displayed matrices left-aligned until a %s without '-'
+logical, save, public :: oct_left_zero = .false.
 real(dp), save :: ode_opt(4) = [1.0e-3_dp, 1.0e-6_dp, -1.0_dp, -1.0_dp]  ! RelTol AbsTol MaxStep InitialStep
 integer, parameter :: term_width = 80
 integer(int64), save :: tic_count = -1
@@ -152,7 +156,7 @@ public :: svd_sub, histc_sub, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, f
 public :: fscanf_sub_m
 public :: zeros3, ones3, get_linear3, run_command
 public :: unique_rows_sub, spline_eval, mat2str_bool
-public :: ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options
+public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
 public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m, accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, blas_dot, gemv_n, gemv_t, gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn, invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
 ! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
 logical, public, save :: last_line_ok = .true.
@@ -524,6 +528,17 @@ interface expm1
 end interface expm1
 
 contains
+
+function row2col_m(x) result(r)
+   ! x', when x has one row (else x)
+   real(dp), intent(in) :: x(:, :)
+   real(dp), allocatable :: r(:, :)
+   if (size(x, 1) == 1) then
+      r = transpose(x)
+   else
+      r = x
+   end if
+end function row2col_m
 
 ! ====================================================================== IEEE helpers
 elemental logical function isnan_e(x)
@@ -1648,7 +1663,7 @@ function matrix_entry(v, fw, rd, use_e, all_int) result(s)
    else
       s = fmt_fixed(v, rd)
    end if
-   s = pad(s, fw, .false., .false.)
+   s = pad(s, fw, oct_left_zero .and. (v == 0.0_dp .or. isnan_e(v) .or. isinf_e(v)), .false.)
 end function matrix_entry
 
 subroutine print_matrix(x, is_logical, with_header, is_range)
@@ -2870,38 +2885,47 @@ end function size_dim
 
 ! ====================================================================== linear algebra
 subroutine lu_factor(a, piv, sgn, singular)
-   ! in-place LU factorization with partial pivoting (Doolittle)
+   ! in-place LU factorization with partial pivoting, column by column as
+   ! OpenBLAS's dgetf2 (which Octave uses): each entry less one dot product of what
+   ! is already computed, then the column below the pivot scaled by its reciprocal
    real(dp), intent(inout) :: a(:,:)
    integer, intent(out) :: piv(:)
    real(dp), intent(out) :: sgn
    logical, intent(out) :: singular
-   integer :: n, k, p, i
-   real(dp) :: tmp(size(a, 2))
+   integer :: n, j, p, i, k, m
+   real(dp) :: tmp(size(a, 2)), t, r
    n = size(a, 1)
    sgn = 1.0_dp
    singular = .false.
    do i = 1, n
       piv(i) = i
    end do
-   do k = 1, n
-      p = k - 1 + maxloc(abs(a(k:n, k)), 1)
-      if (a(p, k) == 0.0_dp) then
-         singular = .true.
-         cycle
-      end if
-      if (p /= k) then
-         tmp = a(k, :)
-         a(k, :) = a(p, :)
+   do j = 1, n
+      do i = 2, n
+         m = min(i, j) - 1
+         if (m == 0) cycle
+         t = 0.0_dp
+         do k = 1, m
+            t = t + a(i, k) * a(k, j)
+         end do
+         a(i, j) = a(i, j) - t
+      end do
+      p = j - 1 + maxloc(abs(a(j:n, j)), 1)
+      if (p /= j) then
+         tmp = a(j, :)
+         a(j, :) = a(p, :)
          a(p, :) = tmp
-         i = piv(k)
-         piv(k) = piv(p)
+         i = piv(j)
+         piv(j) = piv(p)
          piv(p) = i
          sgn = -sgn
       end if
-      a(k+1:n, k) = a(k+1:n, k) / a(k, k)
-      do i = k + 1, n
-         a(i, k+1:n) = a(i, k+1:n) - a(i, k) * a(k, k+1:n)
-      end do
+      if (a(j, j) == 0.0_dp) then
+         singular = .true.
+         cycle
+      end if
+      r = 1.0_dp / a(j, j)
+      a(j+1:n, j) = a(j+1:n, j) * r
    end do
 end subroutine lu_factor
 
@@ -2917,7 +2941,7 @@ subroutine lu_solve(lu, piv, b)
       y(i) = y(i) - dot_product(lu(i, 1:i-1), y(1:i-1))
    end do
    do i = n, 1, -1
-      y(i) = (y(i) - dot_product(lu(i, i+1:n), y(i+1:n))) / lu(i, i)
+      y(i) = (y(i) - dot_product(lu(i, i+1:n), y(i+1:n))) * (1.0_dp / lu(i, i))
    end do
    b = y
 end subroutine lu_solve
@@ -2971,6 +2995,25 @@ function qr_lstsq(a, b) result(x)
    end do
 end function qr_lstsq
 
+function svd_minnorm(a, b) result(x)
+   ! solution of minimum norm of a*x = b from the singular value decomposition,
+   ! singular values below eps * the largest left out (LAPACK's dgelsd with
+   ! rcond = -1, Octave's fallback for a matrix singular to machine precision)
+   real(dp), intent(in) :: a(:,:), b(:)
+   real(dp), allocatable :: x(:)
+   real(dp), allocatable :: u(:,:), s(:,:), w(:,:), c(:)
+   real(dp) :: tol
+   integer :: k
+   call svd_sub(a, 1, u, s, w)
+   tol = 0.0_dp
+   if (min(size(s, 1), size(s, 2)) > 0) tol = s(1, 1) * epsilon(1.0_dp)
+   c = matmul(transpose(u), b)
+   allocate(x(size(a, 2)), source=0.0_dp)
+   do k = 1, min(size(s, 1), size(s, 2))
+      if (s(k, k) > tol) x = x + (c(k) / s(k, k)) * w(:, k)
+   end do
+end function svd_minnorm
+
 function solve_v(a, b) result(x)
    real(dp), intent(in) :: a(:,:), b(:)
    real(dp), allocatable :: x(:)
@@ -2979,6 +3022,10 @@ function solve_v(a, b) result(x)
    real(dp) :: sgn
    logical :: singular
    if (size(a, 1) /= size(b)) call error_stop("operator \: nonconformant arguments")
+   if (size(a, 1) == 1 .and. size(a, 2) == 1) then
+      x = b / a(1, 1)          ! Octave divides by a one-element matrix as a scalar
+      return
+   end if
    if (size(a, 1) /= size(a, 2)) then
       x = qr_lstsq(a, b)
       return
@@ -2987,17 +3034,115 @@ function solve_v(a, b) result(x)
       ! a large banded matrix (finite differences): elimination within the band
       if (banded_solve(a, b, x)) return
    end if
+   if (chol_solve_v(a, b, x)) return
    lu = a
    allocate(piv(size(a, 1)))
    call lu_factor(lu, piv, sgn, singular)
    if (singular) then
       call warning("matrix singular to machine precision")
-      x = qr_lstsq(a, b)
+      x = svd_minnorm(a, b)
+      return
+   end if
+   if (lu_tiny_rcond(a, lu, piv)) then
+      ! Octave: singular to machine precision (rcond + 1 == 1), so the solution of
+      ! minimum norm from its least-squares fallback
+      call warning("matrix singular to machine precision")
+      x = svd_minnorm(a, b)
       return
    end if
    x = b
    call lu_solve(lu, piv, x)
 end function solve_v
+
+logical function chol_solve_v(a, b, x) result(ok)
+   ! Octave's a \ b for a symmetric a with a positive diagonal: Cholesky (as
+   ! OpenBLAS's dpotf2: the diagonal by ddot, the row by dgemv and a scaling by the
+   ! reciprocal of the pivot), then the two triangular solves with the reciprocals
+   ! of the diagonal; .false. (and LU is used) when a is not positive definite
+   real(dp), intent(in) :: a(:,:), b(:)
+   real(dp), allocatable, intent(out) :: x(:)
+   real(dp), allocatable :: r(:,:), dinv(:)
+   real(dp) :: ajj
+   integer :: n, i, j
+   ok = .false.
+   n = size(a, 1)
+   if (n < 2) return
+   do j = 1, n
+      if (.not. (a(j, j) > 0.0_dp)) return
+      do i = 1, j - 1
+         if (a(i, j) /= a(j, i)) return
+      end do
+   end do
+   r = a
+   allocate(dinv(n))
+   do j = 1, n
+      ajj = r(j, j)
+      if (j > 1) ajj = ajj - blas_dot(r(1:j-1, j), r(1:j-1, j))
+      if (.not. (ajj > 0.0_dp)) return
+      ajj = sqrt(ajj)
+      r(j, j) = ajj
+      if (j < n) then
+         if (j > 1) r(j, j+1:n) = r(j, j+1:n) - gemv_t(r(1:j-1, j+1:n), r(1:j-1, j))
+         r(j, j+1:n) = r(j, j+1:n) * (1.0_dp / ajj)
+      end if
+      dinv(j) = 1.0_dp / ajj
+   end do
+   x = b
+   ! r' * y = b
+   do i = 1, n
+      x(i) = x(i) * dinv(i)
+      x(i+1:n) = x(i+1:n) - r(i, i+1:n) * x(i)
+   end do
+   ! r * x = y
+   do i = n, 1, -1
+      x(i) = x(i) * dinv(i)
+      x(1:i-1) = x(1:i-1) - r(1:i-1, i) * x(i)
+   end do
+   ok = .true.
+end function chol_solve_v
+
+logical function lu_tiny_rcond(a, lu, piv) result(tiny)
+   ! rcond(a) + 1 == 1, from a lower bound of norm(inv(a), 1) (two solves with the
+   ! LU factors), so that a matrix is never wrongly called singular
+   real(dp), intent(in) :: a(:,:), lu(:,:)
+   integer, intent(in) :: piv(:)
+   real(dp), allocatable :: t(:)
+   real(dp) :: anorm, est, rc
+   integer :: n, i
+   volatile :: rc
+   n = size(a, 1)
+   tiny = .false.
+   if (n == 0) return
+   anorm = maxval(sum(abs(a), dim=1))
+   if (anorm == 0.0_dp) return
+   t = [(1.0_dp / n, i = 1, n)]
+   call lu_solve(lu, piv, t)
+   est = sum(abs(t))
+   t = [((-1.0_dp) ** (i - 1) * (1.0_dp + real(i - 1, dp) / max(n - 1, 1)), i = 1, n)]
+   t = t / sum(abs(t))
+   call lu_solve(lu, piv, t)
+   est = max(est, sum(abs(t)))
+   if (isnan_e(est)) then
+      tiny = .true.
+      return
+   end if
+   rc = 1.0_dp / (anorm * est)
+   if (rc < 1.0e-6_dp .and. .not. (rc + 1.0_dp == 1.0_dp)) then
+      ! ill-conditioned: norm(inv(a), 1) itself, column by column
+      do i = 1, n
+         t = 0.0_dp
+         t(i) = 1.0_dp
+         call lu_solve(lu, piv, t)
+         est = max(est, sum(abs(t)))
+      end do
+      if (isnan_e(est)) then
+         tiny = .true.
+         return
+      end if
+      rc = 1.0_dp / (anorm * est)
+   end if
+   tiny = (rc + 1.0_dp == 1.0_dp)
+end function lu_tiny_rcond
 
 logical function banded_solve(a, b, x) result(ok)
    ! Gaussian elimination with partial pivoting restricted to the band of a (as
@@ -3228,8 +3373,10 @@ subroutine jacobi_eig(a_in, w, v)
    n = size(a_in, 1)
    if (n /= size(a_in, 2)) call error_stop("eig: argument must be a square matrix")
    if (maxval(abs(a_in - transpose(a_in)), mask=.true.) > &
-       1.0e-10_dp * max(1.0_dp, maxval(abs(a_in)))) &
-      call error_stop("eig: only symmetric matrices are supported")
+       1.0e-10_dp * max(1.0_dp, maxval(abs(a_in)))) then
+      call eig_general_vec(a_in, w, v)
+      return
+   end if
    a = 0.5_dp * (a_in + transpose(a_in))
    v = eye_1(n)
    do sweep = 1, 100
@@ -3385,147 +3532,64 @@ subroutine balance_scale(b)
 end subroutine balance_scale
 
 subroutine hqr_eig(a_in, wr, wi)
-   ! eigenvalues of a nonsymmetric real matrix (balancing, Hessenberg form, then
-   ! Francis double-shift QR as in EISPACK hqr), in the order of the Schur form
+   ! eigenvalues of a nonsymmetric real matrix as LAPACK's dgeev (which Octave
+   ! uses): balancing (dgebal), Hessenberg form (dgehd2), then dlahqr; in the order
+   ! of the Schur form
    real(dp), intent(in) :: a_in(:,:)
    real(dp), allocatable, intent(out) :: wr(:), wi(:)
-   real(dp), allocatable :: h(:,:), q(:,:), a(:,:)
-   integer :: n, nn, m, l, k, j, its, i, mmin
-   real(dp) :: z, y, x, w, v, u, t, s, r, p, qq, anorm
+   real(dp), allocatable :: a(:,:)
+   integer :: n, ilo, ihi, i
+   logical :: ok
    a = a_in
-   call balance_scale(a)
-   call hess_sub(a, q, h)
    n = size(a, 1)
    allocate(wr(n), wi(n), source=0.0_dp)
-   anorm = 0.0_dp
-   do i = 1, n
-      do j = max(i - 1, 1), n
-         anorm = anorm + abs(h(i, j))
-      end do
+   if (n == 0) return
+   call dgebal_full(a, ilo, ihi)
+   call dgehd2_(a, ilo, ihi)
+   do i = 1, ilo - 1
+      wr(i) = a(i, i)
    end do
-   nn = n
-   t = 0.0_dp
-   p = 0; qq = 0; r = 0
-   do while (nn >= 1)
-      its = 0
-      do
-         do l = nn, 2, -1
-            s = abs(h(l - 1, l - 1)) + abs(h(l, l))
-            if (s == 0.0_dp) s = anorm
-            if (abs(h(l, l - 1)) + s == s) then
-               h(l, l - 1) = 0.0_dp
-               exit
-            end if
-         end do
-         if (l < 2) l = 1
-         x = h(nn, nn)
-         if (l == nn) then
-            wr(nn) = x + t
-            wi(nn) = 0.0_dp
-            nn = nn - 1
-            exit
-         end if
-         y = h(nn - 1, nn - 1)
-         w = h(nn, nn - 1) * h(nn - 1, nn)
-         if (l == nn - 1) then
-            p = 0.5_dp * (y - x)
-            qq = p * p + w
-            z = sqrt(abs(qq))
-            x = x + t
-            if (qq >= 0.0_dp) then
-               z = p + sign(z, p)
-               wr(nn - 1) = x + z
-               wr(nn) = wr(nn - 1)
-               if (z /= 0.0_dp) wr(nn) = x - w / z
-               wi(nn - 1) = 0.0_dp
-               wi(nn) = 0.0_dp
-            else
-               wr(nn - 1) = x + p
-               wr(nn) = x + p
-               wi(nn - 1) = z
-               wi(nn) = -z
-            end if
-            nn = nn - 2
-            exit
-         end if
-         if (its == 60) call error_stop("eig: too many iterations")
-         if (its == 10 .or. its == 20) then
-            t = t + x
-            do i = 1, nn
-               h(i, i) = h(i, i) - x
-            end do
-            s = abs(h(nn, nn - 1)) + abs(h(nn - 1, nn - 2))
-            x = 0.75_dp * s
-            y = x
-            w = -0.4375_dp * s * s
-         end if
-         its = its + 1
-         do m = nn - 2, l, -1
-            z = h(m, m)
-            r = x - z
-            s = y - z
-            p = (r * s - w) / h(m + 1, m) + h(m, m + 1)
-            qq = h(m + 1, m + 1) - z - r - s
-            r = h(m + 2, m + 1)
-            s = abs(p) + abs(qq) + abs(r)
-            p = p / s; qq = qq / s; r = r / s
-            if (m == l) exit
-            u = abs(h(m, m - 1)) * (abs(qq) + abs(r))
-            v = abs(p) * (abs(h(m - 1, m - 1)) + abs(z) + abs(h(m + 1, m + 1)))
-            if (u + v == v) exit
-         end do
-         do i = m + 2, nn
-            h(i, i - 2) = 0.0_dp
-            if (i /= m + 2) h(i, i - 3) = 0.0_dp
-         end do
-         do k = m, nn - 1
-            if (k /= m) then
-               p = h(k, k - 1)
-               qq = h(k + 1, k - 1)
-               r = 0.0_dp
-               if (k /= nn - 1) r = h(k + 2, k - 1)
-               x = abs(p) + abs(qq) + abs(r)
-               if (x /= 0.0_dp) then
-                  p = p / x; qq = qq / x; r = r / x
-               end if
-            end if
-            s = sign(sqrt(p * p + qq * qq + r * r), p)
-            if (s /= 0.0_dp) then
-               if (k == m) then
-                  if (l /= m) h(k, k - 1) = -h(k, k - 1)
-               else
-                  h(k, k - 1) = -s * x
-               end if
-               p = p + s
-               x = p / s
-               y = qq / s
-               z = r / s
-               qq = qq / p
-               r = r / p
-               do j = k, nn
-                  p = h(k, j) + qq * h(k + 1, j)
-                  if (k /= nn - 1) then
-                     p = p + r * h(k + 2, j)
-                     h(k + 2, j) = h(k + 2, j) - p * z
-                  end if
-                  h(k + 1, j) = h(k + 1, j) - p * y
-                  h(k, j) = h(k, j) - p * x
-               end do
-               mmin = min(nn, k + 3)
-               do i = l, mmin
-                  p = x * h(i, k) + y * h(i, k + 1)
-                  if (k /= nn - 1) then
-                     p = p + z * h(i, k + 2)
-                     h(i, k + 2) = h(i, k + 2) - p * r
-                  end if
-                  h(i, k + 1) = h(i, k + 1) - p * qq
-                  h(i, k) = h(i, k) - p
-               end do
-            end if
-         end do
-      end do
+   do i = ihi + 1, n
+      wr(i) = a(i, i)
    end do
+   call dlahqr_eig(a, wr, wi, ok, ilo, ihi)
+   if (.not. ok) call error_stop("eig: the QR algorithm failed to converge")
 end subroutine hqr_eig
+
+subroutine eig_general_vec(a, w, v)
+   ! real eigenvalues (in the order of the Schur form) and unit eigenvectors of a
+   ! nonsymmetric real matrix, the vectors by inverse iteration
+   real(dp), intent(in) :: a(:,:)
+   real(dp), allocatable, intent(out) :: w(:), v(:,:)
+   real(dp), allocatable :: wi(:), m(:,:), x(:)
+   integer, allocatable :: piv(:)
+   real(dp) :: sgn, shift, anorm
+   logical :: singular
+   integer :: n, k, it, i, tries
+   n = size(a, 1)
+   call hqr_eig(a, w, wi)
+   if (any(wi /= 0.0_dp)) call error_stop("eig: complex eigenvalues of a nonsymmetric matrix are not supported")
+   anorm = max(maxval(abs(a)), tiny(1.0_dp))
+   allocate(v(n, n), piv(n))
+   do k = 1, n
+      shift = w(k) + 2 * epsilon(1.0_dp) * anorm
+      do tries = 1, 10
+         m = a
+         do i = 1, n
+            m(i, i) = m(i, i) - shift
+         end do
+         call lu_factor(m, piv, sgn, singular)
+         if (.not. singular) exit
+         shift = shift + 16 * epsilon(1.0_dp) * anorm * tries
+      end do
+      x = [(1.0_dp + real(i - 1, dp) / n, i = 1, n)]
+      do it = 1, 3
+         call lu_solve(m, piv, x)
+         x = x / norm2(x)
+      end do
+      v(:, k) = x
+   end do
+end subroutine eig_general_vec
 
 function eig_general_real(a) result(wr)
    ! real eigenvalues of a nonsymmetric real matrix (complex ones are an error here)
@@ -5152,25 +5216,65 @@ subroutine gk15(f, a, b, res, err)
    integer :: j
    c = 0.5_dp * (a + b)
    h = 0.5_dp * (b - a)
-   rk = wk(8) * f(c)
-   rg = wg(4) * f(c)
+   ! (like Octave's quadcc, a value that is not finite is left out: taken as 0)
+   rk = wk(8) * fin(f(c))
+   rg = wg(4) * fin(f(c))
    do j = 1, 7
-      fp = f(c + h * xk(j))
-      fm = f(c - h * xk(j))
+      fp = fin(f(c + h * xk(j)))
+      fm = fin(f(c - h * xk(j)))
       rk = rk + wk(j) * (fp + fm)
       if (mod(j, 2) == 0) rg = rg + wg(j / 2) * (fp + fm)
    end do
    res = rk * h
    err = abs((rk - rg) * h)
+contains
+   real(dp) function fin(v)
+      real(dp), intent(in) :: v
+      fin = v
+      if (isnan_e(v) .or. isinf_e(v)) fin = 0.0_dp
+   end function fin
 end subroutine gk15
 
+real(dp) function global_gk(f, a, b, tol) result(res)
+   ! globally adaptive Gauss-Kronrod: split the interval of largest error estimate
+   ! until the total error is below tol (at most 20000 intervals)
+   procedure(fun_s_s) :: f
+   real(dp), intent(in) :: a, b, tol
+   integer, parameter :: nmax = 20000
+   real(dp), allocatable :: lo(:), hi(:), val(:), er(:)
+   real(dp) :: m
+   integer :: n, k
+   allocate(lo(nmax), hi(nmax), val(nmax), er(nmax))
+   n = 1
+   lo(1) = a
+   hi(1) = b
+   call gk15(f, a, b, val(1), er(1))
+   do while (n < nmax)
+      if (sum(er(1:n)) <= tol) exit
+      k = maxloc(er(1:n), 1)
+      m = 0.5_dp * (lo(k) + hi(k))
+      if (.not. (abs(hi(k) - lo(k)) > 4.0_dp * spacing(max(abs(lo(k)), abs(hi(k)))))) exit
+      n = n + 1
+      lo(n) = m
+      hi(n) = hi(k)
+      hi(k) = m
+      call gk15(f, lo(k), hi(k), val(k), er(k))
+      call gk15(f, lo(n), hi(n), val(n), er(n))
+   end do
+   res = sum(val(1:n))
+end function global_gk
+
 recursive real(dp) function adapt_gk(f, a, b, tol, depth) result(res)
+   ! (gk_budget bounds the work of one integral: an integrand that never settles,
+   ! such as one with singular end points, would otherwise take 2^50 steps)
    procedure(fun_s_s) :: f
    real(dp), intent(in) :: a, b, tol
    integer, intent(in) :: depth
    real(dp) :: err, m
    call gk15(f, a, b, res, err)
-   if (err <= tol .or. depth >= 50 .or. abs(b - a) < 1.0e-14_dp * max(1.0_dp, abs(a))) return
+   gk_budget = gk_budget - 1
+   if (err <= tol .or. depth >= 50 .or. abs(b - a) < 1.0e-14_dp * max(1.0_dp, abs(a)) &
+       .or. gk_budget <= 0) return
    m = 0.5_dp * (a + b)
    res = adapt_gk(f, a, m, 0.5_dp * tol, depth + 1) + adapt_gk(f, m, b, 0.5_dp * tol, depth + 1)
 end function adapt_gk
@@ -5184,13 +5288,18 @@ real(dp) function integral(f, a, b)
       integral = 0
       return
    end if
+   gk_budget = 5000
    if (isinf_e(a) .or. isinf_e(b)) then
       integral = integral_inf()
       return
    end if
    call gk15(f, a, b, est, err)
    tol = max(1.0e-10_dp, 1.0e-6_dp * abs(est))
+   gk_budget = 5000
    integral = adapt_gk(f, a, b, tol, 0)
+   ! the budget ran out (an integrand that is hard everywhere or singular): refine
+   ! where the error is largest instead
+   if (gk_budget <= 0) integral = global_gk(f, a, b, tol)
 contains
    real(dp) function integral_inf()
       ! x = t/(1-t^2) maps (-1, 1) onto the real line
@@ -6302,15 +6411,13 @@ end function mpower_z
 
 ! ---------------------------------------------------------------------- polynomial roots
 function roots_c(p_in) result(z)
-   ! roots of a polynomial with complex coefficients (highest power first), by the
-   ! Aberth-Ehrlich iteration polished with Newton's method; ordered as roots()
+   ! roots of a polynomial with complex coefficients (highest power first), as
+   ! Octave: the eigenvalues of the companion matrix (balanced as zgebal, then the
+   ! QR algorithm of zlahqr, in the order of its Schur form), then the zero roots
    complex(dp), intent(in) :: p_in(:)
    complex(dp), allocatable :: z(:)
-   complex(dp), allocatable :: p(:), w(:)
-   complex(dp) :: f, df, ratio, s, tmp
-   integer :: lo, hi, n, nz, i, k, it, j
-   real(dp) :: rad
-   logical :: done
+   complex(dp), allocatable :: a(:,:)
+   integer :: lo, hi, n, nz, k
    lo = 1
    do while (lo <= size(p_in))
       if (p_in(lo) /= (0.0_dp, 0.0_dp)) exit
@@ -6327,62 +6434,1025 @@ function roots_c(p_in) result(z)
       allocate(z(0))
       return
    end if
-   p = p_in(lo:hi) / p_in(lo)
-   n = size(p) - 1
-   allocate(w(n))
-   if (n >= 1) then
-      rad = 1.0_dp + maxval(abs(p(2:)))
-      rad = min(rad, 2.0_dp * maxval(abs(p(2:))**(1.0_dp / [(real(k, dp), k = 1, n)])) + 1.0e-3_dp)
-      do k = 1, n
-         w(k) = rad * exp(cmplx(0.0_dp, 2.0_dp * pi * (k - 0.75_dp) / n, kind=dp))
-      end do
-      do it = 1, 500
-         done = .true.
-         do k = 1, n
-            f = p(1); df = 0
-            do j = 2, n + 1
-               df = df * w(k) + f
-               f = f * w(k) + p(j)
-            end do
-            if (abs(f) == 0) cycle
-            ratio = f / df
-            s = 0
-            do i = 1, n
-               if (i /= k) s = s + 1.0_dp / (w(k) - w(i))
-            end do
-            tmp = ratio / (1.0_dp - ratio * s)
-            w(k) = w(k) - tmp
-            if (abs(tmp) > 1.0e-15_dp * max(1.0_dp, abs(w(k)))) done = .false.
-         end do
-         if (done) exit
-      end do
-      do k = 1, n
-         do it = 1, 3
-            f = p(1); df = 0
-            do j = 2, n + 1
-               df = df * w(k) + f
-               f = f * w(k) + p(j)
-            end do
-            if (abs(df) == 0) exit
-            w(k) = w(k) - f / df
-         end do
-      end do
-      do i = 2, n
-         tmp = w(i)
-         k = i - 1
-         do while (k >= 1)
-            if (real(w(k)) > real(tmp) .or. (real(w(k)) == real(tmp) .and. &
-                aimag(w(k)) >= aimag(tmp))) exit
-            w(k + 1) = w(k)
-            k = k - 1
-         end do
-         w(k + 1) = tmp
-      end do
-   end if
+   n = hi - lo
    allocate(z(n + nz))
-   z(1:n) = w
-   z(n + 1:) = (0.0_dp, 0.0_dp)
+   if (n >= 1) then
+      allocate(a(n, n), source=(0.0_dp, 0.0_dp))
+      do k = 1, n
+         a(1, k) = -p_in(lo + k) / p_in(lo)
+      end do
+      do k = 2, n
+         a(k, k - 1) = (1.0_dp, 0.0_dp)
+      end do
+      call zgebal_scale(a)
+      call zlahqr_eig(a, z(1:n))
+   end if
+   z(n+1:) = (0.0_dp, 0.0_dp)
 end function roots_c
+
+subroutine dgebal_scale(a)
+   ! the scaling loop of LAPACK's dgebal (powers of 2 balancing row and column norms)
+   real(dp), intent(inout) :: a(:,:)
+   real(dp), parameter :: sclfac = 2.0_dp, factor = 0.95_dp
+   real(dp) :: c, r, ca, ra, g, f, s, sfmin1, sfmax1, sfmin2, sfmax2
+   real(dp), allocatable :: scal(:)
+   logical :: noconv
+   integer :: n, i
+   n = size(a, 1)
+   allocate(scal(n), source=1.0_dp)
+   sfmin1 = tiny(1.0_dp) / (epsilon(1.0_dp) * 0.5_dp)
+   sfmax1 = 1.0_dp / sfmin1
+   sfmin2 = sfmin1 * sclfac
+   sfmax2 = 1.0_dp / sfmin2
+   noconv = .true.
+   do while (noconv)
+      noconv = .false.
+      do i = 1, n
+         c = nrm2_x(a(:, i))
+         r = nrm2_x(a(i, :))
+         ca = abs(a(maxloc(abs(a(:, i)), 1), i))
+         ra = abs(a(i, maxloc(abs(a(i, :)), 1)))
+         if (c == 0.0_dp .or. r == 0.0_dp) cycle
+         g = r / sclfac
+         f = 1.0_dp
+         s = c + r
+         do while (.not. (c >= g .or. max(f, c, ca) >= sfmax2 .or. min(r, g, ra) <= sfmin2))
+            f = f * sclfac; c = c * sclfac; ca = ca * sclfac
+            r = r / sclfac; g = g / sclfac; ra = ra / sclfac
+         end do
+         g = c / sclfac
+         do while (.not. (g < r .or. max(r, ra) >= sfmax2 .or. min(f, c, g, ca) <= sfmin2))
+            f = f / sclfac; c = c / sclfac; g = g / sclfac; ca = ca / sclfac
+            r = r * sclfac; ra = ra * sclfac
+         end do
+         if (c + r >= factor * s) cycle
+         if (f < 1.0_dp .and. scal(i) < 1.0_dp) then
+            if (f * scal(i) <= sfmin1) cycle
+         end if
+         if (f > 1.0_dp .and. scal(i) > 1.0_dp) then
+            if (scal(i) >= sfmax1 / f) cycle
+         end if
+         g = 1.0_dp / f
+         scal(i) = scal(i) * f
+         noconv = .true.
+         a(i, :) = a(i, :) * g
+         a(:, i) = a(:, i) * f
+      end do
+   end do
+end subroutine dgebal_scale
+
+real(dp) function nrm2_x(x)
+   ! 2-norm accumulated in extended precision (as OpenBLAS's x87 dnrm2 kernel)
+   real(dp), intent(in) :: x(:)
+   integer, parameter :: xp = selected_real_kind(18)
+   real(xp) :: acc
+   integer :: i
+   acc = 0
+   do i = 1, size(x)
+      acc = acc + real(x(i), xp)**2
+   end do
+   nrm2_x = real(sqrt(acc), dp)
+end function nrm2_x
+
+real(dp) function dlapy2_(x, y)
+   real(dp), intent(in) :: x, y
+   real(dp) :: w, z
+   w = max(abs(x), abs(y))
+   z = min(abs(x), abs(y))
+   if (z == 0.0_dp) then
+      dlapy2_ = w
+   else
+      dlapy2_ = w * sqrt(1.0_dp + (z / w)**2)
+   end if
+end function dlapy2_
+
+subroutine dlarfg_(n, alpha, x, tau)
+   ! LAPACK's dlarfg (x of n - 1 elements)
+   integer, intent(in) :: n
+   real(dp), intent(inout) :: alpha, x(:)
+   real(dp), intent(out) :: tau
+   real(dp) :: xnorm, beta
+   tau = 0.0_dp
+   if (n <= 1) return
+   xnorm = nrm2_x(x(1:n-1))
+   if (xnorm == 0.0_dp) return
+   beta = -sign(dlapy2_(alpha, xnorm), alpha)
+   tau = (beta - alpha) / beta
+   x(1:n-1) = x(1:n-1) * (1.0_dp / (alpha - beta))
+   alpha = beta
+end subroutine dlarfg_
+
+subroutine dlanv2_(a, b, c, d, rt1r, rt1i, rt2r, rt2i)
+   ! LAPACK's dlanv2: Schur form of a real 2 x 2 block and its eigenvalues
+   real(dp), intent(inout) :: a, b, c, d
+   real(dp), intent(out) :: rt1r, rt1i, rt2r, rt2i
+   real(dp) :: temp, p, bcmax, bcmis, scale, z, tau, cs, sn, sigma, aa, bb, cc, dd, &
+               sab, sac, cs1, sn1, eps
+   eps = epsilon(1.0_dp)
+   if (c == 0.0_dp) then
+      cs = 1; sn = 0
+   else if (b == 0.0_dp) then
+      cs = 0; sn = 1
+      temp = d; d = a; a = temp
+      b = -c; c = 0
+   else if ((a - d) == 0.0_dp .and. sign(1.0_dp, b) /= sign(1.0_dp, c)) then
+      cs = 1; sn = 0
+   else
+      temp = a - d
+      p = 0.5_dp * temp
+      bcmax = max(abs(b), abs(c))
+      bcmis = min(abs(b), abs(c)) * sign(1.0_dp, b) * sign(1.0_dp, c)
+      scale = max(abs(p), bcmax)
+      z = (p / scale) * p + (bcmax / scale) * bcmis
+      if (z >= 4.0_dp * eps) then
+         z = p + sign(sqrt(scale) * sqrt(z), p)
+         a = d + z
+         d = d - (bcmax / z) * bcmis
+         tau = dlapy2_(c, z)
+         cs = z / tau
+         sn = c / tau
+         b = b - c
+         c = 0
+      else
+         sigma = b + c
+         p = 0.5_dp * temp
+         tau = dlapy2_(sigma, temp)
+         cs = sqrt(0.5_dp * (1.0_dp + abs(sigma) / tau))
+         sn = -(p / (tau * cs)) * sign(1.0_dp, sigma)
+         aa = a * cs + b * sn
+         bb = -a * sn + b * cs
+         cc = c * cs + d * sn
+         dd = -c * sn + d * cs
+         a = aa * cs + cc * sn
+         b = bb * cs + dd * sn
+         c = -aa * sn + cc * cs
+         d = -bb * sn + dd * cs
+         temp = 0.5_dp * (a + d)
+         a = temp
+         d = temp
+         if (c /= 0.0_dp) then
+            if (b /= 0.0_dp) then
+               if (sign(1.0_dp, b) == sign(1.0_dp, c)) then
+                  sab = sqrt(abs(b))
+                  sac = sqrt(abs(c))
+                  p = sign(sab * sac, c)
+                  tau = 1.0_dp / sqrt(abs(b + c))
+                  a = temp + p
+                  d = temp - p
+                  b = b - c
+                  c = 0
+                  cs1 = sab * tau
+                  sn1 = sac * tau
+                  temp = cs * cs1 - sn * sn1
+                  sn = cs * sn1 + sn * cs1
+                  cs = temp
+               end if
+            else
+               b = -c
+               c = 0
+               temp = cs
+               cs = -sn
+               sn = temp
+            end if
+         end if
+      end if
+   end if
+   rt1r = a
+   rt2r = d
+   if (c == 0.0_dp) then
+      rt1i = 0
+      rt2i = 0
+   else
+      rt1i = sqrt(abs(b)) * sqrt(abs(c))
+      rt2i = -rt1i
+   end if
+end subroutine dlanv2_
+
+subroutine dgebal_full(a, ilo, ihi)
+   ! LAPACK 3.9's dgebal ('B'): permutations isolating eigenvalues, then scaling
+   ! of rows and columns ilo..ihi by powers of 2
+   real(dp), intent(inout) :: a(:,:)
+   integer, intent(out) :: ilo, ihi
+   real(dp), parameter :: sclfac = 2.0_dp, factor = 0.95_dp
+   real(dp) :: c, r, ca, ra, g, f, s, sfmin1, sfmax1, sfmin2, sfmax2
+   real(dp), allocatable :: scal(:), tmp(:)
+   logical :: noconv, found
+   integer :: n, i, j, k, l, m, ii
+   n = size(a, 1)
+   allocate(scal(n), source=1.0_dp)
+   k = 1
+   l = n
+   ! rows isolating an eigenvalue: pushed down
+   do
+      found = .false.
+      if (l == 0) exit
+      do j = l, 1, -1
+         found = .true.
+         do ii = 1, l
+            if (ii == j) cycle
+            if (a(j, ii) /= 0.0_dp) then
+               found = .false.
+               exit
+            end if
+         end do
+         if (found) exit
+      end do
+      if (.not. found) exit
+      m = l
+      if (j /= m) then
+         tmp = a(1:l, j); a(1:l, j) = a(1:l, m); a(1:l, m) = tmp
+         tmp = a(j, k:n); a(j, k:n) = a(m, k:n); a(m, k:n) = tmp
+      end if
+      if (l == 1) then
+         ilo = 1; ihi = 1
+         return
+      end if
+      l = l - 1
+   end do
+   ! columns isolating an eigenvalue: pushed left
+   do
+      found = .false.
+      do j = k, l
+         found = .true.
+         do ii = k, l
+            if (ii == j) cycle
+            if (a(ii, j) /= 0.0_dp) then
+               found = .false.
+               exit
+            end if
+         end do
+         if (found) exit
+      end do
+      if (.not. found) exit
+      m = k
+      if (j /= m) then
+         tmp = a(1:l, j); a(1:l, j) = a(1:l, m); a(1:l, m) = tmp
+         tmp = a(j, k:n); a(j, k:n) = a(m, k:n); a(m, k:n) = tmp
+      end if
+      k = k + 1
+   end do
+   ilo = k
+   ihi = l
+   sfmin1 = tiny(1.0_dp) / (epsilon(1.0_dp) * 0.5_dp)
+   sfmax1 = 1.0_dp / sfmin1
+   sfmin2 = sfmin1 * sclfac
+   sfmax2 = 1.0_dp / sfmin2
+   noconv = .true.
+   do while (noconv)
+      noconv = .false.
+      do i = k, l
+         c = nrm2_x(a(k:l, i))
+         r = nrm2_x(a(i, k:l))
+         ca = abs(a(maxloc(abs(a(1:l, i)), 1), i))
+         ra = abs(a(i, k - 1 + maxloc(abs(a(i, k:n)), 1)))
+         if (c == 0.0_dp .or. r == 0.0_dp) cycle
+         g = r / sclfac
+         f = 1.0_dp
+         s = c + r
+         do while (.not. (c >= g .or. max(f, c, ca) >= sfmax2 .or. min(r, g, ra) <= sfmin2))
+            f = f * sclfac; c = c * sclfac; ca = ca * sclfac
+            r = r / sclfac; g = g / sclfac; ra = ra / sclfac
+         end do
+         g = c / sclfac
+         do while (.not. (g < r .or. max(r, ra) >= sfmax2 .or. min(f, c, g, ca) <= sfmin2))
+            f = f / sclfac; c = c / sclfac; g = g / sclfac; ca = ca / sclfac
+            r = r * sclfac; ra = ra * sclfac
+         end do
+         if (c + r >= factor * s) cycle
+         if (f < 1.0_dp .and. scal(i) < 1.0_dp) then
+            if (f * scal(i) <= sfmin1) cycle
+         end if
+         if (f > 1.0_dp .and. scal(i) > 1.0_dp) then
+            if (scal(i) >= sfmax1 / f) cycle
+         end if
+         g = 1.0_dp / f
+         scal(i) = scal(i) * f
+         noconv = .true.
+         a(i, k:n) = a(i, k:n) * g
+         a(1:l, i) = a(1:l, i) * f
+      end do
+   end do
+end subroutine dgebal_full
+
+subroutine dgehd2_(a, ilo, ihi)
+   ! LAPACK's dgehd2: Householder reduction of rows and columns ilo..ihi to upper
+   ! Hessenberg form (dgemv and dger in OpenBLAS's order)
+   real(dp), intent(inout) :: a(:,:)
+   integer, intent(in) :: ilo, ihi
+   real(dp), allocatable :: v(:), w(:)
+   real(dp) :: tau, aii, alpha
+   integer :: n, i, j, m
+   n = size(a, 1)
+   do i = ilo, ihi - 1
+      m = ihi - i
+      alpha = a(i + 1, i)
+      v = a(min(i + 2, n):ihi, i)
+      if (i + 2 > ihi) v = [real(dp) ::]
+      w = [(0.0_dp, j = 1, max(m - 1, 1))]
+      if (m - 1 >= 1) w(1:m-1) = v
+      call dlarfg_(m, alpha, w, tau)
+      if (m - 1 >= 1) a(i + 2:ihi, i) = w(1:m-1)
+      aii = alpha
+      v = [1.0_dp, a(i + 2:ihi, i)]
+      if (tau /= 0.0_dp) then
+         ! right: a(1:ihi, i+1:ihi) -= tau * (a v) v'
+         w = gemv_n(a(1:ihi, i+1:ihi), v)
+         do j = 1, m
+            a(1:ihi, i + j) = a(1:ihi, i + j) + (-tau * v(j)) * w
+         end do
+         ! left: a(i+1:ihi, i+1:n) -= tau * v (a' v)'
+         w = gemv_t(a(i+1:ihi, i+1:n), v)
+         do j = 1, n - i
+            a(i+1:ihi, i + j) = a(i+1:ihi, i + j) + (-tau * w(j)) * v
+         end do
+      end if
+      a(i + 1, i) = aii
+   end do
+end subroutine dgehd2_
+
+subroutine dlahqr_eig(h, wr, wi, ok, ilo_in, ihi_in)
+   ! eigenvalues of a real upper Hessenberg matrix by LAPACK 3.9's dlahqr
+   ! (eigenvalues only, rows ilo..ihi), in the order of the Schur form
+   real(dp), intent(inout) :: h(:,:)
+   real(dp), intent(inout) :: wr(:), wi(:)
+   logical, intent(out) :: ok
+   integer, intent(in), optional :: ilo_in, ihi_in
+   integer :: ilo, ihi
+   real(dp), parameter :: dat1 = 0.75_dp, dat2 = -0.4375_dp
+   integer :: n, i, j, k, l, m, its, itmax, i1, i2, nr
+   real(dp) :: ulp, smlnum, tst, ab, ba, aa, bb, s, h11, h12, h21, h22, tr, det, rtdisc, &
+               rt1r, rt1i, rt2r, rt2i, h21s, v(3), t1, v2, v3, t2, t3, sm
+   logical :: conv
+   n = size(h, 1)
+   ilo = 1; ihi = n
+   if (present(ilo_in)) ilo = ilo_in
+   if (present(ihi_in)) ihi = ihi_in
+   ok = .true.
+   if (n == 0) return
+   if (ilo == ihi) then
+      wr(ilo) = h(ilo, ilo); wi(ilo) = 0
+      return
+   end if
+   do j = ilo, ihi - 3
+      h(j + 2, j) = 0
+      h(j + 3, j) = 0
+   end do
+   if (ilo <= ihi - 2) h(ihi, ihi - 2) = 0
+   ulp = epsilon(1.0_dp)
+   smlnum = tiny(1.0_dp) * (real(ihi - ilo + 1, dp) / ulp)
+   itmax = 30 * max(10, ihi - ilo + 1)
+   i = ihi
+   do while (i >= ilo)
+      l = ilo
+      conv = .false.
+      do its = 0, itmax
+         do k = i, l + 1, -1
+            if (abs(h(k, k - 1)) <= smlnum) exit
+            tst = abs(h(k - 1, k - 1)) + abs(h(k, k))
+            if (tst == 0.0_dp) then
+               if (k - 2 >= ilo) tst = tst + abs(h(k - 1, k - 2))
+               if (k + 1 <= ihi) tst = tst + abs(h(k + 1, k))
+            end if
+            if (abs(h(k, k - 1)) <= ulp * tst) then
+               ab = max(abs(h(k, k - 1)), abs(h(k - 1, k)))
+               ba = min(abs(h(k, k - 1)), abs(h(k - 1, k)))
+               aa = max(abs(h(k, k)), abs(h(k - 1, k - 1) - h(k, k)))
+               bb = min(abs(h(k, k)), abs(h(k - 1, k - 1) - h(k, k)))
+               s = aa + ab
+               if (ba * (ab / s) <= max(smlnum, ulp * (bb * (aa / s)))) exit
+            end if
+         end do
+         l = k
+         if (l > ilo) h(l, l - 1) = 0
+         if (l >= i - 1) then
+            conv = .true.
+            exit
+         end if
+         i1 = l
+         i2 = i
+         if (its == 10) then
+            s = abs(h(l + 1, l)) + abs(h(l + 2, l + 1))
+            h11 = dat1 * s + h(l, l)
+            h12 = dat2 * s
+            h21 = s
+            h22 = h11
+         else if (its == 20) then
+            s = abs(h(i, i - 1)) + abs(h(i - 1, i - 2))
+            h11 = dat1 * s + h(i, i)
+            h12 = dat2 * s
+            h21 = s
+            h22 = h11
+         else
+            h11 = h(i - 1, i - 1)
+            h21 = h(i, i - 1)
+            h12 = h(i - 1, i)
+            h22 = h(i, i)
+         end if
+         s = abs(h11) + abs(h12) + abs(h21) + abs(h22)
+         if (s == 0.0_dp) then
+            rt1r = 0; rt1i = 0; rt2r = 0; rt2i = 0
+         else
+            h11 = h11 / s; h21 = h21 / s; h12 = h12 / s; h22 = h22 / s
+            tr = (h11 + h22) / 2.0_dp
+            det = (h11 - tr) * (h22 - tr) - h12 * h21
+            rtdisc = sqrt(abs(det))
+            if (det >= 0.0_dp) then
+               rt1r = tr * s; rt2r = rt1r; rt1i = rtdisc * s; rt2i = -rt1i
+            else
+               rt1r = tr + rtdisc
+               rt2r = tr - rtdisc
+               if (abs(rt1r - h22) <= abs(rt2r - h22)) then
+                  rt1r = rt1r * s; rt2r = rt1r
+               else
+                  rt2r = rt2r * s; rt1r = rt2r
+               end if
+               rt1i = 0; rt2i = 0
+            end if
+         end if
+         do m = i - 2, l, -1
+            h21s = h(m + 1, m)
+            s = abs(h(m, m) - rt2r) + abs(rt2i) + abs(h21s)
+            h21s = h(m + 1, m) / s
+            v(1) = h21s * h(m, m + 1) + (h(m, m) - rt1r) * ((h(m, m) - rt2r) / s) &
+                   - rt1i * (rt2i / s)
+            v(2) = h21s * (h(m, m) + h(m + 1, m + 1) - rt1r - rt2r)
+            v(3) = h21s * h(m + 2, m + 1)
+            s = abs(v(1)) + abs(v(2)) + abs(v(3))
+            v = v / s
+            if (m == l) exit
+            if (abs(h(m, m - 1)) * (abs(v(2)) + abs(v(3))) <= ulp * abs(v(1)) * &
+                (abs(h(m - 1, m - 1)) + abs(h(m, m)) + abs(h(m + 1, m + 1)))) exit
+         end do
+         do k = m, i - 1
+            nr = min(3, i - k + 1)
+            if (k > m) v(1:nr) = h(k:k+nr-1, k - 1)
+            call dlarfg_(nr, v(1), v(2:3), t1)
+            if (k > m) then
+               h(k, k - 1) = v(1)
+               h(k + 1, k - 1) = 0
+               if (k < i - 1) h(k + 2, k - 1) = 0
+            else if (m > l) then
+               h(k, k - 1) = h(k, k - 1) * (1.0_dp - t1)
+            end if
+            v2 = v(2)
+            t2 = t1 * v2
+            if (nr == 3) then
+               v3 = v(3)
+               t3 = t1 * v3
+               do j = k, i2
+                  sm = h(k, j) + v2 * h(k + 1, j) + v3 * h(k + 2, j)
+                  h(k, j) = h(k, j) - sm * t1
+                  h(k + 1, j) = h(k + 1, j) - sm * t2
+                  h(k + 2, j) = h(k + 2, j) - sm * t3
+               end do
+               do j = i1, min(k + 3, i)
+                  sm = h(j, k) + v2 * h(j, k + 1) + v3 * h(j, k + 2)
+                  h(j, k) = h(j, k) - sm * t1
+                  h(j, k + 1) = h(j, k + 1) - sm * t2
+                  h(j, k + 2) = h(j, k + 2) - sm * t3
+               end do
+            else if (nr == 2) then
+               do j = k, i2
+                  sm = h(k, j) + v2 * h(k + 1, j)
+                  h(k, j) = h(k, j) - sm * t1
+                  h(k + 1, j) = h(k + 1, j) - sm * t2
+               end do
+               do j = i1, i
+                  sm = h(j, k) + v2 * h(j, k + 1)
+                  h(j, k) = h(j, k) - sm * t1
+                  h(j, k + 1) = h(j, k + 1) - sm * t2
+               end do
+            end if
+         end do
+      end do
+      if (.not. conv) then
+         ok = .false.
+         return
+      end if
+      if (l == i) then
+         wr(i) = h(i, i)
+         wi(i) = 0
+      else if (l == i - 1) then
+         call dlanv2_(h(i - 1, i - 1), h(i - 1, i), h(i, i - 1), h(i, i), &
+                      wr(i - 1), wi(i - 1), wr(i), wi(i))
+      end if
+      i = l - 1
+   end do
+end subroutine dlahqr_eig
+
+function roots_lapack(p) result(z)
+   ! roots of a real polynomial with nonzero first and last coefficients, as Octave:
+   ! eigenvalues of the companion matrix, balanced (dgebal), by dlahqr
+   real(dp), intent(in) :: p(:)
+   complex(dp), allocatable :: z(:)
+   real(dp), allocatable :: a(:,:), wr(:), wi(:)
+   integer :: n, k
+   logical :: ok
+   n = size(p) - 1
+   allocate(z(n), a(n, n), wr(n), wi(n))
+   if (n == 0) return
+   a = 0
+   do k = 1, n
+      a(1, k) = -p(k + 1) / p(1)
+   end do
+   do k = 2, n
+      a(k, k - 1) = 1
+   end do
+   call dgebal_scale(a)
+   call dlahqr_eig(a, wr, wi, ok)
+   if (.not. ok) call error_stop("roots: the QR algorithm failed to converge")
+   z = cmplx(wr, wi, kind=dp)
+end function roots_lapack
+
+pure real(dp) function cabs1(z)
+   complex(dp), intent(in) :: z
+   cabs1 = abs(real(z, dp)) + abs(aimag(z))
+end function cabs1
+
+subroutine zgebal_scale(a)
+   ! the scaling loop of LAPACK's zgebal (powers of 2 balancing row and column norms)
+   complex(dp), intent(inout) :: a(:,:)
+   real(dp), parameter :: sclfac = 2.0_dp, factor = 0.95_dp
+   real(dp) :: c, r, ca, ra, g, f, s, sfmin1, sfmax1, sfmin2, sfmax2
+   real(dp), allocatable :: scal(:)
+   logical :: noconv
+   integer :: n, i
+   n = size(a, 1)
+   allocate(scal(n), source=1.0_dp)
+   sfmin1 = tiny(1.0_dp) / (epsilon(1.0_dp) * 0.5_dp)
+   sfmax1 = 1.0_dp / sfmin1
+   sfmin2 = sfmin1 * sclfac
+   sfmax2 = 1.0_dp / sfmin2
+   noconv = .true.
+   do while (noconv)
+      noconv = .false.
+      do i = 1, n
+         c = sqrt(sum(abs(a(:, i))**2))
+         r = sqrt(sum(abs(a(i, :))**2))
+         ca = abs(a(maxloc(abs(real(a(:, i), dp)) + abs(aimag(a(:, i))), 1), i))
+         ra = abs(a(i, maxloc(abs(real(a(i, :), dp)) + abs(aimag(a(i, :))), 1)))
+         if (c == 0.0_dp .or. r == 0.0_dp) cycle
+         g = r / sclfac
+         f = 1.0_dp
+         s = c + r
+         do while (.not. (c >= g .or. max(f, c, ca) >= sfmax2 .or. min(r, g, ra) <= sfmin2))
+            f = f * sclfac; c = c * sclfac; ca = ca * sclfac
+            r = r / sclfac; g = g / sclfac; ra = ra / sclfac
+         end do
+         g = c / sclfac
+         do while (.not. (g < r .or. max(r, ra) >= sfmax2 .or. min(f, c, g, ca) <= sfmin2))
+            f = f / sclfac; c = c / sclfac; g = g / sclfac; ca = ca / sclfac
+            r = r * sclfac; ra = ra * sclfac
+         end do
+         if (c + r >= factor * s) cycle
+         if (f < 1.0_dp .and. scal(i) < 1.0_dp) then
+            if (f * scal(i) <= sfmin1) cycle
+         end if
+         if (f > 1.0_dp .and. scal(i) > 1.0_dp) then
+            if (scal(i) >= sfmax1 / f) cycle
+         end if
+         g = 1.0_dp / f
+         scal(i) = scal(i) * f
+         noconv = .true.
+         a(i, :) = a(i, :) * g
+         a(:, i) = a(:, i) * f
+      end do
+   end do
+end subroutine zgebal_scale
+
+function eigs_small(a, k_in, sigma, sig) result(d)
+   ! Octave's eigs for a matrix with fewer than 13 rows (or 2k >= rows): the
+   ! eigenvalues from eig, sorted as SIGMA asks (equal keys keep their order), the
+   ! first k of them
+   real(dp), intent(in) :: a(:,:)
+   integer, intent(in) :: k_in
+   character(len=*), intent(in) :: sigma
+   real(dp), intent(in) :: sig
+   complex(dp), allocatable :: d(:)
+   complex(dp), allocatable :: w(:)
+   real(dp), allocatable :: key(:)
+   integer, allocatable :: idx(:)
+   integer :: n, k, i, j, t
+   logical :: desc
+   n = size(a, 1)
+   k = k_in
+   if (k < 0) then
+      k = 6
+      if (n >= 13) call error_stop("eigs: matrices of 13 or more rows (ARPACK) are not supported")
+   else if (2 * k < n) then
+      ! Octave's eigs.m calls ARPACK whenever k is given with 2k < rows
+      call error_stop("eigs: k eigenvalues with 2k < rows (ARPACK) are not supported")
+   end if
+   w = eig_c(a)
+   select case (sigma)
+   case ("lm"); key = abs(w); desc = .true.
+   case ("sm"); key = abs(w); desc = .false.
+   case ("la", "lr"); key = real(w, dp); desc = .true.
+   case ("sa", "sr"); key = real(w, dp); desc = .false.
+   case ("li"); key = aimag(w); desc = .true.
+   case ("si"); key = aimag(w); desc = .false.
+   case default; key = abs(w - sig); desc = .false.
+   end select
+   idx = [(i, i = 1, n)]
+   do i = 2, n
+      t = idx(i)
+      j = i - 1
+      do while (j >= 1)
+         if (desc) then
+            if (.not. (key(idx(j)) < key(t))) exit
+         else
+            if (.not. (key(idx(j)) > key(t))) exit
+         end if
+         idx(j + 1) = idx(j)
+         j = j - 1
+      end do
+      idx(j + 1) = t
+   end do
+   d = w(idx(1:min(k, n)))
+end function eigs_small
+
+function eig_zg(a) result(w)
+   ! eigenvalues of a complex matrix as Octave: real ones of a Hermitian matrix,
+   ! LAPACK's dgeev for a matrix with no imaginary parts, otherwise zgeev
+   ! (zgebal, zgehd2, zlahqr) in the order of the Schur form
+   complex(dp), intent(in) :: a(:,:)
+   complex(dp), allocatable :: w(:)
+   complex(dp), allocatable :: h(:,:)
+   integer :: n, ilo, ihi, i
+   n = size(a, 1)
+   if (n == 0) then
+      allocate(w(0))
+      return
+   end if
+   if (all(a == conjg(transpose(a)))) then
+      w = cmplx(eig_herm(a), 0.0_dp, kind=dp)
+      return
+   end if
+   if (all(aimag(a) == 0.0_dp)) then
+      w = eig_c(real(a, dp))
+      return
+   end if
+   h = a
+   allocate(w(n))
+   call zgebal_full(h, ilo, ihi)
+   call zgehd2_(h, ilo, ihi)
+   do i = 1, ilo - 1
+      w(i) = h(i, i)
+   end do
+   do i = ihi + 1, n
+      w(i) = h(i, i)
+   end do
+   if (ihi >= ilo) call zlahqr_eig(h(ilo:ihi, ilo:ihi), w(ilo:ihi))
+end function eig_zg
+
+real(dp) function znrm2_x(x)
+   ! 2-norm of a complex vector accumulated in extended precision
+   complex(dp), intent(in) :: x(:)
+   integer, parameter :: xp = selected_real_kind(18)
+   real(xp) :: acc
+   integer :: i
+   acc = 0
+   do i = 1, size(x)
+      acc = acc + real(real(x(i), dp), xp)**2 + real(aimag(x(i)), xp)**2
+   end do
+   znrm2_x = real(sqrt(acc), dp)
+end function znrm2_x
+
+subroutine zgebal_full(a, ilo, ihi)
+   ! LAPACK 3.9's zgebal ('B'): permutations isolating eigenvalues, then scaling
+   complex(dp), intent(inout) :: a(:,:)
+   integer, intent(out) :: ilo, ihi
+   real(dp), parameter :: sclfac = 2.0_dp, factor = 0.95_dp
+   real(dp) :: c, r, ca, ra, g, f, s, sfmin1, sfmax1, sfmin2, sfmax2
+   real(dp), allocatable :: scal(:)
+   complex(dp), allocatable :: tmp(:)
+   logical :: noconv, found
+   integer :: n, i, j, k, l, m, ii
+   n = size(a, 1)
+   allocate(scal(n), source=1.0_dp)
+   k = 1
+   l = n
+   do
+      found = .false.
+      if (l == 0) exit
+      do j = l, 1, -1
+         found = .true.
+         do ii = 1, l
+            if (ii == j) cycle
+            if (a(j, ii) /= (0.0_dp, 0.0_dp)) then
+               found = .false.
+               exit
+            end if
+         end do
+         if (found) exit
+      end do
+      if (.not. found) exit
+      m = l
+      if (j /= m) then
+         tmp = a(1:l, j); a(1:l, j) = a(1:l, m); a(1:l, m) = tmp
+         tmp = a(j, k:n); a(j, k:n) = a(m, k:n); a(m, k:n) = tmp
+      end if
+      if (l == 1) then
+         ilo = 1; ihi = 1
+         return
+      end if
+      l = l - 1
+   end do
+   do
+      found = .false.
+      do j = k, l
+         found = .true.
+         do ii = k, l
+            if (ii == j) cycle
+            if (a(ii, j) /= (0.0_dp, 0.0_dp)) then
+               found = .false.
+               exit
+            end if
+         end do
+         if (found) exit
+      end do
+      if (.not. found) exit
+      m = k
+      if (j /= m) then
+         tmp = a(1:l, j); a(1:l, j) = a(1:l, m); a(1:l, m) = tmp
+         tmp = a(j, k:n); a(j, k:n) = a(m, k:n); a(m, k:n) = tmp
+      end if
+      k = k + 1
+   end do
+   ilo = k
+   ihi = l
+   sfmin1 = tiny(1.0_dp) / (epsilon(1.0_dp) * 0.5_dp)
+   sfmax1 = 1.0_dp / sfmin1
+   sfmin2 = sfmin1 * sclfac
+   sfmax2 = 1.0_dp / sfmin2
+   noconv = .true.
+   do while (noconv)
+      noconv = .false.
+      do i = k, l
+         c = znrm2_x(a(k:l, i))
+         r = znrm2_x(a(i, k:l))
+         ca = abs(a(maxloc(abs(real(a(1:l, i), dp)) + abs(aimag(a(1:l, i))), 1), i))
+         ra = abs(a(i, k - 1 + maxloc(abs(real(a(i, k:n), dp)) + abs(aimag(a(i, k:n))), 1)))
+         if (c == 0.0_dp .or. r == 0.0_dp) cycle
+         g = r / sclfac
+         f = 1.0_dp
+         s = c + r
+         do while (.not. (c >= g .or. max(f, c, ca) >= sfmax2 .or. min(r, g, ra) <= sfmin2))
+            f = f * sclfac; c = c * sclfac; ca = ca * sclfac
+            r = r / sclfac; g = g / sclfac; ra = ra / sclfac
+         end do
+         g = c / sclfac
+         do while (.not. (g < r .or. max(r, ra) >= sfmax2 .or. min(f, c, g, ca) <= sfmin2))
+            f = f / sclfac; c = c / sclfac; g = g / sclfac; ca = ca / sclfac
+            r = r * sclfac; ra = ra * sclfac
+         end do
+         if (c + r >= factor * s) cycle
+         if (f < 1.0_dp .and. scal(i) < 1.0_dp) then
+            if (f * scal(i) <= sfmin1) cycle
+         end if
+         if (f > 1.0_dp .and. scal(i) > 1.0_dp) then
+            if (scal(i) >= sfmax1 / f) cycle
+         end if
+         g = 1.0_dp / f
+         scal(i) = scal(i) * f
+         noconv = .true.
+         a(i, k:n) = a(i, k:n) * g
+         a(1:l, i) = a(1:l, i) * f
+      end do
+   end do
+end subroutine zgebal_full
+
+subroutine zlarfg_n(n, alpha, x, tau)
+   ! LAPACK's zlarfg (x of n - 1 elements)
+   integer, intent(in) :: n
+   complex(dp), intent(inout) :: alpha, x(:)
+   complex(dp), intent(out) :: tau
+   real(dp) :: xnorm, alphr, alphi, beta, w
+   tau = (0.0_dp, 0.0_dp)
+   if (n <= 0) return
+   xnorm = 0.0_dp
+   if (n > 1) xnorm = znrm2_x(x(1:n-1))
+   alphr = real(alpha, dp)
+   alphi = aimag(alpha)
+   if (xnorm == 0.0_dp .and. alphi == 0.0_dp) return
+   w = max(abs(alphr), abs(alphi), xnorm)
+   beta = -sign(w * sqrt((alphr / w)**2 + (alphi / w)**2 + (xnorm / w)**2), alphr)
+   tau = cmplx((beta - alphr) / beta, -alphi / beta, kind=dp)
+   alpha = (1.0_dp, 0.0_dp) / (alpha - beta)
+   if (n > 1) x(1:n-1) = x(1:n-1) * alpha
+   alpha = beta
+end subroutine zlarfg_n
+
+subroutine zgehd2_(a, ilo, ihi)
+   ! LAPACK's zgehd2: Householder reduction of rows and columns ilo..ihi to upper
+   ! Hessenberg form
+   complex(dp), intent(inout) :: a(:,:)
+   integer, intent(in) :: ilo, ihi
+   complex(dp), allocatable :: v(:), w(:), x(:)
+   complex(dp) :: tau, alpha
+   integer :: n, i, j, m
+   n = size(a, 1)
+   do i = ilo, ihi - 1
+      m = ihi - i
+      alpha = a(i + 1, i)
+      x = [((0.0_dp, 0.0_dp), j = 1, max(m - 1, 1))]
+      if (m - 1 >= 1) x(1:m-1) = a(i + 2:ihi, i)
+      call zlarfg_n(m, alpha, x, tau)
+      if (m - 1 >= 1) a(i + 2:ihi, i) = x(1:m-1)
+      v = [(1.0_dp, 0.0_dp), a(i + 2:ihi, i)]
+      if (tau /= (0.0_dp, 0.0_dp)) then
+         ! right: a(1:ihi, i+1:ihi) -= tau * (a v) v^H
+         w = matmul(a(1:ihi, i+1:ihi), v)
+         do j = 1, m
+            a(1:ihi, i + j) = a(1:ihi, i + j) - (tau * conjg(v(j))) * w
+         end do
+         ! left with conjg(tau): a(i+1:ihi, i+1:n) -= conjg(tau) * v (a^H v)^H
+         w = matmul(conjg(transpose(a(i+1:ihi, i+1:n))), v)
+         do j = 1, n - i
+            a(i+1:ihi, i + j) = a(i+1:ihi, i + j) - (conjg(tau) * conjg(w(j))) * v
+         end do
+      end if
+      a(i + 1, i) = alpha
+   end do
+end subroutine zgehd2_
+
+subroutine zlarfg2(alpha, x, tau)
+   ! LAPACK's zlarfg for a vector of two elements
+   complex(dp), intent(inout) :: alpha, x
+   complex(dp), intent(out) :: tau
+   real(dp) :: xnorm, alphr, alphi, beta, w
+   xnorm = abs(x)
+   alphr = real(alpha, dp)
+   alphi = aimag(alpha)
+   if (xnorm == 0.0_dp .and. alphi == 0.0_dp) then
+      tau = (0.0_dp, 0.0_dp)
+      return
+   end if
+   w = max(abs(alphr), abs(alphi), xnorm)
+   beta = -sign(w * sqrt((alphr / w)**2 + (alphi / w)**2 + (xnorm / w)**2), alphr)
+   tau = cmplx((beta - alphr) / beta, -alphi / beta, kind=dp)
+   alpha = (1.0_dp, 0.0_dp) / (alpha - beta)
+   x = x * alpha
+   alpha = beta
+end subroutine zlarfg2
+
+subroutine zlahqr_eig(h, w)
+   ! eigenvalues of a complex upper Hessenberg matrix by LAPACK 3.9's zlahqr
+   ! (eigenvalues only), in the order of the Schur form
+   complex(dp), intent(inout) :: h(:,:)
+   complex(dp), intent(out) :: w(:)
+   real(dp), parameter :: dat1 = 0.75_dp
+   integer :: n, i, j, k, l, m, its, itmax, i1, i2
+   real(dp) :: ulp, smlnum, tst, ab, ba, aa, bb, s, sx, h21, h10, t2, rtemp
+   complex(dp) :: t, u, x, y, sc, h11, h22, h11s, v(2), t1, v2, sm, temp
+   logical :: conv
+   n = size(h, 1)
+   if (n == 0) return
+   if (n == 1) then
+      w(1) = h(1, 1)
+      return
+   end if
+   do j = 1, n - 3
+      h(j + 2, j) = 0
+      h(j + 3, j) = 0
+   end do
+   if (n >= 3) h(n, n - 2) = 0
+   do i = 2, n
+      if (aimag(h(i, i - 1)) /= 0.0_dp) then
+         sc = h(i, i - 1) / cabs1(h(i, i - 1))
+         sc = conjg(sc) / abs(sc)
+         h(i, i - 1) = abs(h(i, i - 1))
+         h(i, i:n) = sc * h(i, i:n)
+         h(1:min(n, i + 1), i) = conjg(sc) * h(1:min(n, i + 1), i)
+      end if
+   end do
+   ulp = epsilon(1.0_dp)
+   smlnum = tiny(1.0_dp) * (real(n, dp) / ulp)
+   itmax = 30 * max(10, n)
+   i = n
+   do while (i >= 1)
+      l = 1
+      conv = .false.
+      do its = 0, itmax
+         do k = i, l + 1, -1
+            if (cabs1(h(k, k - 1)) <= smlnum) exit
+            tst = cabs1(h(k - 1, k - 1)) + cabs1(h(k, k))
+            if (tst == 0.0_dp) then
+               if (k - 2 >= 1) tst = tst + abs(real(h(k - 1, k - 2), dp))
+               if (k + 1 <= n) tst = tst + abs(real(h(k + 1, k), dp))
+            end if
+            if (abs(real(h(k, k - 1), dp)) <= ulp * tst) then
+               ab = max(cabs1(h(k, k - 1)), cabs1(h(k - 1, k)))
+               ba = min(cabs1(h(k, k - 1)), cabs1(h(k - 1, k)))
+               aa = max(cabs1(h(k, k)), cabs1(h(k - 1, k - 1) - h(k, k)))
+               bb = min(cabs1(h(k, k)), cabs1(h(k - 1, k - 1) - h(k, k)))
+               s = aa + ab
+               if (ba * (ab / s) <= max(smlnum, ulp * (bb * (aa / s)))) exit
+            end if
+         end do
+         l = k
+         if (l > 1) h(l, l - 1) = 0
+         if (l >= i) then
+            conv = .true.
+            exit
+         end if
+         i1 = l
+         i2 = i
+         if (its == 10) then
+            s = dat1 * abs(real(h(l + 1, l), dp))
+            t = s + h(l, l)
+         else if (its == 20) then
+            s = dat1 * abs(real(h(i, i - 1), dp))
+            t = s + h(i, i)
+         else
+            t = h(i, i)
+            u = sqrt(h(i - 1, i)) * sqrt(h(i, i - 1))
+            s = cabs1(u)
+            if (s /= 0.0_dp) then
+               x = 0.5_dp * (h(i - 1, i - 1) - t)
+               sx = cabs1(x)
+               s = max(s, cabs1(x))
+               y = s * sqrt((x / s)**2 + (u / s)**2)
+               if (sx > 0.0_dp) then
+                  if (real(x / sx, dp) * real(y, dp) + aimag(x / sx) * aimag(y) < 0.0_dp) y = -y
+               end if
+               t = t - u * (u / (x + y))
+            end if
+         end if
+         do m = i - 1, l + 1, -1
+            h11 = h(m, m)
+            h22 = h(m + 1, m + 1)
+            h11s = h11 - t
+            h21 = real(h(m + 1, m), dp)
+            s = cabs1(h11s) + abs(h21)
+            h11s = h11s / s
+            h21 = h21 / s
+            v(1) = h11s
+            v(2) = h21
+            h10 = real(h(m, m - 1), dp)
+            if (abs(h10) * abs(h21) <= ulp * (cabs1(h11s) * (cabs1(h11) + cabs1(h22)))) exit
+         end do
+         if (m < l + 1) then
+            m = l
+            h11 = h(l, l)
+            h22 = h(l + 1, l + 1)
+            h11s = h11 - t
+            h21 = real(h(l + 1, l), dp)
+            s = cabs1(h11s) + abs(h21)
+            h11s = h11s / s
+            h21 = h21 / s
+            v(1) = h11s
+            v(2) = h21
+         end if
+         do k = m, i - 1
+            if (k > m) then
+               v(1) = h(k, k - 1)
+               v(2) = h(k + 1, k - 1)
+            end if
+            call zlarfg2(v(1), v(2), t1)
+            if (k > m) then
+               h(k, k - 1) = v(1)
+               h(k + 1, k - 1) = 0
+            end if
+            v2 = v(2)
+            t2 = real(t1 * v2, dp)
+            do j = k, i2
+               sm = conjg(t1) * h(k, j) + t2 * h(k + 1, j)
+               h(k, j) = h(k, j) - sm
+               h(k + 1, j) = h(k + 1, j) - sm * v2
+            end do
+            do j = i1, min(k + 2, i)
+               sm = t1 * h(j, k) + t2 * h(j, k + 1)
+               h(j, k) = h(j, k) - sm
+               h(j, k + 1) = h(j, k + 1) - sm * conjg(v2)
+            end do
+            if (k == m .and. m > l) then
+               temp = (1.0_dp, 0.0_dp) - t1
+               temp = temp / abs(temp)
+               h(m + 1, m) = h(m + 1, m) * conjg(temp)
+               if (m + 2 <= i) h(m + 2, m + 1) = h(m + 2, m + 1) * temp
+               do j = m, i
+                  if (j /= m + 1) then
+                     if (i2 > j) h(j, j+1:i2) = temp * h(j, j+1:i2)
+                     h(i1:j-1, j) = conjg(temp) * h(i1:j-1, j)
+                  end if
+               end do
+            end if
+         end do
+         temp = h(i, i - 1)
+         if (aimag(temp) /= 0.0_dp) then
+            rtemp = abs(temp)
+            h(i, i - 1) = rtemp
+            temp = temp / rtemp
+            if (i2 > i) h(i, i+1:i2) = conjg(temp) * h(i, i+1:i2)
+            h(i1:i-1, i) = temp * h(i1:i-1, i)
+         end if
+      end do
+      if (.not. conv) call error_stop("roots: the QR algorithm failed to converge")
+      w(i) = h(i, i)
+      i = l - 1
+   end do
+end subroutine zlahqr_eig
 
 function roots(p_in) result(z)
    ! roots of a real polynomial (highest power first) by the Aberth-Ehrlich
@@ -6411,6 +7481,9 @@ function roots(p_in) result(z)
       allocate(z(0))
       return
    end if
+   ! as Octave: eigenvalues of the companion matrix (LAPACK's order), then zeros
+   z = [roots_lapack(p_in(lo:hi)), (cmplx(0.0_dp, 0.0_dp, kind=dp), k = 1, nz)]
+   return
    p = p_in(lo:hi) / p_in(lo)
    n = size(p) - 1
    allocate(w(n))
@@ -9397,6 +10470,14 @@ real(dp) function error_value(msg)
    call error_stop(msg)
    error_value = 0.0_dp
 end function error_value
+
+function error_text(msg) result(s)
+   ! a text-valued expression whose evaluation is an Octave error
+   character(len=*), intent(in) :: msg
+   character(len=:), allocatable :: s
+   call error_stop(msg)
+   s = ""
+end function error_text
 
 function sum_columns(x) result(r)
    ! sum(X) of a matrix: column sums; Octave gives 0 for a 0x0 matrix
