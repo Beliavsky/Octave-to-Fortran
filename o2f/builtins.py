@@ -29,7 +29,7 @@ RUNTIME_NAMES = {
     "svd", "matrix_rank", "cond", "isequal", "quantile", "prctile", "corr", "corrcoef",
     "dec2bin", "reverse_str", "fzero_sub", "fminsearch_sub", "fminbnd_sub", "sort_index",
     "fun_s_s", "fun_v_s", "octave_rt", "assert_true", "norm_mat", "cov", "dp", "cummax", "cummin",
-    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "spconvert_m", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
+    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "interp1_extrap", "interp1_value", "factor_v", "cumtrapz_v", "spconvert_m", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
 }
 
 
@@ -1102,6 +1102,47 @@ def _builtin(self, name: str, args: list):
         if not x.t.known:
             return unknown()
         return _ex(f"spconvert_m({self.as_matrix(self.to_real(self.to_num(x)))})", mat("real"))
+    if name == "rot90" and nargs in (1, 2):
+        a = self.expr(args[0])
+        if not a.t.known:
+            return unknown()
+        k = 1
+        if nargs == 2:
+            kn = args[1]
+            neg = isinstance(kn, A.UnOp) and kn.op == "-"
+            num = kn.operand if neg else kn
+            if not (isinstance(num, A.Num) and num.is_int):
+                raise TranslateError("rot90 needs a literal number of turns")
+            k = int(num.text) * (-1 if neg else 1)
+        k %= 4
+        if k == 0:
+            return a
+        line = getattr(args[0], "line", 0)
+        base = args[0]
+        if k == 1:
+            node = A.Index(A.Id("flipud", line), [A.Postfix(op=".'", operand=base, line=line)], line)
+        elif k == 2:
+            node = A.Index(A.Id("fliplr", line), [A.Index(A.Id("flipud", line), [base], line)], line)
+        else:
+            node = A.Postfix(op=".'", operand=A.Index(A.Id("flipud", line), [base], line), line=line)
+        return self.expr(node)
+    if name == "factor" and nargs == 1:
+        n = self.expr(args[0])
+        if not n.t.known:
+            return unknown()
+        if n.t.rank != 0:
+            raise TranslateError("factor of an array is not supported")
+        return _ex(f"factor_v({self.to_real(self.to_num(n)).code})", vec("real", "row"))
+    if name == "cumtrapz" and nargs in (1, 2):
+        es = [self.expr(v) for v in args]
+        if any(not e.t.known for e in es):
+            return unknown()
+        y = self.to_real(self.to_num(es[-1]))
+        if y.t.rank != 1:
+            raise TranslateError("cumtrapz is supported for vectors")
+        x = f"colon(1.0_dp, real(size({y.code}), dp))" if nargs == 1 else \
+            _vec_of(self, es[0])
+        return _ex(f"cumtrapz_v({x}, {y.code})", y.t)
     if name == "conv" and nargs in (2, 3):
         a, b = self.expr(args[0]), self.expr(args[1])
         if not (a.t.known and b.t.known):
@@ -2046,6 +2087,8 @@ def _builtin(self, name: str, args: list):
                 return _ex(f"flip({x.code})", x.t)
             return x
         fn = "flipud" if name in ("flipud", "flip") else "fliplr"
+        if x.t.base in ("int", "bool"):
+            x = self.to_real(self.to_num(x))       # the runtime flips real matrices
         return _ex(f"{fn}({x.code})", x.t)
     if name == "circshift":
         x = exs[0]
@@ -2255,6 +2298,26 @@ def _builtin(self, name: str, args: list):
         xc = xi.code if xi.t.rank == 1 else f"[{xi.code}]"
         code = f"spline_eval({x.code}, {y.code}, {xc})"
         return _ex(code if xi.t.rank == 1 else f"sum({code})", T("real", xi.t.rank, xi.t.orient))
+    if name == "interp1" and nargs == 5 and _is_str(args[3]) \
+            and args[3].value.lower() == "linear":
+        # interp1(x, y, xi, 'linear', 'extrap' or a value)
+        x, y, xi = (self.to_real(self.to_num(e)) for e in exs[:3])
+        if y.t.rank == 2 or x.t.rank != 1:
+            raise TranslateError("interp1 with extrapolation is supported for vectors")
+        xc = xi.code if xi.t.rank == 1 else f"[{xi.code}]" if xi.t.rank == 0 else \
+            f"reshape({xi.code}, [size({xi.code})])"
+        if _is_str(args[4]):
+            if args[4].value.lower() != "extrap":
+                raise TranslateError("interp1: the fifth argument must be 'extrap' or a value")
+            code = f"interp1_extrap({x.code}, {y.code}, {xc})"
+        else:
+            v = self.to_real(self.to_num(exs[4]))
+            code = f"interp1_value({x.code}, {y.code}, {xc}, {v.code})"
+        if xi.t.rank == 0:
+            return _ex(f"scalar_of({code})", REAL)
+        if xi.t.rank == 2:
+            return _ex(f"reshape({code}, shape({xi.code}))", xi.t)
+        return _ex(code, xi.t)
     if name == "interp1":
         if nargs > 3 and not (_is_str(args[3]) and args[3].value == "linear"):
             raise TranslateError("only linear and spline interp1 are supported")

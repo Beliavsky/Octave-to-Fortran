@@ -156,7 +156,7 @@ public :: svd_sub, histc_sub, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, f
 public :: fscanf_sub_m
 public :: zeros3, ones3, get_linear3, run_command
 public :: unique_rows_sub, spline_eval, mat2str_bool
-public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, conv_v, filter_v, deconv_v, filter_core, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
+public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, conv_v, filter_v, deconv_v, filter_core, interp1_extrap, interp1_value, factor_v, cumtrapz_v, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
 public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m, accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, blas_dot, gemv_n, gemv_t, gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn, invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
 ! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
 logical, public, save :: last_line_ok = .true.
@@ -7081,6 +7081,94 @@ real(dp) function mrdiv_rows(u, v)
       mrdiv_rows = dot_product(u, v) / dot_product(v, v)
    end if
 end function mrdiv_rows
+
+function factor_v(n) result(f)
+   ! factor(n): the prime factors of n in ascending order (Octave: [] gives n for n < 4)
+   real(dp), intent(in) :: n
+   real(dp), allocatable :: f(:)
+   real(dp) :: q, p
+   if (n /= anint(n) .or. n < 0) call error_stop("factor: Q must be a real non-negative integer")
+   allocate(f(0))
+   if (n < 4) then
+      f = [n]
+      return
+   end if
+   q = n
+   p = 2
+   do while (p * p <= q)
+      do while (modulo(q, p) == 0)
+         f = [f, p]
+         q = q / p
+      end do
+      if (p == 2) then
+         p = 3
+      else
+         p = p + 2
+      end if
+   end do
+   if (q > 1) f = [f, q]
+end function factor_v
+
+function cumtrapz_v(x, y) result(z)
+   ! cumtrapz(x, y) of vectors as Octave's cumtrapz.m: 0.5 * cumsum(dx .* (y1 + y2))
+   ! after a leading 0
+   real(dp), intent(in) :: x(:), y(:)
+   real(dp), allocatable :: z(:)
+   real(dp) :: acc
+   integer :: k, n
+   n = size(y)
+   allocate(z(n))
+   if (n == 0) return
+   z(1) = 0
+   acc = 0
+   do k = 1, n - 1
+      acc = acc + (x(k + 1) - x(k)) * (y(k) + y(k + 1))
+      z(k + 1) = 0.5_dp * acc
+   end do
+end function cumtrapz_v
+
+function interp1_extrap(x, y, xi) result(yi)
+   ! interp1(x, y, xi, "linear", "extrap") as Octave (a piecewise polynomial):
+   ! (dy/dx) * (xi - x(i)) + y(i), the end pieces continued beyond the data
+   real(dp), intent(in) :: x(:), y(:), xi(:)
+   real(dp), allocatable :: yi(:)
+   integer :: k, i, n, lo, hi, mid
+   n = size(x)
+   allocate(yi(size(xi)))
+   do k = 1, size(xi)
+      if (xi(k) /= xi(k)) then
+         yi(k) = xi(k)
+         cycle
+      end if
+      if (xi(k) < x(2)) then
+         i = 1
+      else if (xi(k) >= x(n - 1)) then
+         i = n - 1
+      else
+         lo = 1; hi = n
+         do while (hi - lo > 1)
+            mid = (lo + hi) / 2
+            if (x(mid) <= xi(k)) then
+               lo = mid
+            else
+               hi = mid
+            end if
+         end do
+         i = lo
+      end if
+      yi(k) = ((y(i + 1) - y(i)) / (x(i + 1) - x(i))) * (xi(k) - x(i)) + y(i)
+   end do
+end function interp1_extrap
+
+function interp1_value(x, y, xi, v) result(yi)
+   ! interp1(x, y, xi, "linear", v): the value v outside the data
+   real(dp), intent(in) :: x(:), y(:), xi(:), v
+   real(dp), allocatable :: yi(:)
+   integer :: n
+   n = size(x)
+   yi = interp1_extrap(x, y, xi)
+   where (xi < min(x(1), x(n)) .or. xi > max(x(1), x(n))) yi = v
+end function interp1_value
 
 function conv_v(a, b, shape) result(c)
    ! conv(a, b, shape) of vectors as Octave (conv2 of columns): c(i+j-1) gets
