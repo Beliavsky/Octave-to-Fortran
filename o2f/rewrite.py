@@ -517,6 +517,116 @@ def inline_struct_query_rewrite(node) -> None:
     repl(node)
 
 
+def _is_literal_value(e) -> bool:
+    if isinstance(e, (A.Num, A.Str)):
+        return True
+    if isinstance(e, A.UnOp) and e.op in ("-", "+"):
+        return _is_literal_value(e.operand)
+    if isinstance(e, A.Matrix):
+        return all(_is_literal_value(x) for r in e.rows for x in r)
+    return False
+
+
+def _literal_span(e, n):
+    """(a, b) of a literal range a:b within 1..n, else None."""
+    if isinstance(e, A.Range) and getattr(e, "step", None) is None \
+            and isinstance(e.start, A.Num) and e.start.is_int \
+            and isinstance(e.stop, A.Num) and e.stop.is_int:
+        a, b = int(e.start.text), int(e.stop.text)
+        if 1 <= a <= b <= n:
+            return a, b
+    return None
+
+
+def literal_cell_rewrite(body: list) -> None:
+    """c = {lit1, lit2, ...} with literal elements (of different kinds), assigned once
+    and never changed, read only as c{k} with a literal k or as c{:} in an argument
+    list: the literals themselves (the element types are then known)."""
+    assigns = {}
+    for n in _walk(body):
+        if isinstance(n, A.Assign):
+            for t in n.targets:
+                r = t
+                while isinstance(r, (A.Index, A.Field, A.CellIndex)):
+                    r = r.base
+                if isinstance(r, A.Id):
+                    assigns.setdefault(r.name, []).append((n, t))
+        elif isinstance(n, A.For):
+            assigns.setdefault(n.var, []).append((n, None))
+    for name, lst in assigns.items():
+        if len(lst) != 1:
+            continue
+        st, tgt = lst[0]
+        if not (isinstance(st, A.Assign) and isinstance(tgt, A.Id) and len(st.targets) == 1
+                and isinstance(st.expr, A.Cell)):
+            continue
+        rows = [r for r in st.expr.rows if r]
+        if len(rows) > 1 and any(len(r) != 1 for r in rows):
+            continue
+        items = [x for r in rows for x in r]
+        if not items or not all(_is_literal_value(x) for x in items):
+            continue
+        kinds = {isinstance(x, A.Str) for x in items}
+        if len(kinds) < 2:
+            continue            # one kind: the cell array works as it is
+        uses, ok = [], True
+        parents = {}
+        for n in _walk(body):
+            for v in vars(n).values():
+                for c in (v if isinstance(v, list) else [v]):
+                    if isinstance(c, A.Node):
+                        parents[id(c)] = n
+        for n in _walk(body):
+            if isinstance(n, A.Id) and n.name == name and n is not tgt:
+                par = parents.get(id(n))
+                if isinstance(par, A.CellIndex) and par.base is n and len(par.args) == 1 and (
+                        isinstance(par.args[0], A.Num) and par.args[0].is_int
+                        and 1 <= int(par.args[0].text) <= len(items)
+                        or isinstance(par.args[0], A.Colon)
+                        or _literal_span(par.args[0], len(items)) is not None):
+                    uses.append(par)
+                elif isinstance(par, A.Index) and isinstance(par.base, A.Id) and n is not par.base \
+                        and par.base.name in ("numel", "length", "size", "iscell", "isempty",
+                                              "columns", "rows"):
+                    continue
+                else:
+                    ok = False
+                    break
+        if not ok or not uses:
+            continue
+        import copy as _copy
+        spans = {}
+        for u in uses:
+            if isinstance(u.args[0], A.Colon):
+                spans[id(u)] = (1, len(items))
+            elif _literal_span(u.args[0], len(items)) is not None:
+                spans[id(u)] = _literal_span(u.args[0], len(items))
+        colon_ids = set(spans)
+
+        def repl(node):
+            if isinstance(node, list):
+                out = []
+                for x in node:
+                    if isinstance(x, A.CellIndex) and id(x) in colon_ids:
+                        lo, hi = spans[id(x)]
+                        out.extend(_copy.deepcopy(items[lo - 1:hi]))   # c{:}, c{a:b}
+                    else:
+                        out.append(repl(x))
+                return out
+            if isinstance(node, tuple):
+                return tuple(repl(x) for x in node)
+            if not isinstance(node, A.Node):
+                return node
+            if isinstance(node, A.CellIndex) and any(node is u for u in uses) \
+                    and id(node) not in colon_ids:
+                return _copy.deepcopy(items[int(node.args[0].text) - 1])
+            for k, v in vars(node).items():
+                if isinstance(v, (A.Node, list, tuple)):
+                    setattr(node, k, repl(v))
+            return node
+        body[:] = repl(body)
+
+
 def struct_array_ctor_rewrite(body: list) -> None:
     """s = struct('a', {v1, v2, ...}, 'b', w, ...) with literal cell values, as the
     first mention of s: one assignment per element and field (s(k).a = vk, with a
@@ -567,6 +677,9 @@ def split_program(prog) -> None:
     inline_struct_query_rewrite(prog.body)
     for f in prog.functions.values():
         inline_struct_query_rewrite(f.body)
+    literal_cell_rewrite(prog.body)
+    for f in prog.functions.values():
+        literal_cell_rewrite(f.body)
     struct_array_ctor_rewrite(prog.body)
     for f in prog.functions.values():
         struct_array_ctor_rewrite(f.body)
