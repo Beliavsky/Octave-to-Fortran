@@ -443,6 +443,55 @@ end
 """
 
 
+_POLYFIT_SRC = """function [p, s, mu] = o2f_polyfit{n}(x, y, n)
+  if ({n} > 2)
+    mu = [mean(x), std(x)];
+    x = (x - mu(1)) / mu(2);
+  end
+  l = numel (x);
+  xc = x(:);
+  yc = y(:);
+  v = vander (xc, n+1);
+  [q, r, k] = qr (v, 0);
+  p = r \\ (q' * yc);
+  p(k) = p;
+  yf = v * p;
+  s.yf = reshape (yf, rows (y), columns (y));
+  s.X = v;
+  s.R = r;
+  C = inv (r.' * r);
+  s.C = C(k, k);
+  s.df = l - n - 1;
+  s.normr = norm (yf - yc);
+  p = p.';
+end
+"""
+
+
+def _polyfit_rewrite(prog: A.Program) -> None:
+    """[p, S] = polyfit(x, y, n) and [p, S, mu] = polyfit(...): a function following
+    Octave's polyfit.m (pivoted QR; S with yf, X, R, C, df and normr)."""
+    made = set()
+
+    def visit(node):
+        for n in walk_nodes(node):
+            if isinstance(n, A.Assign) and len(n.targets) in (2, 3) \
+                    and isinstance(n.expr, A.Index) and isinstance(n.expr.base, A.Id) \
+                    and n.expr.base.name == "polyfit" and len(n.expr.args) == 3:
+                k = len(n.targets)
+                fn = f"o2f_polyfit{k}"
+                n.expr.base = A.Id(fn, n.line)
+                if fn not in made:
+                    src = _POLYFIT_SRC.replace("{n}", str(k))
+                    if k == 2:
+                        src = src.replace("[p, s, mu] =", "[p, s] =")
+                    prog.functions.update(parse(src).functions)
+                    made.add(fn)
+    visit(prog.body)
+    for f in list(prog.functions.values()):
+        visit(f.body)
+
+
 def _ode_events_rewrite(prog: A.Program) -> None:
     """opts = odeset('Events', @ev); [t, y, te, ye, ie] = ode45(f, tspan, y0, opts):
     the solution, then Octave's event handling at its output points (a generated
@@ -504,6 +553,7 @@ def translate_source(src: str, name: str = "main", search_dirs=None) -> tuple[st
     if search_dirs:
         load_function_files(prog, [Path(d) for d in search_dirs])
     _ode_events_rewrite(prog)
+    _polyfit_rewrite(prog)
     if search_dirs:
         load_function_files(prog, [Path(d) for d in search_dirs])
     if propagate_string_params(prog):

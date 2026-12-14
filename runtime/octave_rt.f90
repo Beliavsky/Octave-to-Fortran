@@ -11063,11 +11063,12 @@ subroutine qr_sub(a, q, r)
    end do
 end subroutine qr_sub
 
-subroutine qrp_sub(a, vec, q, r, p)
+subroutine qrp_sub(a, vec, econ, q, r, p)
    ! [Q, R, P] = qr(A) with column pivoting (A*P = Q*R, as LAPACK dgeqp3): at each
-   ! step the remaining column of largest norm; vec /= 0 gives P as a vector
+   ! step the remaining column of largest norm; vec /= 0 gives P as a vector, and
+   ! econ /= 0 the economy size (qr(A, 0))
    real(dp), intent(in) :: a(:,:)
-   integer, intent(in) :: vec
+   integer, intent(in) :: vec, econ
    real(dp), allocatable, intent(out) :: q(:,:), r(:,:), p(:,:)
    real(dp), allocatable :: v(:), col(:)
    integer, allocatable :: perm(:)
@@ -11113,6 +11114,10 @@ subroutine qrp_sub(a, vec, q, r, p)
       do j = 1, n
          p(perm(j), j) = 1.0_dp
       end do
+   end if
+   if (econ /= 0 .and. m > n) then
+      q = q(:, 1:n)
+      r = r(1:n, :)
    end if
 end subroutine qrp_sub
 

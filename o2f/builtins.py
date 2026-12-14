@@ -3079,7 +3079,8 @@ def builtin_multi(self, name: str, args: list, nout: int):
         x = _ex(self.as_matrix(x), mat("real"))
         as_vec = len(args) == 2 and _is_str(args[1]) and args[1].value in ("vector", "0") \
             or len(args) == 2 and isinstance(args[1], A.Num) and args[1].text == "0"
-        return ("call", "qrp_sub", [x.code, "1" if as_vec else "0"],
+        econ = len(args) == 2 and isinstance(args[1], A.Num) and args[1].text == "0"
+        return ("call", "qrp_sub", [x.code, "1" if as_vec else "0", "1" if econ else "0"],
                 [mat("real"), mat("real"), mat("real")])
     if name == "qr" and len(exs) == 1:
         x = self.to_real(self.to_num(exs[0]))
