@@ -29,7 +29,7 @@ RUNTIME_NAMES = {
     "svd", "matrix_rank", "cond", "isequal", "quantile", "prctile", "corr", "corrcoef",
     "dec2bin", "reverse_str", "fzero_sub", "fminsearch_sub", "fminbnd_sub", "sort_index",
     "fun_s_s", "fun_v_s", "octave_rt", "assert_true", "norm_mat", "cov", "dp", "cummax", "cummin",
-    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "interp1_extrap", "interp1_value", "factor_v", "cumtrapz_v", "pchip_v", "cell_query", "regexprep_s", "regexp_pos", "regexp_match", "regexp_match1", "regexp_split", "spconvert_m", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
+    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "interp1_extrap", "interp1_value", "factor_v", "cumtrapz_v", "pchip_v", "cell_query", "regexprep_s", "regexp_pos", "regexp_match", "regexp_match1", "regexp_split", "dec2hex_s", "base2dec_s", "char_class_v", "postpad_v", "prepad_v", "ostrsplit_c", "spconvert_m", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
 }
 
 
@@ -1140,6 +1140,46 @@ def _builtin(self, name: str, args: list):
             return unknown()
         scode, pcode, outs, icase, once = o
         return _regexp_output(self, outs[0] if outs else "start", scode, pcode, icase, once)
+    if name in ("dec2hex", "bin2dec", "hex2dec", "isdigit", "isletter", "isalpha",
+                "rindex", "substr", "postpad", "prepad", "isupper", "islower", "isalnum",
+                "ispunct"):
+        es = [self.expr(v) for v in args]
+        if any(not e.t.known for e in es):
+            return unknown()
+        if name == "dec2hex" and nargs == 1:
+            return _ex(f"dec2hex_s({self.to_real(self.to_num(es[0])).code})", CHAR)
+        if name in ("bin2dec", "hex2dec") and nargs == 1 and es[0].t.base == "char" \
+                and es[0].t.rank == 0:
+            base = 2 if name == "bin2dec" else 16
+            return _ex(f"base2dec_s({es[0].code}, {base})", REAL)
+        if name in ("isdigit", "isletter", "isalpha", "isupper", "islower", "isalnum",
+                    "ispunct") and nargs == 1 and es[0].t.base == "char":
+            which = {"isdigit": 1, "isletter": 2, "isalpha": 2, "isupper": 3, "islower": 4,
+                     "isalnum": 5, "ispunct": 6}[name]
+            return _ex(f"char_class_v({es[0].code}, {which})", T("bool", 1, "row"))
+        if name == "rindex" and nargs == 2 and all(e.t.base == "char" for e in es):
+            return _ex(f"real(index({es[0].code}, {es[1].code}, back=.true.), dp)", REAL)
+        if name == "substr" and nargs in (2, 3) and es[0].t.base == "char":
+            off = self.to_int(es[1]).code
+            if nargs == 2:
+                return _ex(f"{es[0].code}({off}:)", CHAR)
+            ln = self.to_int(es[2]).code
+            return _ex(f"{es[0].code}({off}:{off} + {ln} - 1)", CHAR)
+        if name in ("postpad", "prepad") and nargs in (2, 3):
+            x = self.to_real(self.to_num(es[0]))
+            if x.t.rank != 1:
+                raise TranslateError(f"{name} is supported for vectors")
+            c = self.to_real(self.to_num(es[2])).code if nargs == 3 else "0.0_dp"
+            return _ex(f"{name}_v({x.code}, {self.to_int(es[1]).code}, {c})", x.t)
+        raise TranslateError(f"unsupported use of {name}")
+    if name == "ostrsplit" and nargs in (2, 3):
+        sx, sep = self.expr(args[0]), self.expr(args[1])
+        if not (sx.t.known and sep.t.known):
+            return unknown()
+        strip = ".false."
+        if nargs == 3:
+            strip = self.to_bool(self.expr(args[2])).code
+        return _ex(f"ostrsplit_c({sx.code}, {sep.code}, {strip})", T("cell", 1, "row", None, CHAR))
     if name == "rot90" and nargs in (1, 2):
         a = self.expr(args[0])
         if not a.t.known:
@@ -2562,7 +2602,8 @@ def _builtin(self, name: str, args: list):
             x = _ex(f"anint({x.code})", x.t)
         if nargs > 1:
             if exs[1].t.base == "char":
-                return _ex(f"sprintf({exs[1].code}, [oarg({x.code})])", CHAR)
+                # Octave's num2str.m: strtrim(sprintf(fmt, x))
+                return _ex(f"trim(adjustl(sprintf({exs[1].code}, [oarg({x.code})])))", CHAR)
             return _ex(f"num2str({x.code}, {self.to_int(exs[1]).code})", CHAR)
         if x.t.rank == 2:
             # a character matrix, one row per row of x (as Octave's num2str)
@@ -2583,6 +2624,12 @@ def _builtin(self, name: str, args: list):
         if x.t.rank == 1 and x.t.orient == "col":
             return _ex(f"mat2str(col_mat({self.to_real(x).code}){prec})", CHAR)
         return _ex(f"mat2str({self.to_real(x).code}{prec})", CHAR)
+    if name in ("upper", "lower", "toupper", "tolower") and exs[0].t.base == "cell":
+        # a cell array of strings: each string
+        fn = "upper" if name in ("upper", "toupper") else "lower"
+        line = getattr(args[0], "line", 0)
+        return self.cellfun([A.FuncHandle(name=fn, line=line), args[0],
+                             A.Str("UniformOutput", line), A.Id("false", line)])
     if name in ("upper", "lower", "toupper", "tolower") and exs[0].t.base != "char":
         return exs[0]          # numbers are returned unchanged
     if name in ("upper", "lower", "toupper", "tolower"):

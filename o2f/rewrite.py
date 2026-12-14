@@ -441,6 +441,8 @@ def integer_class_rewrite(body: list, params=()) -> None:
         elif isinstance(n, (A.Global,)):
             banned.update(n.names)
     var_cls = {}
+    has_inline = any(isinstance(n, A.BinOp) and n.op in _SAT_OPS and _int_class(n, {})
+                     for n in _walk(body))
     changed = True
     while changed:
         changed = False
@@ -451,7 +453,7 @@ def integer_class_rewrite(body: list, params=()) -> None:
             if len(cs) == 1 and None not in cs:
                 var_cls[v] = cs.pop()
                 changed = True
-    if not var_cls:
+    if not var_cls and not has_inline:
         return
 
     def tr(node):

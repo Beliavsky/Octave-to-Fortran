@@ -168,7 +168,7 @@ public :: svd_sub, histc_sub, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, f
 public :: fscanf_sub_m
 public :: zeros3, ones3, get_linear3, run_command
 public :: unique_rows_sub, spline_eval, mat2str_bool
-public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, conv_v, filter_v, deconv_v, filter_core, interp1_extrap, interp1_value, factor_v, cumtrapz_v, pchip_v, cell_query, regexprep_s, regexp_pos, regexp_match, regexp_match1, regexp_split, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
+public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, conv_v, filter_v, deconv_v, filter_core, interp1_extrap, interp1_value, factor_v, cumtrapz_v, pchip_v, cell_query, regexprep_s, regexp_pos, regexp_match, regexp_match1, regexp_split, dec2hex_s, base2dec_s, char_class_v, postpad_v, prepad_v, ostrsplit_c, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
 public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m, accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, blas_dot, gemv_n, gemv_t, gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn, invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
 ! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
 logical, public, save :: last_line_ok = .true.
@@ -7662,6 +7662,108 @@ function rx_expand(rep) result(r)
       i = i + 1
    end do
 end function rx_expand
+
+function dec2hex_s(x) result(r)
+   ! dec2hex of a non-negative integer (upper-case digits)
+   real(dp), intent(in) :: x
+   character(len=:), allocatable :: r
+   character(len=16), parameter :: dig = "0123456789ABCDEF"
+   real(dp) :: q
+   integer :: d
+   q = anint(x)
+   r = ""
+   if (q < 0) call error_stop("dec2hex: input must be real non-negative integers")
+   if (q == 0) r = "0"
+   do while (q > 0)
+      d = int(modulo(q, 16.0_dp))
+      r = dig(d + 1:d + 1) // r
+      q = aint(q / 16)
+   end do
+end function dec2hex_s
+
+real(dp) function base2dec_s(s, base)
+   ! bin2dec / hex2dec of one string (spaces ignored, NaN for a bad digit)
+   character(len=*), intent(in) :: s
+   integer, intent(in) :: base
+   integer :: i, d
+   character :: c
+   base2dec_s = 0
+   do i = 1, len(s)
+      c = s(i:i)
+      if (c == ' ') cycle
+      d = index("0123456789ABCDEF", c)
+      if (d == 0) d = index("0123456789abcdef", c)
+      if (d == 0 .or. d > base) then
+         base2dec_s = nan
+         return
+      end if
+      base2dec_s = base2dec_s * base + (d - 1)
+   end do
+end function base2dec_s
+
+function char_class_v(s, which) result(v)
+   ! isdigit (1), isletter/isalpha (2), isupper (3), islower (4), isalnum (5), ispunct (6)
+   character(len=*), intent(in) :: s
+   integer, intent(in) :: which
+   logical, allocatable :: v(:)
+   integer :: i, c
+   logical :: dg, up, lo
+   allocate(v(len(s)))
+   do i = 1, len(s)
+      c = ichar(s(i:i))
+      dg = c >= 48 .and. c <= 57
+      up = c >= 65 .and. c <= 90
+      lo = c >= 97 .and. c <= 122
+      select case (which)
+      case (1); v(i) = dg
+      case (2); v(i) = up .or. lo
+      case (3); v(i) = up
+      case (4); v(i) = lo
+      case (5); v(i) = dg .or. up .or. lo
+      case (6); v(i) = c >= 33 .and. c <= 126 .and. .not. (dg .or. up .or. lo)
+      case default; v(i) = .false.
+      end select
+   end do
+end function char_class_v
+
+function postpad_v(x, l, c) result(y)
+   ! postpad(x, l, c): x cut or padded with c at the end to length l
+   real(dp), intent(in) :: x(:), c
+   integer, intent(in) :: l
+   real(dp), allocatable :: y(:)
+   allocate(y(max(l, 0)), source=c)
+   y(1:min(l, size(x))) = x(1:min(l, size(x)))
+end function postpad_v
+
+function prepad_v(x, l, c) result(y)
+   ! prepad(x, l, c): x cut or padded with c at the start to length l (the last
+   ! elements kept)
+   real(dp), intent(in) :: x(:), c
+   integer, intent(in) :: l
+   real(dp), allocatable :: y(:)
+   integer :: n, k
+   n = size(x)
+   allocate(y(max(l, 0)), source=c)
+   k = min(l, n)
+   if (k > 0) y(l - k + 1:l) = x(n - k + 1:n)
+end function prepad_v
+
+function ostrsplit_c(s, sep, strip_empty) result(c)
+   ! ostrsplit(s, sep, strip_empty): split at any of the characters in sep
+   character(len=*), intent(in) :: s, sep
+   logical, intent(in) :: strip_empty
+   type(cell_t), allocatable :: c(:)
+   integer :: i, start
+   allocate(c(0))
+   start = 1
+   do i = 1, len(s) + 1
+      if (i <= len(s)) then
+         if (index(sep, s(i:i)) == 0) cycle
+      end if
+      if (.not. (strip_empty .and. i == start)) c = cell_append(c, to_cell_c(s(start:i-1)))
+      start = i + 1
+   end do
+end function ostrsplit_c
 
 function regexprep_s(s, pat, rep, once, icase) result(r)
    ! regexprep(s, pat, rep [, 'once'] [, 'ignorecase'])

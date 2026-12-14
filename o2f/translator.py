@@ -539,7 +539,7 @@ def paren(ex: Ex, min_prec: int, right: bool = False) -> str:
     return ex.code
 
 
-NOOP_FUNCS = {"tetramesh", 
+NOOP_FUNCS = {"tetramesh", "polarplot", "plotmatrix", "xline", "yline", "hggroup", "quiverc", "stackedplot", "lightangle", "campos", "camtarget", "camup", "camzoom", "camva", "rotate", "bar3h", "scatterbar", 
     "figure", "plot", "hold", "xlabel", "ylabel", "zlabel", "title", "legend", "grid", "axis",
     "subplot", "close", "clf", "drawnow", "print", "semilogx", "semilogy", "loglog", "bar",
     "hist", "histogram", "scatter", "surf", "mesh", "contour", "colorbar", "colormap", "text",
