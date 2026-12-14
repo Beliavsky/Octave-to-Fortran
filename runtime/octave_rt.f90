@@ -156,7 +156,7 @@ public :: svd_sub, histc_sub, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, f
 public :: fscanf_sub_m
 public :: zeros3, ones3, get_linear3, run_command
 public :: unique_rows_sub, spline_eval, mat2str_bool
-public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
+public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
 public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m, accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, blas_dot, gemv_n, gemv_t, gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn, invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
 ! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
 logical, public, save :: last_line_ok = .true.
@@ -7069,6 +7069,148 @@ real(dp) function mrdiv_rows(u, v)
       mrdiv_rows = dot_product(u, v) / dot_product(v, v)
    end if
 end function mrdiv_rows
+
+function interp2_pts(x, y, z, xi, yi) result(v)
+   ! interp2(x, y, z, xi, yi, "linear") at the points (xi(k), yi(k)), as Octave's
+   ! interp2.m: the cell found as lookup(..., "lr"), z = a + b*s + c*t + d*s*t;
+   ! NaN (Octave's NA) outside the table
+   real(dp), intent(in) :: x(:), y(:), z(:,:), xi(:), yi(:)
+   real(dp), allocatable :: v(:)
+   integer :: k, i, j, nx, ny
+   real(dp) :: a, b, c, d, sx, ty
+   nx = size(x); ny = size(y)
+   allocate(v(size(xi)))
+   do k = 1, size(xi)
+      j = lookup_lr(x, xi(k))
+      i = lookup_lr(y, yi(k))
+      a = z(i, j)
+      b = z(i, j + 1) - a
+      c = z(i + 1, j) - a
+      d = z(i + 1, j + 1) - a - b - c
+      sx = (xi(k) - x(j)) / (x(j + 1) - x(j))
+      ty = (yi(k) - y(i)) / (y(i + 1) - y(i))
+      v(k) = a + b * sx + c * ty + d * sx * ty
+      if (xi(k) < min(x(1), x(nx)) .or. xi(k) > max(x(1), x(nx)) .or. &
+          yi(k) < min(y(1), y(ny)) .or. yi(k) > max(y(1), y(ny))) v(k) = nan
+   end do
+contains
+   integer function lookup_lr(t, u) result(r)
+      ! the interval t(r) <= u < t(r+1) of increasing t, kept within 1 .. size(t)-1
+      real(dp), intent(in) :: t(:), u
+      integer :: lo, hi, mid
+      lo = 1; hi = size(t)
+      if (t(1) > t(size(t))) then
+         do r = 1, size(t) - 1
+            if (u >= t(r + 1)) exit
+         end do
+         r = min(r, size(t) - 1)
+         return
+      end if
+      if (u < t(2)) then
+         r = 1
+         return
+      end if
+      if (u >= t(size(t) - 1)) then
+         r = size(t) - 1
+         return
+      end if
+      do while (hi - lo > 1)
+         mid = (lo + hi) / 2
+         if (t(mid) <= u) then
+            lo = mid
+         else
+            hi = mid
+         end if
+      end do
+      r = lo
+   end function lookup_lr
+end function interp2_pts
+
+function interp2_grid(x, y, z, xi, yi) result(m)
+   ! interp2 with xi a row and yi a column: the grid meshgrid(xi, yi)
+   real(dp), intent(in) :: x(:), y(:), z(:,:), xi(:), yi(:)
+   real(dp), allocatable :: m(:,:)
+   integer :: j
+   allocate(m(size(yi), size(xi)))
+   do j = 1, size(xi)
+      m(:, j) = interp2_pts(x, y, z, spread(xi(j), 1, size(yi)), yi)
+   end do
+end function interp2_grid
+
+function null_m(a) result(z)
+   ! null(A) as Octave's null.m: the right singular vectors beyond the rank
+   real(dp), intent(in) :: a(:,:)
+   real(dp), allocatable :: z(:,:)
+   real(dp), allocatable :: u(:,:), s(:,:), v(:,:)
+   real(dp) :: tol
+   integer :: r, k, n
+   n = size(a, 2)
+   if (size(a) == 0) then
+      allocate(z(0, 0))
+      return
+   end if
+   call svd_sub(a, 0, u, s, v)
+   tol = max(size(a, 1), n) * s(1, 1) * epsilon(1.0_dp)
+   r = 0
+   do k = 1, min(size(s, 1), size(s, 2))
+      if (s(k, k) > tol) r = r + 1
+   end do
+   z = v(:, r+1:n)
+   where (abs(z) < epsilon(1.0_dp)) z = 0.0_dp
+end function null_m
+
+function orth_m(a) result(z)
+   ! orth(A) as Octave's orth.m: minus the left singular vectors within the rank
+   real(dp), intent(in) :: a(:,:)
+   real(dp), allocatable :: z(:,:)
+   real(dp), allocatable :: u(:,:), s(:,:), v(:,:), sv(:)
+   real(dp) :: tol
+   integer :: r, k
+   if (size(a) == 0) then
+      allocate(z(0, 0))
+      return
+   end if
+   call svd_sub(a, 0, u, s, v)
+   if (size(s, 1) == 1 .or. size(s, 2) == 1) then
+      sv = [s(1, 1)]
+   else
+      sv = [(s(k, k), k = 1, min(size(s, 1), size(s, 2)))]
+   end if
+   tol = max(size(a, 1), size(a, 2)) * sv(1) * epsilon(1.0_dp)
+   r = count(sv > tol)
+   z = -u(:, 1:r)
+end function orth_m
+
+function nchoosek_rows(v, k) result(c)
+   ! nchoosek(v, k) of a vector: the combinations of k elements, one per row, in
+   ! lexicographic order of their positions
+   real(dp), intent(in) :: v(:)
+   integer, intent(in) :: k
+   real(dp), allocatable :: c(:,:)
+   integer, allocatable :: idx(:)
+   integer :: n, m, r, i, j
+   n = size(v)
+   if (k > n .or. k < 0) then
+      allocate(c(0, max(k, 0)))
+      return
+   end if
+   m = nint(nchoosek(n, k))
+   allocate(c(m, k), idx(k))
+   idx = [(i, i = 1, k)]
+   do r = 1, m
+      c(r, :) = v(idx)
+      i = k
+      do while (i >= 1)
+         if (idx(i) < n - k + i) exit
+         i = i - 1
+      end do
+      if (i < 1) exit
+      idx(i) = idx(i) + 1
+      do j = i + 1, k
+         idx(j) = idx(j - 1) + 1
+      end do
+   end do
+end function nchoosek_rows
 
 function hsv2rgb_m(hsv) result(rgb)
    ! hsv2rgb of an n x 3 matrix, as Octave's hsv2rgb.m
