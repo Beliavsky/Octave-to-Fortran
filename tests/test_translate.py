@@ -377,6 +377,24 @@ def test_errors(src, msg):
     assert msg in str(exc.value)
 
 
+@pytest.mark.parametrize("src, msg", [
+    ("classdef A\n  properties\n    a = 1;\n  end\nend", "classdef"),
+    ("s.n = 1;\nf = 'n';\ny = s.(f);", "dynamic field names"),
+    ("x = eval('3');", "unsupported function 'eval'"),
+])
+def test_unsupported_features_are_named(src, msg):
+    from o2f import OctaveSyntaxError
+    with pytest.raises((TranslateError, OctaveSyntaxError)) as exc:
+        tr(src)
+    assert msg in str(exc.value)
+
+
+def test_try_catch_of_error_in_try_block():
+    code = tr("try\n  error('my:id', 'bad %d', 3);\ncatch err\n  disp(err.message);\nend")
+    assert "try1: block" in code and "exit try1" in code
+    assert "err_message = sprintf(" in code
+
+
 def test_number_then_string_gets_two_variables():
     # x = 'text' after a number: the earlier x gets its own name
     code = tr("x = 1;\ndisp(x + 1)\nx = 'abc';\ndisp(x)")
