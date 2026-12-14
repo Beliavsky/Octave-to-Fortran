@@ -1564,6 +1564,37 @@ def _builtin(self, name: str, args: list):
             # n-by-p matrix (the leading singleton dropped)
             return _ex(f"{fn}({x.code}, 1)", mat("real"))
         raise TranslateError(f"{name} of a 3-D array needs the dimension 1 or 3")
+    if name in ("permute", "ipermute") and nargs == 2:
+        # a literal permutation of the dimensions, keeping the rank
+        x, pnode = exs[0], args[1]
+        perm = None
+        if isinstance(pnode, A.Matrix) and len(pnode.rows) == 1 and \
+                all(isinstance(v, A.Num) and v.is_int for v in pnode.rows[0]):
+            perm = [int(v.text) for v in pnode.rows[0]]
+        if perm is None or sorted(perm) != list(range(1, len(perm) + 1)):
+            raise TranslateError(f"{name} needs a literal permutation such as [2 1 3]")
+        if name == "ipermute":
+            inv = [0] * len(perm)
+            for k, q in enumerate(perm):
+                inv[q - 1] = k + 1
+            perm = inv
+        rank = max(x.t.rank, 2) if x.t.rank != 3 else 3
+        if len(perm) > rank and all(q == k + 1 for k, q in enumerate(perm[rank:], start=rank)):
+            perm = perm[:rank]          # trailing singleton dimensions stay in place
+        if len(perm) != rank:
+            raise TranslateError(f"{name} that changes the number of dimensions is not supported")
+        if x.t.rank == 0 or perm == list(range(1, rank + 1)):
+            return x
+        if rank == 2:
+            if x.t.rank == 1:
+                o = "col" if x.t.orient == "row" else "row"
+                return _ex(x.code, T(x.t.base, 1, o))
+            return _ex(f"transpose({x.code})", x.t)
+        inv = [0] * 3
+        for k, q in enumerate(perm):
+            inv[q - 1] = k + 1
+        shape = ", ".join(f"size({x.code}, {q})" for q in perm)
+        return _ex(f"reshape({x.code}, [{shape}], order=[{', '.join(map(str, inv))}])", x.t)
     if name == "squeeze" and nargs == 1:
         return exs[0]
     if name in ("sum", "prod"):

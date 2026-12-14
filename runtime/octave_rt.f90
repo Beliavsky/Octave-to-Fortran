@@ -418,7 +418,7 @@ interface signum
 end interface signum
 
 interface isequal
-   module procedure isequal_1, isequal_2
+   module procedure isequal_1, isequal_2, isequal_3
 end interface isequal
 
 interface ensure_size
@@ -4713,6 +4713,12 @@ logical function isequal_2(a, b)
    isequal_2 = all(shape(a) == shape(b))
    if (isequal_2) isequal_2 = all(a == b)
 end function isequal_2
+
+logical function isequal_3(a, b)
+   real(dp), intent(in) :: a(:,:,:), b(:,:,:)
+   isequal_3 = all(shape(a) == shape(b))
+   if (isequal_3) isequal_3 = all(a == b)
+end function isequal_3
 
 ! ====================================================================== number theory
 elemental real(dp) function factorial_e(n)
