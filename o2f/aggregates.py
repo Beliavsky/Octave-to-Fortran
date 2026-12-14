@@ -286,7 +286,15 @@ def expr_cellindex(self, e: A.CellIndex):
         return Ex(f'error_value("{what} cannot be indexed with {{")', b.t.elem())
     if b.t.base != "cell":
         raise _err("'{}' indexing of a value that is not a cell array", e.line)
-    b = self.designator(b)
+    if isinstance(e.base, (A.Id, A.Field, A.CellIndex)) or (
+            isinstance(e.base, A.Index) and isinstance(e.base.base, A.Id)
+            and self.lookup_var(e.base.base.name)[0] is not None):
+        b = self.designator(b)
+    else:
+        # f(x){k}: a call looks like an array element, so always a temporary
+        tmp = self.temp_for(b.t)
+        self.pre.append(f"{tmp} = {b.code}")
+        b = Ex(tmp, b.t)
     sub = self.cell_subscript(b, e.args, e.line)
     item = self.canon(b.t.item) if b.t.item is not None else UNKNOWN
     if item == MIXED:

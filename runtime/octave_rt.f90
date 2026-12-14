@@ -20,6 +20,18 @@ real(dp), parameter, public :: nan = transfer(9221120237041090560_int64, 1.0_dp)
 integer, save :: out_prec = 5
 logical, save :: out_e = .false.     ! format short e / format long e
 integer, save :: gk_budget = 5000
+! regular expressions: the compiled program (a backtracking machine) and its state
+integer, allocatable, save :: rx_op(:), rx_a(:), rx_b(:)
+logical, allocatable, save :: rx_set(:,:)
+integer, save :: rx_ncode = 0, rx_nset = 0, rx_ncap = 0, rx_steps = 0
+integer, save :: rx_cap(0:19)
+logical, save :: rx_icase = .false.
+character(len=:), allocatable, save :: rx_str
+! syntax tree while compiling
+integer, allocatable, save :: rxn_kind(:), rxn_val(:), rxn_l(:), rxn_r(:), rxn_mn(:), rxn_mx(:)
+logical, allocatable, save :: rxn_greedy(:)
+integer, save :: rxn_count = 0, rx_pos = 0
+character(len=:), allocatable, save :: rx_pat
 ! Octave 6 leaves its output stream left-justified after printf's %-Ns, which shows
 ! exact zeros in displayed matrices left-aligned until a %s without '-'
 logical, save, public :: oct_left_zero = .false.
@@ -156,7 +168,7 @@ public :: svd_sub, histc_sub, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, f
 public :: fscanf_sub_m
 public :: zeros3, ones3, get_linear3, run_command
 public :: unique_rows_sub, spline_eval, mat2str_bool
-public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, conv_v, filter_v, deconv_v, filter_core, interp1_extrap, interp1_value, factor_v, cumtrapz_v, pchip_v, cell_query, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
+public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, conv_v, filter_v, deconv_v, filter_core, interp1_extrap, interp1_value, factor_v, cumtrapz_v, pchip_v, cell_query, regexprep_s, regexp_pos, regexp_match, regexp_match1, regexp_split, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
 public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m, accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, blas_dot, gemv_n, gemv_t, gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn, invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
 ! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
 logical, public, save :: last_line_ok = .true.
@@ -7115,6 +7127,645 @@ real(dp) function mrdiv_rows(u, v)
       mrdiv_rows = dot_product(u, v) / dot_product(v, v)
    end if
 end function mrdiv_rows
+
+! ============================================================ regular expressions
+! op codes of the matching machine
+!   1 char a   2 any   3 class a   4 bol   5 eol   6 split a,b   7 jmp a
+!   8 save a   9 match   10 word boundary   11 not a word boundary
+! tree nodes: 1 char  2 any  3 class  4 bol  5 eol  6 cat(l,r)  7 alt(l,r)
+!   8 repeat(l; mn, mx (-1 none), greedy)  9 group(l; val capture or 0)  10 empty
+!   11 \b  12 \B
+
+integer function rxn_new(kind, val, l, r)
+   integer, intent(in) :: kind, val, l, r
+   integer, allocatable :: t(:)
+   logical, allocatable :: tl(:)
+   if (.not. allocated(rxn_kind)) then
+      allocate(rxn_kind(64), rxn_val(64), rxn_l(64), rxn_r(64), rxn_mn(64), rxn_mx(64), &
+               rxn_greedy(64))
+   end if
+   if (rxn_count >= size(rxn_kind)) then
+      t = rxn_kind; deallocate(rxn_kind); allocate(rxn_kind(2 * size(t))); rxn_kind(1:size(t)) = t
+      t = rxn_val; deallocate(rxn_val); allocate(rxn_val(2 * size(t))); rxn_val(1:size(t)) = t
+      t = rxn_l; deallocate(rxn_l); allocate(rxn_l(2 * size(t))); rxn_l(1:size(t)) = t
+      t = rxn_r; deallocate(rxn_r); allocate(rxn_r(2 * size(t))); rxn_r(1:size(t)) = t
+      t = rxn_mn; deallocate(rxn_mn); allocate(rxn_mn(2 * size(t))); rxn_mn(1:size(t)) = t
+      t = rxn_mx; deallocate(rxn_mx); allocate(rxn_mx(2 * size(t))); rxn_mx(1:size(t)) = t
+      tl = rxn_greedy; deallocate(rxn_greedy); allocate(rxn_greedy(2 * size(tl)))
+      rxn_greedy(1:size(tl)) = tl
+   end if
+   rxn_count = rxn_count + 1
+   rxn_kind(rxn_count) = kind
+   rxn_val(rxn_count) = val
+   rxn_l(rxn_count) = l
+   rxn_r(rxn_count) = r
+   rxn_mn(rxn_count) = 0
+   rxn_mx(rxn_count) = 0
+   rxn_greedy(rxn_count) = .true.
+   rxn_new = rxn_count
+end function rxn_new
+
+integer function rx_new_set()
+   logical, allocatable :: t(:,:)
+   if (.not. allocated(rx_set)) allocate(rx_set(0:255, 8))
+   if (rx_nset >= size(rx_set, 2)) then
+      t = rx_set
+      deallocate(rx_set)
+      allocate(rx_set(0:255, 2 * size(t, 2)))
+      rx_set(:, 1:size(t, 2)) = t
+   end if
+   rx_nset = rx_nset + 1
+   rx_set(:, rx_nset) = .false.
+   rx_new_set = rx_nset
+end function rx_new_set
+
+subroutine rx_class_escape(c, k)
+   ! \d \w \s (and \D \W \S) added to set k
+   character, intent(in) :: c
+   integer, intent(in) :: k
+   integer :: i
+   logical :: m(0:255)
+   m = .false.
+   select case (c)
+   case ('d', 'D')
+      m(ichar('0'):ichar('9')) = .true.
+   case ('w', 'W')
+      m(ichar('0'):ichar('9')) = .true.
+      m(ichar('a'):ichar('z')) = .true.
+      m(ichar('A'):ichar('Z')) = .true.
+      m(ichar('_')) = .true.
+   case ('s', 'S')
+      do i = 9, 13
+         m(i) = .true.
+      end do
+      m(32) = .true.
+   end select
+   if (c == 'D' .or. c == 'W' .or. c == 'S') m = .not. m
+   rx_set(:, k) = rx_set(:, k) .or. m
+end subroutine rx_class_escape
+
+integer function rx_escape_char(c)
+   ! the character an escape such as \n stands for (the character itself otherwise)
+   character, intent(in) :: c
+   select case (c)
+   case ('n'); rx_escape_char = 10
+   case ('t'); rx_escape_char = 9
+   case ('r'); rx_escape_char = 13
+   case ('f'); rx_escape_char = 12
+   case ('v'); rx_escape_char = 11
+   case ('a'); rx_escape_char = 7
+   case ('e'); rx_escape_char = 27
+   case default; rx_escape_char = ichar(c)
+   end select
+end function rx_escape_char
+
+recursive integer function rx_parse_alt() result(node)
+   integer :: right
+   node = rx_parse_cat()
+   do while (rx_pos <= len(rx_pat))
+      if (rx_pat(rx_pos:rx_pos) /= '|') exit
+      rx_pos = rx_pos + 1
+      right = rx_parse_cat()
+      node = rxn_new(7, 0, node, right)
+   end do
+end function rx_parse_alt
+
+recursive integer function rx_parse_cat() result(node)
+   integer :: atom
+   node = rxn_new(10, 0, 0, 0)
+   do while (rx_pos <= len(rx_pat))
+      if (rx_pat(rx_pos:rx_pos) == '|' .or. rx_pat(rx_pos:rx_pos) == ')') exit
+      atom = rx_parse_repeat()
+      if (rxn_kind(node) == 10) then
+         node = atom
+      else
+         node = rxn_new(6, 0, node, atom)
+      end if
+   end do
+end function rx_parse_cat
+
+recursive integer function rx_parse_repeat() result(node)
+   integer :: mn, mx, q, comma, j
+   character :: c
+   logical :: ok
+   node = rx_parse_atom()
+   do while (rx_pos <= len(rx_pat))
+      c = rx_pat(rx_pos:rx_pos)
+      if (c == '*') then
+         mn = 0; mx = -1; rx_pos = rx_pos + 1
+      else if (c == '+') then
+         mn = 1; mx = -1; rx_pos = rx_pos + 1
+      else if (c == '?') then
+         mn = 0; mx = 1; rx_pos = rx_pos + 1
+      else if (c == '{') then
+         ! {m}, {m,}, {m,n}; otherwise a literal brace
+         q = index(rx_pat(rx_pos:), '}')
+         if (q == 0) exit
+         ok = verify(rx_pat(rx_pos+1:rx_pos+q-2), '0123456789,') == 0 .and. q > 2
+         if (.not. ok) exit
+         if (rx_pat(rx_pos+1:rx_pos+1) == ',') exit
+         comma = index(rx_pat(rx_pos+1:rx_pos+q-2), ',')
+         if (comma == 0) then
+            read (rx_pat(rx_pos+1:rx_pos+q-2), *) mn
+            mx = mn
+         else
+            read (rx_pat(rx_pos+1:rx_pos+comma-1), *) mn
+            if (comma == q - 2) then
+               mx = -1
+            else
+               read (rx_pat(rx_pos+comma+1:rx_pos+q-2), *) mx
+            end if
+         end if
+         rx_pos = rx_pos + q
+      else
+         exit
+      end if
+      j = rxn_new(8, 0, node, 0)
+      rxn_mn(j) = mn
+      rxn_mx(j) = mx
+      if (rx_pos <= len(rx_pat)) then
+         if (rx_pat(rx_pos:rx_pos) == '?') then
+            rxn_greedy(j) = .false.
+            rx_pos = rx_pos + 1
+         else if (rx_pat(rx_pos:rx_pos) == '+') then
+            rx_pos = rx_pos + 1        ! possessive: treated as greedy
+         end if
+      end if
+      node = j
+   end do
+end function rx_parse_repeat
+
+recursive integer function rx_parse_atom() result(node)
+   character :: c, d
+   integer :: k, inner, cap, lo, hi, i
+   logical :: neg
+   c = rx_pat(rx_pos:rx_pos)
+   rx_pos = rx_pos + 1
+   select case (c)
+   case ('(')
+      cap = 0
+      if (rx_pos + 1 <= len(rx_pat)) then
+         if (rx_pat(rx_pos:rx_pos+1) == '?:') then
+            rx_pos = rx_pos + 2
+         else
+            rx_ncap = rx_ncap + 1
+            cap = rx_ncap
+         end if
+      else
+         rx_ncap = rx_ncap + 1
+         cap = rx_ncap
+      end if
+      inner = rx_parse_alt()
+      if (rx_pos <= len(rx_pat)) then
+         if (rx_pat(rx_pos:rx_pos) == ')') rx_pos = rx_pos + 1
+      end if
+      node = rxn_new(9, cap, inner, 0)
+   case ('[')
+      k = rx_new_set()
+      neg = .false.
+      if (rx_pos <= len(rx_pat)) then
+         if (rx_pat(rx_pos:rx_pos) == '^') then
+            neg = .true.
+            rx_pos = rx_pos + 1
+         end if
+      end if
+      i = 0
+      do while (rx_pos <= len(rx_pat))
+         d = rx_pat(rx_pos:rx_pos)
+         if (d == ']' .and. i > 0) then
+            rx_pos = rx_pos + 1
+            exit
+         end if
+         i = i + 1
+         rx_pos = rx_pos + 1
+         if (d == '\' .and. rx_pos <= len(rx_pat)) then
+            d = rx_pat(rx_pos:rx_pos)
+            rx_pos = rx_pos + 1
+            if (index('dDwWsS', d) > 0) then
+               call rx_class_escape(d, k)
+               cycle
+            end if
+            lo = rx_escape_char(d)
+         else
+            lo = ichar(d)
+         end if
+         hi = lo
+         if (rx_pos + 1 <= len(rx_pat)) then
+            if (rx_pat(rx_pos:rx_pos) == '-' .and. rx_pat(rx_pos+1:rx_pos+1) /= ']') then
+               if (rx_pat(rx_pos+1:rx_pos+1) == '\' .and. rx_pos + 2 <= len(rx_pat)) then
+                  hi = rx_escape_char(rx_pat(rx_pos+2:rx_pos+2))
+                  rx_pos = rx_pos + 3
+               else
+                  hi = ichar(rx_pat(rx_pos+1:rx_pos+1))
+                  rx_pos = rx_pos + 2
+               end if
+            end if
+         end if
+         if (hi >= lo) rx_set(lo:hi, k) = .true.
+      end do
+      if (neg) rx_set(:, k) = .not. rx_set(:, k)
+      node = rxn_new(3, k, 0, 0)
+   case ('.')
+      node = rxn_new(2, 0, 0, 0)
+   case ('^')
+      node = rxn_new(4, 0, 0, 0)
+   case ('$')
+      node = rxn_new(5, 0, 0, 0)
+   case ('\')
+      if (rx_pos > len(rx_pat)) then
+         node = rxn_new(1, ichar('\'), 0, 0)
+         return
+      end if
+      d = rx_pat(rx_pos:rx_pos)
+      rx_pos = rx_pos + 1
+      if (index('dDwWsS', d) > 0) then
+         k = rx_new_set()
+         call rx_class_escape(d, k)
+         node = rxn_new(3, k, 0, 0)
+      else if (d == 'b') then
+         node = rxn_new(1, 8, 0, 0)        ! Octave reads \b in a pattern as backspace
+      else if (d == 'B') then
+         node = rxn_new(12, 0, 0, 0)
+      else if (d == '<') then
+         node = rxn_new(13, 0, 0, 0)
+      else if (d == '>') then
+         node = rxn_new(14, 0, 0, 0)
+      else
+         node = rxn_new(1, rx_escape_char(d), 0, 0)
+      end if
+   case default
+      node = rxn_new(1, ichar(c), 0, 0)
+   end select
+end function rx_parse_atom
+
+integer function rx_emit(op, a, b)
+   integer, intent(in) :: op, a, b
+   integer, allocatable :: t(:)
+   if (.not. allocated(rx_op)) allocate(rx_op(256), rx_a(256), rx_b(256))
+   if (rx_ncode >= size(rx_op)) then
+      t = rx_op; deallocate(rx_op); allocate(rx_op(2 * size(t))); rx_op(1:size(t)) = t
+      t = rx_a; deallocate(rx_a); allocate(rx_a(2 * size(t))); rx_a(1:size(t)) = t
+      t = rx_b; deallocate(rx_b); allocate(rx_b(2 * size(t))); rx_b(1:size(t)) = t
+   end if
+   rx_ncode = rx_ncode + 1
+   rx_op(rx_ncode) = op
+   rx_a(rx_ncode) = a
+   rx_b(rx_ncode) = b
+   rx_emit = rx_ncode
+end function rx_emit
+
+recursive subroutine rx_gen(node)
+   integer, intent(in) :: node
+   integer :: i, sp, jp, l, k
+   integer, allocatable :: skips(:)
+   select case (rxn_kind(node))
+   case (1); i = rx_emit(1, rxn_val(node), 0)
+   case (2); i = rx_emit(2, 0, 0)
+   case (3); i = rx_emit(3, rxn_val(node), 0)
+   case (4); i = rx_emit(4, 0, 0)
+   case (5); i = rx_emit(5, 0, 0)
+   case (11); i = rx_emit(10, 0, 0)
+   case (12); i = rx_emit(11, 0, 0)
+   case (13); i = rx_emit(12, 0, 0)
+   case (14); i = rx_emit(13, 0, 0)
+   case (6)
+      call rx_gen(rxn_l(node))
+      call rx_gen(rxn_r(node))
+   case (7)
+      sp = rx_emit(6, 0, 0)
+      rx_a(sp) = rx_ncode + 1
+      call rx_gen(rxn_l(node))
+      jp = rx_emit(7, 0, 0)
+      rx_b(sp) = rx_ncode + 1
+      call rx_gen(rxn_r(node))
+      rx_a(jp) = rx_ncode + 1
+   case (9)
+      k = rxn_val(node)
+      if (k > 0 .and. k <= 9) i = rx_emit(8, 2 * k, 0)
+      call rx_gen(rxn_l(node))
+      if (k > 0 .and. k <= 9) i = rx_emit(8, 2 * k + 1, 0)
+   case (8)
+      do i = 1, rxn_mn(node)
+         call rx_gen(rxn_l(node))
+      end do
+      if (rxn_mx(node) < 0) then
+         l = rx_ncode + 1
+         sp = rx_emit(6, 0, 0)
+         call rx_gen(rxn_l(node))
+         jp = rx_emit(7, l, 0)
+         if (rxn_greedy(node)) then
+            rx_a(sp) = sp + 1
+            rx_b(sp) = rx_ncode + 1
+         else
+            rx_a(sp) = rx_ncode + 1
+            rx_b(sp) = sp + 1
+         end if
+      else
+         allocate(skips(0))
+         do i = rxn_mn(node) + 1, rxn_mx(node)
+            sp = rx_emit(6, 0, 0)
+            skips = [skips, sp]
+            call rx_gen(rxn_l(node))
+         end do
+         do i = 1, size(skips)
+            if (rxn_greedy(node)) then
+               rx_a(skips(i)) = skips(i) + 1
+               rx_b(skips(i)) = rx_ncode + 1
+            else
+               rx_a(skips(i)) = rx_ncode + 1
+               rx_b(skips(i)) = skips(i) + 1
+            end if
+         end do
+      end if
+   end select
+end subroutine rx_gen
+
+subroutine rx_compile(pat, icase)
+   character(len=*), intent(in) :: pat
+   logical, intent(in) :: icase
+   integer :: root, i
+   rx_pat = pat
+   rx_pos = 1
+   rxn_count = 0
+   rx_nset = 0
+   rx_ncap = 0
+   rx_ncode = 0
+   rx_icase = icase
+   root = rx_parse_alt()
+   i = rx_emit(8, 0, 0)
+   call rx_gen(root)
+   i = rx_emit(8, 1, 0)
+   i = rx_emit(9, 0, 0)
+end subroutine rx_compile
+
+logical function rx_isword(sp)
+   integer, intent(in) :: sp
+   integer :: c
+   rx_isword = .false.
+   if (sp < 1 .or. sp > len(rx_str)) return
+   c = ichar(rx_str(sp:sp))
+   rx_isword = (c >= 48 .and. c <= 57) .or. (c >= 65 .and. c <= 90) .or. &
+               (c >= 97 .and. c <= 122) .or. c == 95
+end function rx_isword
+
+integer function rx_lower(c)
+   integer, intent(in) :: c
+   rx_lower = c
+   if (c >= 65 .and. c <= 90) rx_lower = c + 32
+end function rx_lower
+
+recursive logical function rx_run(pc0, sp0) result(ok)
+   integer, intent(in) :: pc0, sp0
+   integer :: pc, sp, c, old
+   pc = pc0
+   sp = sp0
+   ok = .false.
+   do
+      rx_steps = rx_steps + 1
+      if (rx_steps > 5000000) return
+      select case (rx_op(pc))
+      case (1)
+         if (sp > len(rx_str)) return
+         c = ichar(rx_str(sp:sp))
+         if (rx_icase) then
+            if (rx_lower(c) /= rx_lower(rx_a(pc))) return
+         else
+            if (c /= rx_a(pc)) return
+         end if
+         pc = pc + 1; sp = sp + 1
+      case (2)
+         if (sp > len(rx_str)) return
+         if (ichar(rx_str(sp:sp)) == 10) return
+         pc = pc + 1; sp = sp + 1
+      case (3)
+         if (sp > len(rx_str)) return
+         c = ichar(rx_str(sp:sp))
+         if (.not. rx_set(c, rx_a(pc))) then
+            if (.not. rx_icase) return
+            if (c >= 65 .and. c <= 90) then
+               if (.not. rx_set(c + 32, rx_a(pc))) return
+            else if (c >= 97 .and. c <= 122) then
+               if (.not. rx_set(c - 32, rx_a(pc))) return
+            else
+               return
+            end if
+         end if
+         pc = pc + 1; sp = sp + 1
+      case (4)
+         if (sp /= 1) return
+         pc = pc + 1
+      case (5)
+         if (sp /= len(rx_str) + 1) return
+         pc = pc + 1
+      case (6)
+         if (rx_run(rx_a(pc), sp)) then
+            ok = .true.
+            return
+         end if
+         pc = rx_b(pc)
+      case (7)
+         pc = rx_a(pc)
+      case (8)
+         old = rx_cap(rx_a(pc))
+         rx_cap(rx_a(pc)) = sp
+         if (rx_run(pc + 1, sp)) then
+            ok = .true.
+            return
+         end if
+         rx_cap(rx_a(pc)) = old
+         return
+      case (9)
+         ok = .true.
+         return
+      case (10)
+         if (rx_isword(sp - 1) .eqv. rx_isword(sp)) return
+         pc = pc + 1
+      case (11)
+         if (.not. (rx_isword(sp - 1) .eqv. rx_isword(sp))) return
+         pc = pc + 1
+      case (12)          ! \< start of a word
+         if (rx_isword(sp - 1) .or. .not. rx_isword(sp)) return
+         pc = pc + 1
+      case (13)          ! \> end of a word
+         if (.not. rx_isword(sp - 1) .or. rx_isword(sp)) return
+         pc = pc + 1
+      case default
+         return
+      end select
+   end do
+end function rx_run
+
+logical function rx_search(start, ms, me)
+   ! the first match at or after start: its first and last positions (me = ms - 1
+   ! for an empty match)
+   integer, intent(in) :: start
+   integer, intent(out) :: ms, me
+   integer :: sp
+   rx_search = .false.
+   do sp = start, len(rx_str) + 1
+      rx_cap = -1
+      rx_steps = 0
+      if (rx_run(1, sp)) then
+         ms = rx_cap(0)
+         me = rx_cap(1) - 1
+         if (me < ms) cycle          ! Octave ignores empty matches
+         rx_search = .true.
+         return
+      end if
+   end do
+end function rx_search
+
+function rx_unescape(t) result(r)
+   ! escape sequences of a replacement (\n, \t, \\, \$ ...)
+   character(len=*), intent(in) :: t
+   character(len=:), allocatable :: r
+   integer :: i
+   r = ""
+   i = 1
+   do while (i <= len(t))
+      if (t(i:i) == '\' .and. i < len(t)) then
+         if (t(i+1:i+1) == '$') then
+            r = r // achar(1)        ! a literal dollar, kept apart from $N
+         else
+            r = r // achar(rx_escape_char(t(i+1:i+1)))
+         end if
+         i = i + 2
+      else
+         r = r // t(i:i)
+         i = i + 1
+      end if
+   end do
+end function rx_unescape
+
+function rx_expand(rep) result(r)
+   ! $0 .. $9 of a replacement: the match and the captured groups
+   character(len=*), intent(in) :: rep
+   character(len=:), allocatable :: r
+   integer :: i, k
+   r = ""
+   i = 1
+   do while (i <= len(rep))
+      if (rep(i:i) == '$' .and. i < len(rep)) then
+         if (index('0123456789', rep(i+1:i+1)) > 0) then
+            k = ichar(rep(i+1:i+1)) - 48
+            if (rx_cap(2 * k) > 0 .and. rx_cap(2 * k + 1) >= rx_cap(2 * k)) &
+               r = r // rx_str(rx_cap(2 * k):rx_cap(2 * k + 1) - 1)
+            i = i + 2
+            cycle
+         end if
+      end if
+      if (rep(i:i) == achar(1)) then
+         r = r // '$'
+      else
+         r = r // rep(i:i)
+      end if
+      i = i + 1
+   end do
+end function rx_expand
+
+function regexprep_s(s, pat, rep, once, icase) result(r)
+   ! regexprep(s, pat, rep [, 'once'] [, 'ignorecase'])
+   character(len=*), intent(in) :: s, pat, rep
+   logical, intent(in) :: once, icase
+   character(len=:), allocatable :: r, rp
+   integer :: pos, ms, me
+   call rx_compile(pat, icase)
+   rx_str = s
+   rp = rx_unescape(rep)
+   r = ""
+   pos = 1
+   do while (pos <= len(s) + 1)
+      if (.not. rx_search(pos, ms, me)) exit
+      r = r // s(pos:ms-1) // rx_expand(rp)
+      if (me >= ms) then
+         pos = me + 1
+      else
+         if (ms <= len(s)) r = r // s(ms:ms)
+         pos = ms + 1
+      end if
+      if (once) exit
+   end do
+   if (pos <= len(s)) r = r // s(pos:)
+end function regexprep_s
+
+subroutine rx_all(s, pat, icase, once, starts, ends)
+   character(len=*), intent(in) :: s, pat
+   logical, intent(in) :: icase, once
+   integer, allocatable, intent(out) :: starts(:), ends(:)
+   integer :: pos, ms, me
+   call rx_compile(pat, icase)
+   rx_str = s
+   allocate(starts(0), ends(0))
+   pos = 1
+   do while (pos <= len(s) + 1)
+      if (.not. rx_search(pos, ms, me)) exit
+      starts = [starts, ms]
+      ends = [ends, me]
+      if (once) exit
+      if (me >= ms) then
+         pos = me + 1
+      else
+         pos = ms + 1
+      end if
+   end do
+end subroutine rx_all
+
+function regexp_pos(s, pat, which, icase, once) result(v)
+   ! regexp(s, pat, 'start' or 'end'): positions of the matches (a row)
+   character(len=*), intent(in) :: s, pat
+   integer, intent(in) :: which
+   logical, intent(in) :: icase, once
+   real(dp), allocatable :: v(:)
+   integer, allocatable :: st(:), en(:)
+   call rx_all(s, pat, icase, once, st, en)
+   if (which == 1) then
+      v = real(st, dp)
+   else
+      v = real(en, dp)
+   end if
+end function regexp_pos
+
+function regexp_match(s, pat, icase) result(c)
+   ! regexp(s, pat, 'match'): the matched texts
+   character(len=*), intent(in) :: s, pat
+   logical, intent(in) :: icase
+   type(cell_t), allocatable :: c(:)
+   integer, allocatable :: st(:), en(:)
+   integer :: k
+   call rx_all(s, pat, icase, .false., st, en)
+   allocate(c(size(st)))
+   do k = 1, size(st)
+      c(k) = to_cell_c(s(st(k):en(k)))
+   end do
+end function regexp_match
+
+function regexp_match1(s, pat, icase) result(t)
+   ! regexp(s, pat, 'match', 'once'): the first match ('' if none)
+   character(len=*), intent(in) :: s, pat
+   logical, intent(in) :: icase
+   character(len=:), allocatable :: t
+   integer, allocatable :: st(:), en(:)
+   call rx_all(s, pat, icase, .true., st, en)
+   t = ""
+   if (size(st) > 0) t = s(st(1):en(1))
+end function regexp_match1
+
+function regexp_split(s, pat, icase) result(c)
+   ! regexp(s, pat, 'split'): the text between the matches
+   character(len=*), intent(in) :: s, pat
+   logical, intent(in) :: icase
+   type(cell_t), allocatable :: c(:)
+   integer, allocatable :: st(:), en(:)
+   integer :: k, pos
+   call rx_all(s, pat, icase, .false., st, en)
+   allocate(c(size(st) + 1))
+   pos = 1
+   do k = 1, size(st)
+      c(k) = to_cell_c(s(pos:st(k) - 1))
+      pos = en(k) + 1
+   end do
+   c(size(st) + 1) = to_cell_c(s(pos:))
+end function regexp_split
 
 elemental real(dp) function cell_query(c, q)
    ! a property of a cell element of any kind, for cellfun over cells of mixed

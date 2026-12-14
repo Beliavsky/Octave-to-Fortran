@@ -29,7 +29,7 @@ RUNTIME_NAMES = {
     "svd", "matrix_rank", "cond", "isequal", "quantile", "prctile", "corr", "corrcoef",
     "dec2bin", "reverse_str", "fzero_sub", "fminsearch_sub", "fminbnd_sub", "sort_index",
     "fun_s_s", "fun_v_s", "octave_rt", "assert_true", "norm_mat", "cov", "dp", "cummax", "cummin",
-    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "interp1_extrap", "interp1_value", "factor_v", "cumtrapz_v", "pchip_v", "cell_query", "spconvert_m", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
+    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "interp1_extrap", "interp1_value", "factor_v", "cumtrapz_v", "pchip_v", "cell_query", "regexprep_s", "regexp_pos", "regexp_match", "regexp_match1", "regexp_split", "spconvert_m", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
 }
 
 
@@ -1118,6 +1118,28 @@ def _builtin(self, name: str, args: list):
         if xi.t.rank == 2:
             return _ex(f"reshape({code}, shape({xi.code}))", xi.t)
         return _ex(code, xi.t)
+    if name == "regexprep" and nargs >= 3:
+        sx, px, rx = (self.expr(v) for v in args[:3])
+        if not (sx.t.known and px.t.known and rx.t.known):
+            return unknown()
+        if not all(x.t.base == "char" for x in (sx, px, rx)):
+            raise TranslateError("regexprep is supported for a string, a pattern and a replacement")
+        once, icase = False, False
+        for a in args[3:]:
+            if not _is_str(a) or a.value.lower() not in ("once", "ignorecase", "matchcase"):
+                raise TranslateError("regexprep: only the 'once' and 'ignorecase' options are supported")
+            if a.value.lower() == "once":
+                once = True
+            elif a.value.lower() == "ignorecase":
+                icase = True
+        return _ex(f"regexprep_s({sx.code}, {px.code}, {rx.code}, "
+                   f"{'.true.' if once else '.false.'}, {'.true.' if icase else '.false.'})", CHAR)
+    if name in ("regexp", "regexpi"):
+        o = _regexp_options(self, name, args)
+        if o is None:
+            return unknown()
+        scode, pcode, outs, icase, once = o
+        return _regexp_output(self, outs[0] if outs else "start", scode, pcode, icase, once)
     if name == "rot90" and nargs in (1, 2):
         a = self.expr(args[0])
         if not a.t.known:
@@ -2755,6 +2777,51 @@ def _sortrows_args(self, args):
     return a.code, cols
 
 
+def _regexp_options(self, name, args):
+    """(string code, pattern code, outputs, ignorecase, once) of regexp/regexpi; the
+    outputs are 'start', 'end', 'match' or 'split' in the order asked."""
+    if len(args) < 2:
+        raise TranslateError(f"{name} needs a string and a pattern")
+    sx, px = self.expr(args[0]), self.expr(args[1])
+    if not (sx.t.known and px.t.known):
+        return None
+    if sx.t.base != "char" or px.t.base != "char":
+        raise TranslateError(f"{name} is supported for a string and a pattern")
+    icase = name == "regexpi"
+    once = False
+    outs = []
+    for a in args[2:]:
+        if not _is_str(a):
+            raise TranslateError(f"{name}: options must be literal strings")
+        v = a.value.lower()
+        if v == "once":
+            once = True
+        elif v == "ignorecase":
+            icase = True
+        elif v == "matchcase":
+            icase = False
+        elif v in ("start", "end", "match", "split"):
+            outs.append(v)
+        else:
+            raise TranslateError(f"{name}: the '{a.value}' output or option is not supported")
+    return sx.code, px.code, outs, icase, once
+
+
+def _regexp_output(self, kind, scode, pcode, icase, once):
+    ic = ".true." if icase else ".false."
+    oc = ".true." if once else ".false."
+    if kind in ("start", "end"):
+        w = 1 if kind == "start" else 2
+        return _ex(f"regexp_pos({scode}, {pcode}, {w}, {ic}, {oc})", vec("real", "row"))
+    if kind == "match":
+        if once:
+            return _ex(f"regexp_match1({scode}, {pcode}, {ic})", CHAR)
+        return _ex(f"regexp_match({scode}, {pcode}, {ic})", T("cell", 1, "row", None, CHAR))
+    if once:
+        raise TranslateError("regexp: 'split' with 'once' is not supported")
+    return _ex(f"regexp_split({scode}, {pcode}, {ic})", T("cell", 1, "row", None, CHAR))
+
+
 def _vec_of(self, e) -> str:
     """Code of a real vector from a scalar, vector or (one-row/column) matrix."""
     e = self.to_real(self.to_num(e))
@@ -2771,6 +2838,16 @@ def builtin_multi(self, name: str, args: list, nout: int):
         return _ode_solver(self, name, args, nout)
     if name == "hist" and 1 <= len(args) <= 2 and nout <= 2:
         return ("call", *_hist_args(self, args), [vec("real", "row"), vec("real", "row")])
+    if name in ("regexp", "regexpi") and nout >= 2:
+        o = _regexp_options(self, name, args)
+        if o is None:
+            return ("exprs", [unknown()] * nout)
+        scode, pcode, outs, icase, once = o
+        if not outs:
+            outs = ["start", "end"]
+        if len(outs) < nout:
+            raise TranslateError(f"{name}: name each output wanted ('start', 'end', 'match', 'split')")
+        return ("exprs", [_regexp_output(self, k, scode, pcode, icase, once) for k in outs[:nout]])
     if name == "deconv" and len(args) == 2 and nout <= 2:
         ys, a = (self.expr(x) for x in args)
         if not _need([ys, a]):
