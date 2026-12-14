@@ -482,8 +482,56 @@ def integer_class_rewrite(body: list, params=()) -> None:
     body[:] = tr(body)
 
 
+def struct_array_ctor_rewrite(body: list) -> None:
+    """s = struct('a', {v1, v2, ...}, 'b', w, ...) with literal cell values, as the
+    first mention of s: one assignment per element and field (s(k).a = vk, with a
+    non-cell value repeated); with empty cells ({}), nothing (s(end+1).a = ...
+    then builds the array)."""
+    for k, st in enumerate(list(body)):
+        if not (isinstance(st, A.Assign) and len(st.targets) == 1 and st.op == "="
+                and isinstance(st.targets[0], A.Id) and isinstance(st.expr, A.Index)
+                and isinstance(st.expr.base, A.Id) and st.expr.base.name == "struct"
+                and st.expr.args and len(st.expr.args) % 2 == 0 and not st.printed):
+            continue
+        args = st.expr.args
+        names, vals = args[0::2], args[1::2]
+        if not all(isinstance(n, A.Str) for n in names) \
+                or not any(isinstance(v, A.Cell) for v in vals):
+            continue
+        cells = {}
+        ok = True
+        for n, v in zip(names, vals):
+            if isinstance(v, A.Cell):
+                rows = [r for r in v.rows if r]
+                if len(rows) > 1 and any(len(r) != 1 for r in rows):
+                    ok = False          # a 2-D cell
+                    break
+                items = [x for r in rows for x in r]
+                cells[n.value] = items
+        lens = {len(v) for v in cells.values()}
+        if not ok or len(lens) != 1:
+            continue
+        count = lens.pop()
+        name = st.targets[0].name
+        i = body.index(st)
+        if any(isinstance(m, A.Id) and m.name == name for m in _walk(body[:i])):
+            continue            # s held something before: not handled here
+        line = st.line
+        new = []
+        for e in range(1, count + 1):
+            for n, v in zip(names, vals):
+                val = cells[n.value][e - 1] if n.value in cells else v
+                tgt = A.Field(base=A.Index(A.Id(name, line), [A.Num(str(e), line)], line),
+                              name=n.value, line=line)
+                new.append(A.Assign([tgt], val, False, line=line))
+        body[i:i + 1] = new
+
+
 def split_program(prog) -> None:
     ALIASES.clear()
+    struct_array_ctor_rewrite(prog.body)
+    for f in prog.functions.values():
+        struct_array_ctor_rewrite(f.body)
     integer_class_rewrite(prog.body)
     for f in prog.functions.values():
         integer_class_rewrite(f.body, f.params)

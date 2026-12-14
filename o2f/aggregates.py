@@ -512,6 +512,9 @@ def path_code(self, code: str, t: T, path: list, rhs, root: str, line: int) -> l
         if t.base != "struct" or t.rank != 1:
             raise _err("unsupported assignment target", line)
         if len(arg) == 1 and self.is_end_plus(arg[0]):
+            if i == 0 and code.replace("_", "").isalnum():
+                # a struct array not yet created has no elements
+                lines.append(f"if (.not. allocated({code})) allocate({code}(0))")
             lines.append(f"call ensure_size({code}, size({code}) + 1)")
             code = f"{code}(size({code}))"
             t = t.elem()

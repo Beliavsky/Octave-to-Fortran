@@ -337,8 +337,8 @@ These Octave features are not supported, and the translator stops with an error 
 the line number:
 
 * `eval`, `classdef` classes, `containers.Map`, function handles stored in structs or
-  cells, cells of structs or of cells, struct arrays made by `struct` with cell
-  values, 2-D cell arrays (except `cell(n)` used through one subscript), dynamic field
+  cells, cells of structs or of cells, `struct` with cell values other than literal
+  cells at a variable's first assignment, 2-D cell arrays (except `cell(n)` used through one subscript), dynamic field
   names `s.(name)`, regular expressions, and arrays of more than three dimensions;
 * columns of character matrices and other subscripts beyond `m(i, :)` and `m(i, j)`;
 * a variable whose kind changes (for example numeric to string) other than by a
