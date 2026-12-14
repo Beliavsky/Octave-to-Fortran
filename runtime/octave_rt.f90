@@ -156,7 +156,7 @@ public :: svd_sub, histc_sub, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, f
 public :: fscanf_sub_m
 public :: zeros3, ones3, get_linear3, run_command
 public :: unique_rows_sub, spline_eval, mat2str_bool
-public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, conv_v, filter_v, deconv_v, filter_core, interp1_extrap, interp1_value, factor_v, cumtrapz_v, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
+public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, conv_v, filter_v, deconv_v, filter_core, interp1_extrap, interp1_value, factor_v, cumtrapz_v, pchip_v, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
 public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m, accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, blas_dot, gemv_n, gemv_t, gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn, invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
 ! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
 logical, public, save :: last_line_ok = .true.
@@ -7115,6 +7115,117 @@ real(dp) function mrdiv_rows(u, v)
       mrdiv_rows = dot_product(u, v) / dot_product(v, v)
    end if
 end function mrdiv_rows
+
+function pchip_v(x_in, y_in, xi) result(yi)
+   ! pchip(x, y, xi) as Octave's pchip.m: slopes by SLATEC's DPCHIM (Fritsch-Carlson,
+   ! Brodlie's form of Butland's formula), cubic pieces evaluated as ppval does
+   ! (Horner's rule in xi - x(i), the end pieces beyond the data)
+   real(dp), intent(in) :: x_in(:), y_in(:), xi(:)
+   real(dp), allocatable :: yi(:)
+   real(dp), allocatable :: x(:), y(:), d(:), h(:), delta(:), c2(:), c3(:), del1v(:), del2v(:)
+   real(dp) :: h1, h2, hsum, del1, del2, dsave, w1, w2, dmax, dmin, hsumt3, t
+   integer :: n, i, k, lo, hi, mid
+   n = size(x_in)
+   x = x_in; y = y_in
+   if (n >= 2) then
+      if (all(x(2:n) - x(1:n-1) < 0)) then
+         x = x(n:1:-1); y = y(n:1:-1)
+      end if
+   end if
+   if (any(x(2:n) - x(1:n-1) <= 0)) call error_stop("pchip: X must be strictly monotonic")
+   allocate(d(n))
+   h1 = x(2) - x(1)
+   del1 = (y(2) - y(1)) / h1
+   dsave = del1
+   if (n == 2) then
+      d(1) = del1
+      d(n) = del1
+   else
+      h2 = x(3) - x(2)
+      del2 = (y(3) - y(2)) / h2
+      hsum = h1 + h2
+      w1 = (h1 + hsum) / hsum
+      w2 = -h1 / hsum
+      d(1) = w1 * del1 + w2 * del2
+      if (pchst(d(1), del1) <= 0) then
+         d(1) = 0
+      else if (pchst(del1, del2) < 0) then
+         dmax = 3 * del1
+         if (abs(d(1)) > abs(dmax)) d(1) = dmax
+      end if
+      do i = 2, n - 1
+         if (i > 2) then
+            h1 = h2
+            h2 = x(i + 1) - x(i)
+            hsum = h1 + h2
+            del1 = del2
+            del2 = (y(i + 1) - y(i)) / h2
+         end if
+         d(i) = 0
+         t = pchst(del1, del2)
+         if (t < 0) then
+            dsave = del2
+         else if (t == 0) then
+            if (del2 /= 0) dsave = del2
+         else
+            hsumt3 = hsum + hsum + hsum
+            w1 = (hsum + h1) / hsumt3
+            w2 = (hsum + h2) / hsumt3
+            dmax = max(abs(del1), abs(del2))
+            dmin = min(abs(del1), abs(del2))
+            d(i) = dmin / (w1 * (del1 / dmax) + w2 * (del2 / dmax))
+         end if
+      end do
+      w1 = -h2 / hsum
+      w2 = (h2 + hsum) / hsum
+      d(n) = w1 * del1 + w2 * del2
+      if (pchst(d(n), del2) <= 0) then
+         d(n) = 0
+      else if (pchst(del1, del2) < 0) then
+         dmax = 3 * del2
+         if (abs(d(n)) > abs(dmax)) d(n) = dmax
+      end if
+   end if
+   h = x(2:n) - x(1:n-1)
+   delta = (y(2:n) - y(1:n-1)) / h
+   del1v = (d(1:n-1) - delta) / h
+   del2v = (d(2:n) - delta) / h
+   c3 = del1v + del2v
+   c2 = -c3 - del1v
+   c3 = c3 / h
+   allocate(yi(size(xi)))
+   do k = 1, size(xi)
+      if (xi(k) /= xi(k)) then
+         yi(k) = xi(k)
+         cycle
+      end if
+      if (n == 2 .or. xi(k) < x(2)) then
+         i = 1
+      else if (xi(k) >= x(n - 1)) then
+         i = n - 1
+      else
+         lo = 1; hi = n
+         do while (hi - lo > 1)
+            mid = (lo + hi) / 2
+            if (x(mid) <= xi(k)) then
+               lo = mid
+            else
+               hi = mid
+            end if
+         end do
+         i = lo
+      end if
+      t = xi(k) - x(i)
+      yi(k) = ((c3(i) * t + c2(i)) * t + d(i)) * t + y(i)
+   end do
+contains
+   real(dp) function pchst(a, b)
+      ! sign(a) * sign(b), 0 when either is 0 (SLATEC's DPCHST)
+      real(dp), intent(in) :: a, b
+      pchst = sign(1.0_dp, a) * sign(1.0_dp, b)
+      if (a == 0 .or. b == 0) pchst = 0
+   end function pchst
+end function pchip_v
 
 function factor_v(n) result(f)
    ! factor(n): the prime factors of n in ascending order (Octave: [] gives n for n < 4)
