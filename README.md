@@ -446,13 +446,26 @@ of error messages are ignored; when the outputs differ, Octave is run a second t
 recognize tests that print random numbers or timings.  `--all` runs the whole
 collection (several hours).
 
+Octave runs with `tools/octave_noplot` first on its path: no-op stand-ins for the
+plotting functions (as the translator treats them), so no windows open and plotting
+does not slow Octave down; `--plots` runs Octave unchanged.  `--results FILE` saves each
+library's status, and a later run with `--compare-with FILE` prints only the libraries
+whose status changed, which makes a regression check:
+
+```bat
+python tools\burkardt_corpus.py --all --results before.json
+rem ... change the translator ...
+python tools\burkardt_corpus.py --all --no-fetch --compare-with before.json
+```
+
+`--octave-timeout` and `--run-timeout` set the time limits (240 and 120 seconds).
+
 On the whole collection (1419 libraries, with Octave 6.2), 1353 test drivers translate
 and compile.  Compared with Octave: 850 give identical output and 79 more stop with the
 same error after identical output; 301 print random numbers or timings, so Octave's own
-runs differ (166 of these agree with Octave on every line where two Octave runs
-agree); Octave took more than four minutes on 62 (with plotting stubbed out); 61
-differ, mostly in round-off of results printed with 15 or more digits (LAPACK's `eig`,
-`svd` signs), in long ODE integrations, and in the limitations above.  Most drivers that
+runs differ; Octave took more than four minutes on 62 (with plotting stubbed out); 61
+differ, mostly in the last digits of ill-conditioned problems printed with 15 or more
+digits, in long ODE integrations, and in the limitations above.  Most drivers that
 do not translate use three-dimensional computational geometry (`convhulln`,
 `delaunayn` in 3-D), image arrays, symbolic functions, dynamic field names, or nested
 data structures.  `delaunay` triangulates points in the plane (Bowyer and Watson's

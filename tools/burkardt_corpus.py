@@ -15,6 +15,12 @@ outputs differ, Octave is run a second time (octave2.out) to tell whether the
 test prints random numbers or timings.  Timestamps, version strings, Octave's
 warnings and the text after an error message are ignored.
 
+Octave runs with tools/octave_noplot first on its path (no-op stand-ins for the
+plotting functions, which the translator also treats as no-ops), so nothing is
+drawn; --plots runs Octave unchanged.  --results FILE saves each library's status
+(JSON); --compare-with FILE prints only the libraries whose status changed since
+that earlier run (a regression check).
+
 Each library gets one line:
 
   MATCH        the same output
@@ -53,7 +59,7 @@ diff_center norm_l2 rnglib arneodo_ode chen_ode axon_ode artery_pde double_well_
 quasiperiodic_ode test_nls ode_euler ode_rk4
 """.split()
 IGNORE = re.compile(r"^\d\d-\w\w\w-\d\d\d\d \d\d:\d\d:\d\d$|version|Elapsed time|CPU time|cputime"
-                    r"|elapsed|^warning: |^Can't locate Texinfo|^BEGIN failed--compilation aborted"
+                    r"|elapsed|^warning: |^GL2PS |^Can't locate Texinfo|^BEGIN failed--compilation aborted"
                     r"|^\s+\S+ at line \d+ column \d+$", re.I)
 TRANSLATE_ONE = r'''
 import sys
@@ -95,10 +101,14 @@ def fetch(name: str, out: Path) -> None:
                 pass        # some listed files are missing on the server
 
 
-def run_tree(cmd, cwd, timeout):
+NOPLOT = ROOT / "tools" / "octave_noplot"
+OCTAVE_ENV = None          # environment of the Octave runs (set in main)
+
+
+def run_tree(cmd, cwd, timeout, env=None):
     """Run cmd; on timeout kill its whole process tree (Octave's launcher has children)."""
     p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         stdin=subprocess.DEVNULL, text=True, errors="replace")
+                         stdin=subprocess.DEVNULL, text=True, errors="replace", env=env)
     try:
         return p.communicate(timeout=timeout)[0]
     except subprocess.TimeoutExpired:
@@ -111,14 +121,31 @@ def run_tree(cmd, cwd, timeout):
 
 
 def clean(text: str):
-    lines = [ln.rstrip() for ln in text.replace("\r\n", "\n").splitlines() if not IGNORE.search(ln)]
+    """Lines to compare (dates, versions, timings and warnings left out) and whether
+    the program stopped with an error (the text after the error is left out)."""
+    lines = []
+    in_stack = False
+    for ln in text.replace("\r\n", "\n").splitlines():
+        ln = ln.rstrip()
+        if ln.startswith("warning: called from"):
+            in_stack = True
+            continue
+        if in_stack and re.match(r"^\s+\S+( at line \d+ column \d+)?$", ln):
+            continue
+        if in_stack and ln == "":
+            in_stack = False        # a warning's call stack ends with a blank line
+            continue
+        in_stack = False
+        if not IGNORE.search(ln):
+            lines.append(ln)
     for i, ln in enumerate(lines):
         if ln.startswith("error:") or ln.startswith("ERROR STOP") or "Fortran runtime error" in ln:
             return lines[:i], True
     return lines, False
 
 
-def run_one(d: Path, name: str, octave: str, obj: Path) -> str:
+def run_one(d: Path, name: str, octave: str, obj: Path, fc: str = "gfortran",
+            octave_timeout: int = 240, run_timeout: int = 120) -> str:
     src = d / f"{name}_test.m"
     if not src.exists():
         return "NO-TEST"
@@ -132,18 +159,19 @@ def run_one(d: Path, name: str, octave: str, obj: Path) -> str:
     if line != "RESULT ok":
         return "TRANSLATE " + line[7:157]
     exe = d / f"{name}_test.exe"
-    r = subprocess.run(["gfortran", "-O0", f"-I{obj.parent}", f"-J{d}", str(f90), str(obj), "-o",
+    r = subprocess.run([fc, "-O0", f"-I{obj.parent}", f"-J{d}", str(f90), str(obj), "-o",
                         str(exe)], capture_output=True, text=True, cwd=d)
     if r.returncode:
         first = next((ln for ln in r.stderr.splitlines() if "Error" in ln), "")
         return f"COMPILE {first[:150]}"
-    fo = run_tree([str(exe)], d, 120) or "<timeout>"
+    fo = run_tree([str(exe)], d, run_timeout) or "<timeout>"
     (d / "fortran.out").write_text(fo)
     cache = d / "octave.out"
     if cache.exists():
         oo = cache.read_text(errors="replace")
     else:
-        oo = run_tree(octave_command(octave, src.name), d, 180) or "<octave timeout>"
+        oo = run_tree(octave_command(octave, src.name), d, octave_timeout,
+                      OCTAVE_ENV) or "<octave timeout>"
         cache.write_text(oo)
     if "<octave timeout>" in oo:
         return "OCTAVE-TIMEOUT"
@@ -155,7 +183,8 @@ def run_one(d: Path, name: str, octave: str, obj: Path) -> str:
     if cache2.exists():
         o2 = cache2.read_text(errors="replace")
     else:
-        o2 = run_tree(octave_command(octave, src.name), d, 180) or "<octave timeout>"
+        o2 = run_tree(octave_command(octave, src.name), d, octave_timeout,
+                      OCTAVE_ENV) or "<octave timeout>"
         cache2.write_text(o2)
     if clean(o2)[0] != a:
         return "RANDOM"
@@ -173,7 +202,17 @@ def main() -> int:
     ap.add_argument("--octave")
     ap.add_argument("--fc", default="gfortran")
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--plots", action="store_true",
+                    help="run Octave with its real plotting functions (windows may open)")
+    ap.add_argument("--octave-timeout", type=int, default=240, help="seconds per Octave run")
+    ap.add_argument("--run-timeout", type=int, default=120, help="seconds per Fortran run")
+    ap.add_argument("--results", help="save each library's status in this JSON file")
+    ap.add_argument("--compare-with", help="print only changes from this earlier results file")
     a = ap.parse_args()
+    global OCTAVE_ENV
+    if not a.plots:
+        import os
+        OCTAVE_ENV = dict(os.environ, OCTAVE_PATH=str(NOPLOT))
     octave = find_octave(a.octave)
     if octave is None:
         sys.exit("Octave not found: use --octave")
@@ -185,13 +224,23 @@ def main() -> int:
         d = Path(a.dir) / name
         if not a.no_fetch:
             fetch(name, d)
-        return name, run_one(d, name, octave, obj)
+        return name, run_one(d, name, octave, obj, a.fc, a.octave_timeout, a.run_timeout)
 
+    import json
+    before = json.loads(Path(a.compare_with).read_text()) if a.compare_with else None
+    results = {}
     with ThreadPoolExecutor(a.jobs) as ex:
         for name, res in ex.map(one, names):
-            counts[res.split()[0]] += 1
-            print(f"{name}: {res}", flush=True)
+            status = res.split()[0]
+            counts[status] += 1
+            results[name] = status
+            if before is None:
+                print(f"{name}: {res}", flush=True)
+            elif before.get(name) != status:
+                print(f"{name}: {before.get(name, 'NEW')} -> {res}", flush=True)
     print(dict(counts))
+    if a.results:
+        Path(a.results).write_text(json.dumps(results, indent=1, sort_keys=True))
     return 0
 
 
