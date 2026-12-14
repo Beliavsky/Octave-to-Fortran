@@ -5122,85 +5122,119 @@ subroutine fminbnd_oct(f, a_in, b_in, x, fval, niter)
 end subroutine fminbnd_oct
 
 function fminsearch_v(f, x0) result(xbest)
-   ! Nelder-Mead simplex method with the initial simplex used by Octave/MATLAB
+   ! fminsearch as Octave's fminsearch.m (nmsmax, Higham's Nelder-Mead) with its
+   ! default options: TolX = TolFun = 1e-4, MaxIter = MaxFunEvals = 200*n, and the
+   ! "notify" message when it stops without converging
    procedure(fun_v_s) :: f
    real(dp), intent(in) :: x0(:)
    real(dp), allocatable :: xbest(:)
-   real(dp), allocatable :: s(:,:), fs(:), xc(:), xr(:), xe(:), xk(:)
-   real(dp) :: fr, fe, fk
-   integer :: n, i, iter, nfev, maxit
+   real(dp), allocatable :: v(:,:), fv(:), vbar(:), vr(:), ve(:), vt(:), vc(:), vk(:), &
+                            d(:,:)
    integer, allocatable :: ord(:)
+   real(dp) :: scale, a1, a2, fr, fe, ft, fc, fk, size_simplex, step_f, tol, tol_f
+   integer :: n, j, k, nf, maxiter, maxfev, i
+   integer :: exitflag
+   character(len=:), allocatable :: msg
    n = size(x0)
-   maxit = 200 * n
-   allocate(s(n, n + 1), fs(n + 1))
-   s(:, 1) = x0
-   do i = 1, n
-      s(:, i + 1) = x0
-      if (x0(i) /= 0) then
-         s(i, i + 1) = 1.05_dp * x0(i)
-      else
-         s(i, i + 1) = 0.00025_dp
+   tol = 1.0e-4_dp
+   tol_f = 1.0e-4_dp
+   maxiter = 200 * n
+   maxfev = 200 * n
+   allocate(v(n, n + 1), fv(n + 1), source=0.0_dp)
+   v(:, 1) = x0
+   fv(1) = -f(x0)
+   nf = 1
+   scale = max(maxval(abs(x0)), 1.0_dp)
+   a1 = scale / (n * sqrt(2.0_dp)) * (sqrt(real(n + 1, dp)) - 1 + n)
+   a2 = scale / (n * sqrt(2.0_dp)) * (sqrt(real(n + 1, dp)) - 1)
+   do j = 2, n + 1
+      v(:, j) = x0 + a2
+      v(j - 1, j) = x0(j - 1) + a1
+      fv(j) = -f(v(:, j))
+   end do
+   nf = nf + n
+   call order_desc()
+   exitflag = 0
+   msg = ""
+   k = 0
+   do
+      k = k + 1
+      if (k > maxiter) then
+         msg = "Exceeded maximum iterations"
+         exit
       end if
-   end do
-   do i = 1, n + 1
-      fs(i) = f(s(:, i))
-   end do
-   nfev = n + 1
-   do iter = 1, maxit
-      ord = sort_perm(fs, .false.)
-      s = s(:, ord)
-      fs = fs(ord)
-      if (maxval(abs(fs(2:) - fs(1))) <= 1.0e-4_dp .and. &
-          maxval(abs(s(:, 2:) - spread(s(:, 1), 2, n))) <= 1.0e-4_dp) exit
-      if (nfev >= 200 * n) exit
-      xc = sum(s(:, 1:n), 2) / n
-      xr = 2 * xc - s(:, n + 1)
-      fr = f(xr)
-      nfev = nfev + 1
-      if (fr < fs(1)) then
-         xe = 3 * xc - 2 * s(:, n + 1)
-         fe = f(xe)
-         nfev = nfev + 1
-         if (fe < fr) then
-            s(:, n + 1) = xe
-            fs(n + 1) = fe
-         else
-            s(:, n + 1) = xr
-            fs(n + 1) = fr
-         end if
-      else if (fr < fs(n)) then
-         s(:, n + 1) = xr
-         fs(n + 1) = fr
-      else
-         if (fr < fs(n + 1)) then
-            xk = 1.5_dp * xc - 0.5_dp * s(:, n + 1)
-            fk = f(xk)
-            nfev = nfev + 1
-            if (fk <= fr) then
-               s(:, n + 1) = xk
-               fs(n + 1) = fk
-               cycle
-            end if
-         else
-            xk = 0.5_dp * xc + 0.5_dp * s(:, n + 1)
-            fk = f(xk)
-            nfev = nfev + 1
-            if (fk < fs(n + 1)) then
-               s(:, n + 1) = xk
-               fs(n + 1) = fk
-               cycle
-            end if
-         end if
-         ! shrink towards the best point
-         do i = 2, n + 1
-            s(:, i) = s(:, 1) + 0.5_dp * (s(:, i) - s(:, 1))
-            fs(i) = f(s(:, i))
+      if (nf >= maxfev) then
+         msg = "Exceeded maximum number of function evaluations"
+         exit
+      end if
+      d = v(:, 2:n+1) - spread(v(:, 1), 2, n)
+      size_simplex = maxval(sum(abs(d), dim=1)) / max(1.0_dp, sum(abs(v(:, 1))))
+      step_f = maxval(abs(fv(1) - fv(2:n+1)))
+      if (size_simplex <= tol .and. step_f <= tol_f) then
+         exitflag = 1
+         exit
+      end if
+      allocate(vbar(n), source=0.0_dp)
+      do i = 1, n
+         do j = 1, n
+            vbar(i) = vbar(i) + v(i, j)
          end do
-         nfev = nfev + n
+      end do
+      vbar = vbar / n
+      vr = (1.0_dp + 1.0_dp) * vbar - 1.0_dp * v(:, n + 1)
+      fr = -f(vr)
+      nf = nf + 1
+      vk = vr
+      fk = fr
+      if (fr > fv(n)) then
+         if (fr > fv(1)) then
+            ve = 2.0_dp * vr + (1.0_dp - 2.0_dp) * vbar
+            fe = -f(ve)
+            nf = nf + 1
+            if (fe > fv(1)) then
+               vk = ve
+               fk = fe
+            end if
+         end if
+      else
+         vt = v(:, n + 1)
+         ft = fv(n + 1)
+         if (fr > ft) then
+            vt = vr
+            ft = fr
+         end if
+         vc = 0.5_dp * vt + (1.0_dp - 0.5_dp) * vbar
+         fc = -f(vc)
+         nf = nf + 1
+         if (fc > fv(n)) then
+            vk = vc
+            fk = fc
+         else
+            do j = 2, n
+               v(:, j) = (v(:, 1) + v(:, j)) / 2
+               fv(j) = -f(v(:, j))
+            end do
+            nf = nf + n - 1
+            vk = (v(:, 1) + v(:, n + 1)) / 2
+            fk = -f(vk)
+            nf = nf + 1
+         end if
       end if
+      deallocate(vbar)
+      v(:, n + 1) = vk
+      fv(n + 1) = fk
+      call order_desc()
    end do
-   ord = sort_perm(fs, .false.)
-   xbest = s(:, ord(1))
+   if (exitflag /= 1) call put_line(msg)
+   xbest = v(:, 1)
+contains
+   subroutine order_desc()
+      ! [~, j] = sort(f); j = j(end:-1:1): the stable ascending order, reversed
+      ord = sort_perm(fv, .false.)
+      ord = ord(size(ord):1:-1)
+      fv = fv(ord)
+      v = v(:, ord)
+   end subroutine order_desc
 end function fminsearch_v
 
 real(dp) function fminsearch_s(f, x0)

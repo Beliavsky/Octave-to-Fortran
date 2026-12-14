@@ -1,0 +1,5 @@
+% fminsearch as Octave's own Nelder-Mead (nmsmax)
+x = fminsearch(@(v) (v(1)-1)^2 + (v(2)-2)^2, [0 0]); fprintf('%.6f %.6f\n', x)
+y = fminsearch(@(v) 100*(v(2)-v(1)^2)^2 + (1-v(1))^2, [-1.2 1]); fprintf('%.6f %.6f\n', y)
+z = fminsearch(@(t) (t - 3)^2 + 1, 0); fprintf('%.6f\n', z)
+w = fminsearch(@(v) sum((v - [1 2 3]).^2), [0 0 0]); fprintf('%.5f ', w); fprintf('\n')
