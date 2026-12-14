@@ -615,6 +615,22 @@ def aggregate_builtin(self, name: str, args: list, node):
         if not f.t.known:
             return unknown()
         return Ex(f"textread_words({f.code})", T("cell", 1, "col", None, CHAR))
+    if name == "cell2mat" and len(args) == 1:
+        # a 1-D cell array: [c{:}] (a column of scalars for a column cell array)
+        c = self.expr(args[0])
+        if not c.t.known:
+            return unknown()
+        if c.t.base != "cell" or c.t.rank != 1:
+            raise _err("cell2mat is supported for 1-D cell arrays")
+        line = getattr(node, "line", 0)
+        cat = A.Matrix(rows=[[A.CellIndex(base=args[0], args=[A.Colon(line=line)], line=line)]],
+                       line=line)
+        if c.t.orient == "col":
+            item = c.t.item
+            if item is not None and item.known and item.rank == 0:
+                return self.expr(A.Postfix(op=".'", operand=cat, line=line))
+            raise _err("cell2mat of a column cell array is supported for scalar elements")
+        return self.expr(cat)
     if name in ("strjoin", "strsplit", "num2cell", "cellfun"):
         if name == "cellfun":
             return self.cellfun(args)
