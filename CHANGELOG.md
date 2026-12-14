@@ -28,9 +28,9 @@ Library
   LU, Cholesky, least squares and the fallback for matrices singular to machine
   precision, `svd` (`dgesvd`), `eig` (symmetric, nonsymmetric `dgeev`, Hermitian and
   complex), `roots`, `qr`, `pinv`, `expm`, `inv`, `det`, `cond`, `norm`.
-* Octave's own `fzero`, `fminsearch`, `fminbnd`, `fsolve`, `ode45`/`ode23` (with
-  `odeset` and events), `integral`, `quad`, `quadgk`, `interp1`, `spline`,
-  `polyfit`, `fft`, special functions (Bessel, gamma, beta, erf, expint, ...), sparse
+* `fzero`, `fminsearch`, `fminbnd` and `fsolve` following Octave's own algorithms;
+  `ode45`/`ode23` (with `odeset` and events), `integral`, `quad`, `quadgk`, `interp1`,
+  `spline`, `polyfit`, `fft`, special functions (Bessel, gamma, beta, erf, expint, ...), sparse
   matrices (stored full), file input and output, date functions.
 * Graphics calls are no-ops, and values computed only to be plotted are skipped.
 
