@@ -156,7 +156,7 @@ public :: svd_sub, histc_sub, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, f
 public :: fscanf_sub_m
 public :: zeros3, ones3, get_linear3, run_command
 public :: unique_rows_sub, spline_eval, mat2str_bool
-public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
+public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, conv_v, filter_v, deconv_v, filter_core, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
 public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m, accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, blas_dot, gemv_n, gemv_t, gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn, invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
 ! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
 logical, public, save :: last_line_ok = .true.
@@ -5799,17 +5799,23 @@ function textread_words(name) result(c)
    end do
 end function textread_words
 
-function strsplit(s, delim) result(c)
+function strsplit(s, delim, collapse) result(c)
+   ! strsplit(s, delim): as Octave, a run of delimiters counts as one unless
+   ! collapse (CollapseDelimiters) is false
    character(len=*), intent(in) :: s
    character(len=*), intent(in), optional :: delim
+   logical, intent(in), optional :: collapse
    type(cell_t), allocatable :: c(:)
    character(len=:), allocatable :: d
    integer :: i, start
+   logical :: merge_runs
    if (present(delim)) then
       d = escapes(delim)
    else
       d = " "
    end if
+   merge_runs = .true.
+   if (present(collapse)) merge_runs = collapse
    allocate(c(0))
    start = 1
    i = 1
@@ -5818,6 +5824,12 @@ function strsplit(s, delim) result(c)
          if (s(i:i+len(d)-1) == d) then
             c = cell_append(c, to_cell_c(s(start:i-1)))
             i = i + len(d)
+            if (merge_runs) then
+               do while (i <= len(s) - len(d) + 1)
+                  if (s(i:i+len(d)-1) /= d) exit
+                  i = i + len(d)
+               end do
+            end if
             start = i
             cycle
          end if
@@ -7069,6 +7081,101 @@ real(dp) function mrdiv_rows(u, v)
       mrdiv_rows = dot_product(u, v) / dot_product(v, v)
    end if
 end function mrdiv_rows
+
+function conv_v(a, b, shape) result(c)
+   ! conv(a, b, shape) of vectors as Octave (conv2 of columns): c(i+j-1) gets
+   ! a(i)*b(j), summed with j in the outer loop; "full", "same" or "valid"
+   real(dp), intent(in) :: a(:), b(:)
+   character(len=*), intent(in) :: shape
+   real(dp), allocatable :: c(:), f(:)
+   integer :: na, nb, i, j, s0
+   na = size(a); nb = size(b)
+   allocate(f(max(na + nb - 1, 0)), source=0.0_dp)
+   do j = 1, nb
+      do i = 1, na
+         f(i + j - 1) = f(i + j - 1) + a(i) * b(j)
+      end do
+   end do
+   select case (shape)
+   case ("same")
+      s0 = nb / 2
+      c = f(s0 + 1:s0 + na)
+   case ("valid")
+      if (na >= nb) then
+         c = f(nb:na)
+      else
+         allocate(c(0))
+      end if
+   case default
+      c = f
+   end select
+end function conv_v
+
+subroutine filter_core(b_in, a_in, x, y, zf)
+   ! Octave's filter (direct form II transposed, a and b normalized by a(1)); the
+   ! final state zf
+   real(dp), intent(in) :: b_in(:), a_in(:), x(:)
+   real(dp), allocatable, intent(out) :: y(:), zf(:)
+   real(dp), allocatable :: a(:), b(:)
+   integer :: n, si, i, j
+   real(dp) :: nrm
+   n = max(size(a_in), size(b_in))
+   si = n - 1
+   allocate(a(n), b(n), source=0.0_dp)
+   a(1:size(a_in)) = a_in
+   b(1:size(b_in)) = b_in
+   if (a(1) == 0.0_dp) call error_stop("filter: a(1) must be nonzero")
+   nrm = a(1)
+   if (nrm /= 1.0_dp) then
+      a = a / nrm
+      b = b / nrm
+   end if
+   allocate(y(size(x)), zf(si), source=0.0_dp)
+   do i = 1, size(x)
+      if (si == 0) then
+         y(i) = b(1) * x(i)
+         cycle
+      end if
+      y(i) = zf(1) + b(1) * x(i)
+      if (size(a_in) > 1) then
+         do j = 1, si - 1
+            zf(j) = zf(j + 1) - a(j + 1) * y(i) + b(j + 1) * x(i)
+         end do
+         zf(si) = b(si + 1) * x(i) - a(si + 1) * y(i)
+      else
+         do j = 1, si - 1
+            zf(j) = zf(j + 1) + b(j + 1) * x(i)
+         end do
+         zf(si) = b(si + 1) * x(i)
+      end if
+   end do
+end subroutine filter_core
+
+function filter_v(b, a, x) result(y)
+   real(dp), intent(in) :: b(:), a(:), x(:)
+   real(dp), allocatable :: y(:), zf(:)
+   call filter_core(b, a, x, y, zf)
+end function filter_v
+
+subroutine deconv_v(y, a, q, r)
+   ! [q, r] = deconv(y, a) as Octave's deconv.m (through filter)
+   real(dp), intent(in) :: y(:), a(:)
+   real(dp), allocatable, intent(out) :: q(:), r(:)
+   real(dp), allocatable :: x(:), zf(:)
+   integer :: la, ly
+   la = size(a); ly = size(y)
+   if (ly >= la) then
+      allocate(x(ly - la + 1), source=0.0_dp)
+      x(1) = 1
+      call filter_core(y, a, x, q, zf)
+      zf = zf * a(1)
+      allocate(r(ly), source=0.0_dp)
+      if (la > 1) r(ly - la + 2:ly) = zf(1:la - 1)
+   else
+      q = [0.0_dp]
+      r = y
+   end if
+end subroutine deconv_v
 
 function interp2_pts(x, y, z, xi, yi) result(v)
    ! interp2(x, y, z, xi, yi, "linear") at the points (xi(k), yi(k)), as Octave's

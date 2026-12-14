@@ -626,6 +626,14 @@ def aggregate_builtin(self, name: str, args: list, node):
             if x.t.rank != 1:
                 raise _err("num2cell is supported for vectors")
             return Ex(f"num2cell({x.code})", T("cell", 1, x.t.orient, None, REAL))
+        if name == "strsplit" and len(args) > 2:
+            # strsplit(s, d, 'CollapseDelimiters', tf)
+            if len(args) == 4 and _is_str(args[2]) \
+                    and args[2].value.lower() == "collapsedelimiters":
+                tf = self.to_bool(exs[3]).code
+                return Ex(f"strsplit({exs[0].code}, {exs[1].code}, collapse={tf})",
+                          T("cell", 1, "row", None, CHAR))
+            raise _err("strsplit: only the CollapseDelimiters option is supported")
         codes = ", ".join(x.code for x in exs)
         if name == "strjoin":
             return Ex(f"strjoin({codes})", CHAR)

@@ -29,7 +29,7 @@ RUNTIME_NAMES = {
     "svd", "matrix_rank", "cond", "isequal", "quantile", "prctile", "corr", "corrcoef",
     "dec2bin", "reverse_str", "fzero_sub", "fminsearch_sub", "fminbnd_sub", "sort_index",
     "fun_s_s", "fun_v_s", "octave_rt", "assert_true", "norm_mat", "cov", "dp", "cummax", "cummin",
-    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "spconvert_m", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
+    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "spconvert_m", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
 }
 
 
@@ -1102,6 +1102,51 @@ def _builtin(self, name: str, args: list):
         if not x.t.known:
             return unknown()
         return _ex(f"spconvert_m({self.as_matrix(self.to_real(self.to_num(x)))})", mat("real"))
+    if name == "conv" and nargs in (2, 3):
+        a, b = self.expr(args[0]), self.expr(args[1])
+        if not (a.t.known and b.t.known):
+            return unknown()
+        shape = "full"
+        if nargs == 3:
+            if not _is_str(args[2]) or args[2].value.lower() not in ("full", "same", "valid"):
+                raise TranslateError("conv: SHAPE must be 'full', 'same' or 'valid'")
+            shape = args[2].value.lower()
+        ao = a.t.orient if a.t.rank == 1 else None
+        bo = b.t.orient if b.t.rank == 1 else None
+        if shape == "full":
+            if a.t.rank == 0 and b.t.rank == 0:
+                o = "row"
+            elif a.t.rank == 0:
+                o = bo or "row"
+            elif b.t.rank == 0:
+                o = ao or "row"
+            elif ao == bo:
+                o = ao or "row"
+            else:
+                raise TranslateError("conv of a row and a column vector is not supported")
+        else:
+            o = ao or "row"
+        return _ex(f'conv_v({_vec_of(self, a)}, {_vec_of(self, b)}, "{shape}")', vec("real", o))
+    if name == "filter" and nargs == 3:
+        b, a, x = (self.expr(v) for v in args)
+        if not (a.t.known and b.t.known and x.t.known):
+            return unknown()
+        if x.t.rank == 2:
+            raise TranslateError("filter of a matrix is supported only for vectors")
+        o = x.t.orient if x.t.rank == 1 else "row"
+        code = f"filter_v({_vec_of(self, b)}, {_vec_of(self, a)}, {_vec_of(self, x)})"
+        if x.t.rank == 0:
+            return _ex(f"scalar_of({code})", REAL)
+        return _ex(code, vec("real", o))
+    if name == "deconv" and nargs == 2:
+        ys, a = (self.expr(v) for v in args)
+        if not (ys.t.known and a.t.known):
+            return unknown()
+        o = ys.t.orient if ys.t.rank == 1 else "row"
+        tq = self.temp_for(vec("real", o))
+        tr = self.temp_for(vec("real", o))
+        self.pre.append(f"call deconv_v({_vec_of(self, ys)}, {_vec_of(self, a)}, {tq}, {tr})")
+        return _ex(tq, vec("real", o))
     if name == "hsv2rgb" and nargs == 1:
         x = self.expr(args[0])
         if not x.t.known:
@@ -2478,6 +2523,16 @@ def _builtin(self, name: str, args: list):
         return _ex("nan", REAL)            # str2double of a number is NaN
     if name == "str2num" and exs[0].t.base in ("int", "real", "bool"):
         return _ex('error_value("str2num: S must be a string or string array")', REAL)
+    if name == "str2num" and _is_str(args[0]) and not re.fullmatch(
+            r"\s*[-+]?(\d+\.?\d*|\.\d+)([eEdD][-+]?\d+)?\s*", args[0].value):
+        # str2num of a literal: Octave evaluates the text as an expression
+        from .parser import parse
+        try:
+            prog = parse(f"o2f_str2num_value = [{args[0].value}];\n")
+            node = prog.body[0].expr
+        except Exception:
+            return _ex("nan", REAL)
+        return self.expr(node)
     if name in ("str2num", "str2double"):
         return _ex(f"str2double({exs[0].code})", REAL)
     if name == "blanks":
@@ -2621,12 +2676,29 @@ def _sortrows_args(self, args):
     return a.code, cols
 
 
+def _vec_of(self, e) -> str:
+    """Code of a real vector from a scalar, vector or (one-row/column) matrix."""
+    e = self.to_real(self.to_num(e))
+    if e.t.rank == 0:
+        return f"[{e.code}]"
+    if e.t.rank == 2:
+        return f"reshape({e.code}, [size({e.code})])"
+    return e.code
+
+
 def builtin_multi(self, name: str, args: list, nout: int):
     from .translator import Ex, unknown
     if name in ODE_SOLVERS:
         return _ode_solver(self, name, args, nout)
     if name == "hist" and 1 <= len(args) <= 2 and nout <= 2:
         return ("call", *_hist_args(self, args), [vec("real", "row"), vec("real", "row")])
+    if name == "deconv" and len(args) == 2 and nout <= 2:
+        ys, a = (self.expr(x) for x in args)
+        if not _need([ys, a]):
+            return ("exprs", [unknown()] * nout)
+        yv, av = (_vec_of(self, e) for e in (ys, a))
+        o = ys.t.orient if ys.t.rank == 1 else "row"
+        return ("call", "deconv_v", [yv, av], [vec("real", o), vec("real", o)])
     if name == "fscanf" and 2 <= len(args) <= 3 and nout == 2:
         fx = [self.expr(a) for a in args]
         if not _need(fx):

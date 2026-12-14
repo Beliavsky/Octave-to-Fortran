@@ -482,6 +482,39 @@ def integer_class_rewrite(body: list, params=()) -> None:
     body[:] = tr(body)
 
 
+def inline_struct_query_rewrite(node) -> None:
+    """isfield / fieldnames / numfields of an inline struct('a', ..., 'b', ...) with
+    literal field names: the answer is known (the struct is never stored)."""
+    def ctor_fields(e):
+        if isinstance(e, A.Index) and isinstance(e.base, A.Id) and e.base.name == "struct" \
+                and len(e.args) % 2 == 0 and all(isinstance(a, A.Str) for a in e.args[0::2]):
+            return [a.value for a in e.args[0::2]]
+        return None
+
+    def repl(n):
+        if isinstance(n, list):
+            return [repl(x) for x in n]
+        if isinstance(n, tuple):
+            return tuple(repl(x) for x in n)
+        if not isinstance(n, A.Node):
+            return n
+        for k, v in vars(n).items():
+            if isinstance(v, (A.Node, list, tuple)):
+                setattr(n, k, repl(v))
+        if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.args:
+            fields = ctor_fields(n.args[0])
+            line = getattr(n, "line", 0)
+            if fields is not None:
+                if n.base.name == "isfield" and len(n.args) == 2 and isinstance(n.args[1], A.Str):
+                    return A.Id("true" if n.args[1].value in fields else "false", line)
+                if n.base.name == "numfields" and len(n.args) == 1:
+                    return A.Num(str(len(fields)), line)
+                if n.base.name == "fieldnames" and len(n.args) == 1:
+                    return A.Cell(rows=[[A.Str(f, line)] for f in fields], line=line)
+        return n
+    repl(node)
+
+
 def struct_array_ctor_rewrite(body: list) -> None:
     """s = struct('a', {v1, v2, ...}, 'b', w, ...) with literal cell values, as the
     first mention of s: one assignment per element and field (s(k).a = vk, with a
@@ -529,6 +562,9 @@ def struct_array_ctor_rewrite(body: list) -> None:
 
 def split_program(prog) -> None:
     ALIASES.clear()
+    inline_struct_query_rewrite(prog.body)
+    for f in prog.functions.values():
+        inline_struct_query_rewrite(f.body)
     struct_array_ctor_rewrite(prog.body)
     for f in prog.functions.values():
         struct_array_ctor_rewrite(f.body)
