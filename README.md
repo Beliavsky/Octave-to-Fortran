@@ -325,9 +325,10 @@ Use `--run-both` to do the same for one script.
 These Octave features are not supported, and the translator stops with an error giving
 the line number:
 
-* `varargout`, `eval`, classes, function handles stored in structs or cells, cells of
-  structs or of cells, 2-D cell arrays, dynamic field names `s.(name)`, and arrays of
-  more than two dimensions;
+* `eval`, `classdef` classes, `containers.Map`, function handles stored in structs or
+  cells, cells of structs or of cells, struct arrays made by `struct` with cell
+  values, 2-D cell arrays (except `cell(n)` used through one subscript), dynamic field
+  names `s.(name)`, regular expressions, and arrays of more than three dimensions;
 * columns of character matrices and other subscripts beyond `m(i, :)` and `m(i, j)`;
 * a variable whose kind changes (for example numeric to string) other than by a
   conversion such as `x = char(x)`;
@@ -360,7 +361,15 @@ as in Octave, so code in a branch that is never taken does not stop the translat
 
 Other differences:
 
-* `try`/`catch` translates only the `try` block, with a warning.
+* Types are fixed at translation: a variable has one type per specialization of its
+  function, so `sqrt(x)` of a real `x` is real (NaN for a negative `x`, where Octave
+  switches to complex).
+* Graphics functions (`plot`, `figure`, `print`, `surf`, ...) do nothing, and a value
+  computed only to be plotted is not computed.  Messages such as `Graphics saved as
+  ...` printed with `fprintf` still appear.
+* `try`/`catch` catches `error(...)` called directly in the `try` block (with
+  `err.message` and `err.identifier`); errors raised in called functions or by the
+  runtime still stop the program, with a warning at translation.
 * `isfield` answers for the fields the struct type has anywhere in the program.  Fields
   never set in a particular struct value display as `[](0x0)`.
 * `&&` and `||` become `.and.` and `.or.`.  Fortran does not guarantee short-circuit
@@ -371,13 +380,20 @@ Other differences:
 * Random numbers come from the Fortran `random_number` generator.  They do not match
   Octave's stream, and `rng(seed)` makes runs repeatable.
 * `eye` returns an ordinary matrix, so it displays without Octave's
-  "Diagonal Matrix" header (likewise the "Permutation Matrix" of `lu`).  Results computed by LAPACK in Octave may differ in the last
-  bits.
+  "Diagonal Matrix" header (likewise the "Permutation Matrix" of `lu` and the `S` of
+  `svd`).
+* Linear algebra follows the operation order of LAPACK and OpenBLAS as Octave calls
+  them (LU, Cholesky, the least-squares fallback for singular systems, `dgesvd` for
+  `svd`, `dgeev` for nonsymmetric `eig`, `roots`), so results usually agree with Octave
+  to the last digit; for ill-conditioned problems the last digits can still differ.
+  These are written out in Fortran, not calls to LAPACK, so large problems are slow.
 * Only an unmodified range assigned to a variable (`x = 0:0.1:1`) gets Octave's wider
   range display.  Octave also keeps some arithmetic on ranges (`2*(0:0.1:1)`) as a
   range, which is not tracked.
-* `eig` supports symmetric matrices only.  `max`, `min` and `sort` of complex values
-  are not supported.
+* `eig` of a nonsymmetric matrix gives eigenvalues in LAPACK's order; its eigenvectors
+  are computed only when the eigenvalues are real, and their signs may differ from
+  LAPACK's.  `[V, D] = eig` of a complex matrix, `eigs` beyond the small cases Octave
+  handles with `eig`, and `max`, `min` and `sort` of complex values are not supported.
 * Shapes are static.  A variable used both as a vector (`t(1:n) = ...`) and as a
   scalar (`t = a(k)`), or a function returning a row on one path and a column on
   another, is given one shape.  A row vector combined with a column vector broadcasts
@@ -386,9 +402,9 @@ Other differences:
   array stored in one element, are checked at run time to hold one element.
 * `[t, y] = ode45(...)` with more than two times in `tspan` interpolates with cubic
   Hermite polynomials, so values between steps differ slightly from Octave's.
-* Integer classes (`uint8`, `int32`, ...) are ordinary numbers: they do not saturate.
-* `fsolve` solves to near machine precision; Octave's stops at a tolerance of about
-  1e-6, so results agree to about 6 significant digits.
+* Integer classes (`uint8`, `int32`, ...) are ordinary numbers, except that the
+  conversions round and saturate, and so does arithmetic on a variable that always
+  holds one class.
 
 ## Project layout
 
