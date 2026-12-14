@@ -21,6 +21,17 @@ and infers types before generating code.
 Requirements: Python 3.10 or later, and `gfortran` (or another Fortran 2008 compiler)
 to build the output.  Python needs no extra packages (`pytest` is used for the tests).
 
+Install it as the command `o2f` (from a checkout, or from GitHub):
+
+```bat
+python -m pip install .
+python -m pip install git+https://github.com/Beliavsky/Octave-to-Fortran
+o2f prog.m --run                                  :: same options as xo2f.py below
+```
+
+An installed copy compiles the runtime once into `%USERPROFILE%\.o2f_build` (or
+`$O2F_BUILD_DIR`).  Without installing, run `xo2f.py` from the checkout:
+
 ```bat
 python xo2f.py examples\xgauss.m                  :: writes examples\xgauss.f90
 python xo2f.py examples\xgauss.m --run            :: translate, compile and run

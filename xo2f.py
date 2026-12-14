@@ -25,7 +25,9 @@ ROOT = Path(__file__).resolve().parent
 
 
 def build_dir() -> Path:
-    d = Path(os.environ.get("O2F_BUILD_DIR", ROOT / "build"))
+    # a source checkout builds in its build/; an installed copy in the user's home
+    default = ROOT / "build" if (ROOT / "runtime").is_dir() else Path.home() / ".o2f_build"
+    d = Path(os.environ.get("O2F_BUILD_DIR", default))
     d.mkdir(parents=True, exist_ok=True)
     return d
 

@@ -17,7 +17,17 @@ __all__ = ["translate_file", "translate_source", "OctaveSyntaxError", "Translate
            "RUNTIME_PATH"]
 __version__ = "0.1.0"
 
-RUNTIME_PATH = Path(__file__).resolve().parent.parent / "runtime" / "octave_rt.f90"
+def _find_runtime() -> Path:
+    """runtime/octave_rt.f90 of a source checkout, or the copy installed with the
+    package (o2f/runtime)."""
+    here = Path(__file__).resolve().parent
+    for p in (here.parent / "runtime" / "octave_rt.f90", here / "runtime" / "octave_rt.f90"):
+        if p.is_file():
+            return p
+    return here.parent / "runtime" / "octave_rt.f90"
+
+
+RUNTIME_PATH = _find_runtime()
 
 
 def _called_names(prog: A.Program) -> set[str]:

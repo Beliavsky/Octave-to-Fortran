@@ -55,7 +55,10 @@ def _runtime_public_names() -> set:
     """Every public name of the runtime module (user names must not clash)."""
     import re as _re
     from pathlib import Path as _P
-    path = _P(__file__).resolve().parent.parent / "runtime" / "octave_rt.f90"
+    here = _P(__file__).resolve().parent
+    path = next((p for p in (here.parent / "runtime" / "octave_rt.f90",
+                             here / "runtime" / "octave_rt.f90") if p.is_file()),
+                here.parent / "runtime" / "octave_rt.f90")
     names = set()
     try:
         text = path.read_text()

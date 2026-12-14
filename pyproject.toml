@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "octave-to-fortran"
+version = "0.1.0"
+description = "Translate Octave/MATLAB code to Fortran"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Fortran",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Software Development :: Compilers",
+]
+
+[project.urls]
+Homepage = "https://github.com/Beliavsky/Octave-to-Fortran"
+
+[project.scripts]
+o2f = "xo2f:main"
+
+[tool.setuptools]
+py-modules = ["xo2f"]
+packages = ["o2f", "o2f.runtime"]
+
+[tool.setuptools.package-dir]
+"o2f.runtime" = "runtime"
+
+[tool.setuptools.package-data]
+o2f = ["octave_functions.txt"]
+"o2f.runtime" = ["octave_rt.f90"]
