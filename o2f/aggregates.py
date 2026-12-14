@@ -681,7 +681,19 @@ def cellfun(self, args: list):
         raise _err("cellfun needs a cell array")
     item = self.canon(c.t.item) if c.t.item is not None else UNKNOWN
     if item == MIXED:
-        raise _err("cellfun on a cell array whose elements have different types")
+        # cells of mixed types: the queries the runtime answers from the element's kind
+        queries = {"numel": (1, "real"), "length": (2, "real"), "isempty": (3, "bool"),
+                   "ischar": (4, "bool"), "isnumeric": (5, "bool"), "isscalar": (6, "bool")}
+        fname = fnode.name if isinstance(fnode, A.FuncHandle) else None
+        if fname in queries and uniform and self.lookup_var(fname)[0] is None \
+                and fname not in self.functions:
+            q, base = queries[fname]
+            code = f"cell_query({c.code}, {q})"
+            if base == "bool":
+                code = f"({code} /= 0.0_dp)"
+            return Ex(code, T(base, 1, c.t.orient or "row"))
+        raise _err("cellfun on a cell array whose elements have different types "
+                   "(supported: numel, length, isempty, ischar, isnumeric, isscalar)")
     if not item.known:
         return unknown()
     at = normalize_arg(item)

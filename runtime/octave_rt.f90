@@ -156,7 +156,7 @@ public :: svd_sub, histc_sub, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, f
 public :: fscanf_sub_m
 public :: zeros3, ones3, get_linear3, run_command
 public :: unique_rows_sub, spline_eval, mat2str_bool
-public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, conv_v, filter_v, deconv_v, filter_core, interp1_extrap, interp1_value, factor_v, cumtrapz_v, pchip_v, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
+public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, conv_v, filter_v, deconv_v, filter_core, interp1_extrap, interp1_value, factor_v, cumtrapz_v, pchip_v, cell_query, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
 public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m, accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, blas_dot, gemv_n, gemv_t, gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn, invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
 ! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
 logical, public, save :: last_line_ok = .true.
@@ -7115,6 +7115,41 @@ real(dp) function mrdiv_rows(u, v)
       mrdiv_rows = dot_product(u, v) / dot_product(v, v)
    end if
 end function mrdiv_rows
+
+elemental real(dp) function cell_query(c, q)
+   ! a property of a cell element of any kind, for cellfun over cells of mixed
+   ! types: q = 1 numel, 2 length, 3 isempty, 4 ischar, 5 isnumeric, 6 isscalar
+   type(cell_t), intent(in) :: c
+   integer, intent(in) :: q
+   real(dp) :: n, l
+   select case (c%kind)
+   case (1)
+      n = 1; l = 1
+   case (2)
+      n = 0; if (allocated(c%v)) n = size(c%v)
+      l = n
+   case (3)
+      n = 0; l = 0
+      if (allocated(c%m)) then
+         n = size(c%m)
+         if (n > 0) l = max(size(c%m, 1), size(c%m, 2))
+      end if
+   case (4)
+      n = 0; if (allocated(c%s)) n = len(c%s)
+      l = n
+   case default
+      n = 0; l = 0
+   end select
+   select case (q)
+   case (1); cell_query = n
+   case (2); cell_query = l
+   case (3); cell_query = merge(1.0_dp, 0.0_dp, n == 0)
+   case (4); cell_query = merge(1.0_dp, 0.0_dp, c%kind == 4)
+   case (5); cell_query = merge(1.0_dp, 0.0_dp, c%kind >= 1 .and. c%kind <= 3)
+   case (6); cell_query = merge(1.0_dp, 0.0_dp, n == 1)
+   case default; cell_query = 0
+   end select
+end function cell_query
 
 function pchip_v(x_in, y_in, xi) result(yi)
    ! pchip(x, y, xi) as Octave's pchip.m: slopes by SLATEC's DPCHIM (Fritsch-Carlson,
