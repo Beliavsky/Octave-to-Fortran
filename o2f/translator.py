@@ -3234,10 +3234,22 @@ class Translator:
             if len(e.args) > 2:
                 e = A.Index(base=e.base, args=trailing_ones_dropped(e.args), line=e.line)
             return self.index_value(fx, e.args)
-        if isinstance(base, A.Index):
-            raise TranslateError("chained indexing such as f(x)(i) is not supported")
-        # (expr)(args) is not valid Octave; anonymous call @(x)..(3) is rare
-        raise TranslateError("unsupported indexing expression")
+        if isinstance(base, (A.AnonFunc, A.FuncHandle)):
+            raise TranslateError("calling an anonymous function where it is written is not supported")
+        # f(x)(i), [1 2; 3 4](:), (a + b)(k): Octave indexes the value of any expression
+        bx = self.expr(base)
+        if not bx.t.known:
+            return unknown()
+        if bx.t.base in ("func", "struct", "cell"):
+            raise TranslateError("indexing the result of this expression is not supported")
+        if not bx.code.replace("%", "").replace("_", "").isalnum():
+            # (a function call looks like an array element: always a temporary)
+            tmp = self.temp_for(bx.t)
+            self.pre.append(f"{tmp} = {bx.code}")
+            bx = Ex(tmp, bx.t)
+        if len(e.args) > 2:
+            e = A.Index(base=e.base, args=trailing_ones_dropped(e.args), line=e.line)
+        return self.index_value(bx, e.args)
 
     def subs3(self, v: str, t: T, args: list):
         subs, kinds = [], []
