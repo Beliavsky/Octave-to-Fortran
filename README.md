@@ -430,11 +430,11 @@ of error messages are ignored; when the outputs differ, Octave is run a second t
 recognize tests that print random numbers or timings.  `--all` runs the whole
 collection (several hours).
 
-On the whole collection (1419 libraries, with Octave 6.2), 1347 test drivers translate
-and compile.  Compared with Octave: 824 give identical output and 78 more stop with the
-same error after identical output; 295 print random numbers or timings, so Octave's own
+On the whole collection (1419 libraries, with Octave 6.2), 1353 test drivers translate
+and compile.  Compared with Octave: 850 give identical output and 79 more stop with the
+same error after identical output; 301 print random numbers or timings, so Octave's own
 runs differ (166 of these agree with Octave on every line where two Octave runs
-agree); Octave took more than four minutes on 80 (mostly plotting); 70
+agree); Octave took more than four minutes on 62 (with plotting stubbed out); 61
 differ, mostly in round-off of results printed with 15 or more digits (LAPACK's `eig`,
 `svd` signs), in long ODE integrations, and in the limitations above.  Most drivers that
 do not translate use three-dimensional computational geometry (`convhulln`,

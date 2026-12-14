@@ -539,7 +539,7 @@ def paren(ex: Ex, min_prec: int, right: bool = False) -> str:
     return ex.code
 
 
-NOOP_FUNCS = {
+NOOP_FUNCS = {"tetramesh", 
     "figure", "plot", "hold", "xlabel", "ylabel", "zlabel", "title", "legend", "grid", "axis",
     "subplot", "close", "clf", "drawnow", "print", "semilogx", "semilogy", "loglog", "bar",
     "hist", "histogram", "scatter", "surf", "mesh", "contour", "colorbar", "colormap", "text",
@@ -729,8 +729,100 @@ class Translator:
 
     # ================================================================ statements
     def stmts(self, body: list):
+        dead = False
         for st in body:
+            if dead:
+                # after a call that stops the program: its types still count (as
+                # they did), but it is not emitted, and what cannot be translated
+                # there does not matter
+                if self.mode == "emit":
+                    break
+                try:
+                    self.stmt(st)
+                except TranslateError:
+                    pass
+                continue
+            n0 = len(self.lines)
             self.stmt(st)
+            if isinstance(st, (A.Return, A.Break, A.Continue)):
+                dead = True     # the rest of the block never runs
+            if isinstance(st, (A.ExprStmt, A.Assign)) and self.calls_undefined(st) and any(
+                    "undefined_function(" in ln for ln in self.lines[n0:]):
+                dead = True     # Octave stops at this call
+
+    def stmt_try(self, st):
+        """try ... catch err ... end: error() calls directly in the try block leave it
+        (a named block) with the message, and the catch block runs; errors raised in
+        called functions still stop the program."""
+        k = getattr(st, "o2f_k", None)
+        if k is None:
+            k = getattr(self, "_try_count", 0) + 1
+            self._try_count = k
+            st.o2f_k = k            # the same names in every pass
+        ident = st.ident
+        base = ident if ident else f"o2f_err{k}"
+        msgv, idv, flag = f"{base}_message", f"{base}_identifier", f"o2f_caught{k}"
+        line = st.line
+        for name, val in ((msgv, A.Str("", line)), (idv, A.Str("", line)),
+                          (flag, A.Id("false", line))):
+            self.stmt(A.Assign([A.Id(name, line)], val, False, line=line))
+        # the flag is also set to true (by an error() call), so it is not a constant
+        self.scope.bool_lits.setdefault(flag, set()).add("true")
+        if any(isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name in self.functions
+               for n in walk_nodes(st.body)):
+            self.warn("try/catch: only error() calls directly in the try block are caught")
+        catch_body = st.catch_body or []
+        if ident:
+            # err.message, err.identifier -> the recorded text
+            import copy as _copy
+            catch_body = _copy.deepcopy(catch_body)
+
+            def repl(node):
+                if isinstance(node, list):
+                    return [repl(x) for x in node]
+                if isinstance(node, tuple):
+                    return tuple(repl(x) for x in node)
+                if not isinstance(node, A.Node):
+                    return node
+                if isinstance(node, A.Field) and isinstance(node.base, A.Id) \
+                        and node.base.name == ident and node.name in ("message", "identifier"):
+                    return A.Id(msgv if node.name == "message" else idv, node.line)
+                for kk, v in vars(node).items():
+                    if isinstance(v, (A.Node, list, tuple)):
+                        setattr(node, kk, repl(v))
+                return node
+            catch_body = repl(catch_body)
+        label = f"try{k}"
+        self.flush_pre()
+        self.emit(f"{label}: block")
+        self.indent += 1
+        stack = getattr(self, "try_stack", None)
+        if stack is None:
+            stack = self.try_stack = []
+        stack.append({"scope": self.scope, "label": label, "msg": msgv, "id": idv, "flag": flag})
+        try:
+            self.stmts(st.body)
+        finally:
+            stack.pop()
+            self.indent -= 1
+        self.emit(f"end block {label}")
+        if catch_body:
+            self.stmt(A.If(clauses=[(A.Id(flag, line), catch_body)], else_body=None, line=line))
+
+    def calls_undefined(self, st) -> bool:
+        """st is a statement whose call is to a function neither the program nor
+        Octave has (so the program stops there)."""
+        from .builtins import knows_function
+        e = st.expr if isinstance(st, (A.ExprStmt, A.Assign)) else None
+        if not isinstance(e, (A.Index, A.Id)):
+            return False
+        name = e.base.name if isinstance(e, A.Index) and isinstance(e.base, A.Id) \
+            else getattr(e, "name", None)
+        if name is None or name in self.functions or self.lookup_var(name)[0] is not None:
+            return False
+        if name.startswith("o2f_") or self.is_statement_builtin(name):
+            return False                # internal or handled by the translator
+        return not knows_function(name)
 
     def stmt(self, st):
         self.current_line = getattr(st, "line", 0)
@@ -763,10 +855,7 @@ class Translator:
             elif isinstance(st, A.Global):
                 self.stmt_global(st)
             elif isinstance(st, A.TryCatch):
-                self.warn("try/catch: only the try block is translated")
-                self.emit("! try")
-                self.stmts(st.body)
-                self.emit("! end try")
+                self.stmt_try(st)
             else:
                 raise TranslateError(f"unsupported statement {type(st).__name__}", st.line)
         except TranslateError as exc:
@@ -2719,8 +2808,7 @@ class Translator:
                           vec("real", "row"), P_MUL)
             if l.t.rank == 1 and l.t.orient == "row" and r.t.orient == "row":
                 # u / v for rows: the least-squares scalar (u . v) / (v . v)
-                return Ex(f"dot_product({ll.code}, {rr.code}) / dot_product({rr.code}, {rr.code})",
-                          REAL, P_MUL)
+                return Ex(f"mrdiv_rows({ll.code}, {rr.code})", REAL)
         if op == "/" and r.t.rank == 1 and r.t.base in ("int", "real", "bool"):
             # otherwise a vector divisor must hold one element
             r = Ex(f"scalar_of({self.to_real(self.to_num(r)).code})", REAL)
@@ -3124,6 +3212,18 @@ class Translator:
                 return self.index_value(Ex(sc.fname(name), t), e.args)
             self._call_node = e
             return self.call_function(name, e.args, e)
+        if isinstance(base, A.CellIndex):
+            # c{k}(i): index the cell element's value like any other array
+            cx = self.expr(base)
+            if not cx.t.known:
+                return unknown()
+            if cx.t.base in ("func", "struct", "cell"):
+                raise TranslateError("indexing this kind of cell element is not supported")
+            if not cx.code.replace("_", "").replace("%", "").isalnum():
+                tmp = self.temp_for(cx.t)
+                self.pre.append(f"{tmp} = {cx.code}")
+                cx = Ex(tmp, cx.t)
+            return self.index_value(cx, e.args)
         if isinstance(base, A.Field):
             # s.f(i): index the field's value like any other array
             fx = self.expr(base)
@@ -3820,6 +3920,8 @@ class Translator:
                               line=st.line)
                 is_copy = known is not None
                 for n in walk_nodes(st):
+                    if isinstance(n, A.For) and n.var in lits and n.var not in f.params:
+                        del lits[n.var]
                     if isinstance(n, A.Assign):
                         for t in n.targets:
                             r = t

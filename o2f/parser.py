@@ -175,6 +175,8 @@ class Parser:
     def parse_statement(self):
         t = self.tok
         line = t.line
+        if t.kind in ("ID", "CMD") and t.value.split("\0")[0] == "classdef":
+            self.error("classdef (object-oriented code) is not supported")
         if t.kind == "CMD":
             self.advance()
             printed = self.stmt_terminator()
@@ -478,6 +480,9 @@ class Parser:
                 self.advance()
                 name = self.advance().value
                 e = A.Field(base=e, name=name, line=t.line)
+            elif t.value == "." and self.peek().kind == "OP" and self.peek().value == "(" \
+                    and not t.space_before:
+                self.error("dynamic field names such as s.(name) are not supported")
             elif t.value in ("'", ".'"):
                 self.advance()
                 # "'" is the conjugate transpose, ".'" the plain transpose

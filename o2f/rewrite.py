@@ -167,20 +167,133 @@ def spline_pp_rewrite(body: list) -> None:
             body.remove(st)
 
 
-EXPENSIVE_FOR_PLOTS = {"delaunay", "delaunayn", "convhull", "convhulln", "voronoi", "hsv2rgb", "interp1"}
+EXPENSIVE_FOR_PLOTS = {"delaunay", "delaunayn", "convhull", "convhulln", "voronoi", "hsv2rgb", "interp1",
+                       "lsode"}
 
 
-def drop_plot_only_values(body: list) -> None:
-    """x = delaunay(...) (and the like) whose x is used only as an argument of
-    graphics calls, which are not translated: drop the computation."""
+_IMPURE_CALLS = {"fprintf", "printf", "disp", "display", "error", "warning", "fopen",
+                 "fclose", "fwrite", "fputs", "puts", "save", "input", "keyboard",
+                 "dlmwrite", "csvwrite", "print", "rand", "randn", "randi", "randperm",
+                 "rng", "tic", "toc", "eval", "assignin", "evalin", "exit", "quit"}
+
+
+def pure_functions(prog) -> set:
+    """User functions with no visible effect (no output, files, errors, globals,
+    persistent state or random numbers), transitively: a call whose results are
+    never used for anything shown can be left out."""
+    funcs = prog.functions
+    impure = set()
+    calls = {}
+    bodies = [prog.body] + [f.body for f in funcs.values()]
+    handle_targets = {n.name for n in _walk(bodies)
+                      if isinstance(n, A.FuncHandle) and n.name in funcs}
+    # parameters that receive a function handle somewhere (directly, or through a
+    # variable assigned one)
+    handle_vars = {t.name for n in _walk(bodies) if isinstance(n, A.Assign)
+                   and isinstance(n.expr, (A.FuncHandle, A.AnonFunc))
+                   for t in n.targets if isinstance(t, A.Id)}
+    handle_params = set()
+    for n in _walk(bodies):
+        if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name in funcs:
+            for k, a in enumerate(n.args):
+                if isinstance(a, (A.FuncHandle, A.AnonFunc)) or \
+                        isinstance(a, A.Id) and a.name in handle_vars:
+                    params = funcs[n.base.name].params
+                    if k < len(params):
+                        handle_params.add((n.base.name, params[k]))
+    for name, f in funcs.items():
+        cs = set()
+        for n in _walk(f.body):
+            if isinstance(n, A.Global):           # global or persistent state
+                impure.add(name)
+            if isinstance(n, (A.Assign, A.ExprStmt)) and getattr(n, "printed", False):
+                impure.add(name)
+            if isinstance(n, A.Command):
+                impure.add(name)
+            if isinstance(n, A.Id):
+                if n.name in _IMPURE_CALLS:
+                    impure.add(name)
+                elif n.name in funcs:
+                    cs.add(n.name)
+                elif n.name in f.params and (name, n.name) in handle_params:
+                    cs.add("<handle>")     # a function passed in
+        calls[name] = cs
+    changed = True
+    while changed:
+        changed = False
+        handles_impure = bool(handle_targets & impure)
+        for name, cs in calls.items():
+            if name in impure:
+                continue
+            if cs & impure or ("<handle>" in cs and handles_impure):
+                impure.add(name)
+                changed = True
+    return set(funcs) - impure
+
+
+def drop_plot_only_values(body: list, pure=frozenset()) -> None:
+    """x = delaunay(...) (and the like), or [a, b] = f(...) of a function with no
+    visible effect, whose results are used only as arguments of graphics calls
+    (which are not translated): drop the computation."""
     from .translator import NOOP_FUNCS
+    removed = True
+    while removed:
+        removed = _drop_plot_only_pass(body, pure, NOOP_FUNCS)
+    for st in body:
+        for v in vars(st).values():
+            if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
+                drop_plot_only_values(v, pure)
+            elif isinstance(v, list):
+                for x in v:
+                    if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
+                        drop_plot_only_values(x[1], pure)
+
+
+def drop_unused_triangulations(body: list) -> None:
+    """t = delaunay(...) / delaunayn(...) whose t is used only as the second
+    argument of dsearchn(x, t, xi), which Octave ignores: drop it (dsearchn gets [])."""
     for st in list(body):
         if not (isinstance(st, A.Assign) and len(st.targets) == 1
                 and isinstance(st.targets[0], A.Id) and isinstance(st.expr, A.Index)
-                and isinstance(st.expr.base, A.Id) and st.expr.base.name in EXPENSIVE_FOR_PLOTS
-                and not st.printed):
+                and isinstance(st.expr.base, A.Id)
+                and st.expr.base.name in ("delaunay", "delaunayn") and not st.printed):
             continue
         name = st.targets[0].name
+        tri_args = []
+        for n in _walk(body):
+            if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name == "dsearchn" \
+                    and len(n.args) == 3 and isinstance(n.args[1], A.Id) and n.args[1].name == name:
+                tri_args.append(n)
+        uses = [n for n in _walk(body) if isinstance(n, A.Id) and n.name == name
+                and n is not st.targets[0]]
+        assigns = [n for n in _walk(body) if isinstance(n, A.Assign) and n is not st
+                   and any(isinstance(t, A.Id) and t.name == name for t in n.targets)]
+        if tri_args and len(uses) == len(tri_args) and not assigns:
+            for call in tri_args:
+                call.args[1] = A.Matrix(rows=[], line=call.line)
+            body.remove(st)
+    for st in body:
+        for v in vars(st).values():
+            if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
+                drop_unused_triangulations(v)
+            elif isinstance(v, list):
+                for x in v:
+                    if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
+                        drop_unused_triangulations(x[1])
+
+
+def _drop_plot_only_pass(body: list, pure, NOOP_FUNCS) -> bool:
+    """One pass of drop_plot_only_values over body; True if a statement was dropped."""
+    removed_any = False
+    for st in list(body):
+        if not (isinstance(st, A.Assign) and st.targets
+                and all(isinstance(t, (A.Id, A.Tilde)) for t in st.targets)
+                and isinstance(st.expr, A.Index) and isinstance(st.expr.base, A.Id)
+                and (st.expr.base.name in EXPENSIVE_FOR_PLOTS and len(st.targets) == 1
+                     or st.expr.base.name in pure)
+                and not st.printed):
+            continue
+        names = {t.name for t in st.targets if isinstance(t, A.Id)}
         ok, used = True, False
         graphics_ids = set()
         for n in _walk(body):
@@ -189,28 +302,22 @@ def drop_plot_only_values(body: list) -> None:
                 if isinstance(call, A.Index) and isinstance(call.base, A.Id) \
                         and call.base.name in NOOP_FUNCS:
                     for m in _walk(call.args):
-                        if isinstance(m, A.Id) and m.name == name:
+                        if isinstance(m, A.Id) and m.name in names:
                             graphics_ids.add(id(m))
                             used = True
         for n in _walk(body):
-            if isinstance(n, A.Id) and n.name == name and id(n) not in graphics_ids \
-                    and n is not st.targets[0]:
+            if isinstance(n, A.Id) and n.name in names and id(n) not in graphics_ids \
+                    and not any(n is t for t in st.targets):
                 ok = False
                 break
             if isinstance(n, A.Assign) and n is not st and any(
-                    isinstance(t, A.Id) and t.name == name for t in n.targets):
+                    isinstance(t, A.Id) and t.name in names for t in n.targets):
                 ok = False
                 break
         if ok and used:
             body.remove(st)
-    for st in body:
-        for v in vars(st).values():
-            if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
-                drop_plot_only_values(v)
-            elif isinstance(v, list):
-                for x in v:
-                    if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
-                        drop_plot_only_values(x[1])
+            removed_any = True
+    return removed_any
 
 
 def complex_eig_rewrite(body: list) -> None:
@@ -386,9 +493,13 @@ def split_program(prog) -> None:
     complex_eig_rewrite(prog.body)
     for f in prog.functions.values():
         complex_eig_rewrite(f.body)
-    drop_plot_only_values(prog.body)
+    drop_unused_triangulations(prog.body)
     for f in prog.functions.values():
-        drop_plot_only_values(f.body)
+        drop_unused_triangulations(f.body)
+    pure = pure_functions(prog)
+    drop_plot_only_values(prog.body, pure)
+    for f in prog.functions.values():
+        drop_plot_only_values(f.body, pure)
     spline_pp_rewrite(prog.body)
     for f in prog.functions.values():
         spline_pp_rewrite(f.body)

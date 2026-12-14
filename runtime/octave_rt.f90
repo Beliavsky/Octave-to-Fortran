@@ -156,7 +156,7 @@ public :: svd_sub, histc_sub, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, f
 public :: fscanf_sub_m
 public :: zeros3, ones3, get_linear3, run_command
 public :: unique_rows_sub, spline_eval, mat2str_bool
-public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
+public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
 public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m, accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, blas_dot, gemv_n, gemv_t, gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn, invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
 ! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
 logical, public, save :: last_line_ok = .true.
@@ -2901,15 +2901,12 @@ subroutine lu_factor(a, piv, sgn, singular)
       piv(i) = i
    end do
    do j = 1, n
-      do i = 2, n
-         m = min(i, j) - 1
-         if (m == 0) cycle
-         t = 0.0_dp
-         do k = 1, m
-            t = t + a(i, k) * a(k, j)
-         end do
-         a(i, j) = a(i, j) - t
+      ! the part above the diagonal: one ddot per entry (in OpenBLAS's order)
+      do i = 2, min(j - 1, n)
+         a(i, j) = a(i, j) - blas_dot(a(i, 1:i-1), a(1:i-1, j))
       end do
+      ! the rest of the column: one dgemv (in OpenBLAS's order)
+      if (j > 1) a(j:n, j) = a(j:n, j) - gemv_n(a(j:n, 1:j-1), a(1:j-1, j))
       p = j - 1 + maxloc(abs(a(j:n, j)), 1)
       if (p /= j) then
          tmp = a(j, :)
@@ -2995,6 +2992,33 @@ function qr_lstsq(a, b) result(x)
    end do
 end function qr_lstsq
 
+function gelsd_like(a, b) result(x)
+   ! least-squares solution of minimum norm of a non-square system, as Octave's
+   ! backslash (LAPACK's dgelsd): from the singular value decomposition, singular
+   ! values at most eps * the largest left out
+   real(dp), intent(in) :: a(:,:), b(:)
+   real(dp), allocatable :: x(:)
+   real(dp), allocatable :: u(:,:), s(:,:), v(:,:), c(:)
+   real(dp) :: tol
+   integer :: k, i
+   if (size(a, 1) == 0 .or. size(a, 2) == 0) then
+      allocate(x(size(a, 2)), source=0.0_dp)
+      return
+   end if
+   if (any(isnan_e(a)) .or. any(isinf_e(a)) .or. min(size(a, 1), size(a, 2)) < 2) then
+      x = qr_lstsq(a, b)
+      return
+   end if
+   call svd_sub(a, 1, u, s, v)
+   k = min(size(s, 1), size(s, 2))
+   tol = 0.5_dp * epsilon(1.0_dp) * maxval([(s(i, i), i = 1, k)])
+   c = matmul(transpose(u(:, 1:k)), b)
+   allocate(x(size(a, 2)), source=0.0_dp)
+   do i = 1, k
+      if (s(i, i) > tol) x = x + (c(i) / s(i, i)) * v(:, i)
+   end do
+end function gelsd_like
+
 function svd_minnorm(a, b) result(x)
    ! solution of minimum norm of a*x = b from the singular value decomposition,
    ! singular values below eps * the largest left out (LAPACK's dgelsd with
@@ -3027,7 +3051,7 @@ function solve_v(a, b) result(x)
       return
    end if
    if (size(a, 1) /= size(a, 2)) then
-      x = qr_lstsq(a, b)
+      x = gelsd_like(a, b)
       return
    end if
    if (size(a, 1) >= 200) then
@@ -3648,6 +3672,15 @@ function svd(a) result(s)
    real(dp), intent(in) :: a(:,:)
    real(dp), allocatable :: s(:)
    real(dp), allocatable :: w(:)
+   real(dp), allocatable :: u(:,:), sm(:,:), v(:,:)
+   integer :: i
+   if (min(size(a, 1), size(a, 2)) >= 2 .and. .not. any(isnan_e(a)) &
+       .and. .not. any(isinf_e(a))) then
+      ! as LAPACK's dgesvd (bidiagonalization, then the bidiagonal QR iteration)
+      call svd_sub(a, 1, u, sm, v)
+      s = [(sm(i, i), i = 1, min(size(sm, 1), size(sm, 2)))]
+      return
+   end if
    if (size(a, 1) >= size(a, 2)) then
       w = eig(matmul(transpose(a), a))
    else
@@ -7019,6 +7052,38 @@ subroutine zgebal_scale(a)
       end do
    end do
 end subroutine zgebal_scale
+
+real(dp) function mrdiv_rows(u, v)
+   ! u / v for rows: the least-squares scalar (u . v) / (v . v); for one element
+   ! each, simply u / v (as Octave)
+   real(dp), intent(in) :: u(:), v(:)
+   if (size(u) == 1 .and. size(v) == 1) then
+      mrdiv_rows = u(1) / v(1)
+   else
+      mrdiv_rows = dot_product(u, v) / dot_product(v, v)
+   end if
+end function mrdiv_rows
+
+function hsv2rgb_m(hsv) result(rgb)
+   ! hsv2rgb of an n x 3 matrix, as Octave's hsv2rgb.m
+   real(dp), intent(in) :: hsv(:,:)
+   real(dp), allocatable :: rgb(:,:)
+   real(dp), allocatable :: hue(:,:), f(:,:)
+   integer :: n, j
+   n = size(hsv, 1)
+   allocate(rgb(n, 3), hue(n, 3), f(n, 3))
+   do j = 1, 3
+      rgb(:, j) = hsv(:, 3) * (1.0_dp - hsv(:, 2))
+      f(:, j) = hsv(:, 2) * hsv(:, 3)
+   end do
+   hue(:, 1) = modulo(hsv(:, 1) - 2.0_dp / 3.0_dp, 1.0_dp)
+   hue(:, 2) = modulo(hsv(:, 1), 1.0_dp)
+   hue(:, 3) = modulo(hsv(:, 1) - 1.0_dp / 3.0_dp, 1.0_dp)
+   rgb = rgb + f * (6.0_dp * merge(1.0_dp, 0.0_dp, hue < 1.0_dp / 6.0_dp) * hue &
+                    + merge(1.0_dp, 0.0_dp, hue >= 1.0_dp / 6.0_dp .and. hue < 0.5_dp) &
+                    + merge(1.0_dp, 0.0_dp, hue >= 0.5_dp .and. hue < 2.0_dp / 3.0_dp) &
+                      * (4.0_dp - 6.0_dp * hue))
+end function hsv2rgb_m
 
 function eigs_small(a, k_in, sigma, sig) result(d)
    ! Octave's eigs for a matrix with fewer than 13 rows (or 2k >= rows): the
@@ -10518,6 +10583,877 @@ function pinv_m(a) result(x)
    end do
 end function pinv_m
 
+subroutine dlasv2_(f, g, h, ssmin, ssmax, snr, csr, snl, csl)
+   ! LAPACK's dlasv2: SVD of the upper triangular 2 x 2 matrix [f g; 0 h]
+   real(dp), intent(in) :: f, g, h
+   real(dp), intent(out) :: ssmin, ssmax, snr, csr, snl, csl
+   real(dp) :: ft, fa, ht, ha, gt, ga, temp, d, l, m, t, mm, tt, s, r, a, &
+               clt, crt, slt, srt, tsign
+   integer :: pmax
+   logical :: swap, gasmal
+   ft = f; fa = abs(ft); ht = h; ha = abs(h)
+   pmax = 1
+   swap = (ha > fa)
+   if (swap) then
+      pmax = 3
+      temp = ft; ft = ht; ht = temp
+      temp = fa; fa = ha; ha = temp
+   end if
+   gt = g; ga = abs(gt)
+   if (ga == 0.0_dp) then
+      ssmin = ha; ssmax = fa
+      clt = 1; crt = 1; slt = 0; srt = 0
+   else
+      gasmal = .true.
+      if (ga > fa) then
+         pmax = 2
+         if ((fa / ga) < epsilon(1.0_dp) * 0.5_dp) then
+            gasmal = .false.
+            ssmax = ga
+            if (ha > 1.0_dp) then
+               ssmin = fa / (ga / ha)
+            else
+               ssmin = (fa / ga) * ha
+            end if
+            clt = 1
+            slt = ht / gt
+            srt = 1
+            crt = ft / gt
+         end if
+      end if
+      if (gasmal) then
+         d = fa - ha
+         if (d == fa) then
+            l = 1
+         else
+            l = d / fa
+         end if
+         m = gt / ft
+         t = 2.0_dp - l
+         mm = m * m
+         tt = t * t
+         s = sqrt(tt + mm)
+         if (l == 0.0_dp) then
+            r = abs(m)
+         else
+            r = sqrt(l * l + mm)
+         end if
+         a = 0.5_dp * (s + r)
+         ssmin = ha / a
+         ssmax = fa * a
+         if (mm == 0.0_dp) then
+            if (l == 0.0_dp) then
+               t = sign(2.0_dp, ft) * sign(1.0_dp, gt)
+            else
+               t = gt / sign(d, ft) + m / t
+            end if
+         else
+            t = (m / (s + t) + m / (r + l)) * (1.0_dp + a)
+         end if
+         l = sqrt(t * t + 4.0_dp)
+         crt = 2.0_dp / l
+         srt = t / l
+         clt = (crt + srt * m) / a
+         slt = (ht / ft) * srt / a
+      end if
+   end if
+   if (swap) then
+      csl = srt; snl = crt; csr = slt; snr = clt
+   else
+      csl = clt; snl = slt; csr = crt; snr = srt
+   end if
+   if (pmax == 1) tsign = sign(1.0_dp, csr) * sign(1.0_dp, csl) * sign(1.0_dp, f)
+   if (pmax == 2) tsign = sign(1.0_dp, snr) * sign(1.0_dp, csl) * sign(1.0_dp, g)
+   if (pmax == 3) tsign = sign(1.0_dp, snr) * sign(1.0_dp, snl) * sign(1.0_dp, h)
+   ssmax = sign(ssmax, tsign)
+   ssmin = sign(ssmin, tsign * sign(1.0_dp, f) * sign(1.0_dp, h))
+end subroutine dlasv2_
+
+subroutine dlartg_(f, g, cs, sn, r)
+   ! LAPACK 3.9's dlartg (plane rotation)
+   real(dp), intent(in) :: f, g
+   real(dp), intent(out) :: cs, sn, r
+   if (g == 0.0_dp) then
+      cs = 1; sn = 0; r = f
+   else if (f == 0.0_dp) then
+      cs = 0; sn = 1; r = g
+   else
+      r = sqrt(f**2 + g**2)
+      cs = f / r
+      sn = g / r
+      if (abs(f) > abs(g) .and. cs < 0.0_dp) then
+         cs = -cs; sn = -sn; r = -r
+      end if
+   end if
+end subroutine dlartg_
+
+subroutine dlas2_(f, g, h, ssmin, ssmax)
+   ! LAPACK's dlas2: singular values of [f g; 0 h]
+   real(dp), intent(in) :: f, g, h
+   real(dp), intent(out) :: ssmin, ssmax
+   real(dp) :: fa, ga, ha, fhmn, fhmx, as, at, au, c
+   fa = abs(f); ga = abs(g); ha = abs(h)
+   fhmn = min(fa, ha); fhmx = max(fa, ha)
+   if (fhmn == 0.0_dp) then
+      ssmin = 0
+      if (fhmx == 0.0_dp) then
+         ssmax = ga
+      else
+         ssmax = max(fhmx, ga) * sqrt(1.0_dp + (min(fhmx, ga) / max(fhmx, ga))**2)
+      end if
+   else
+      if (ga < fhmx) then
+         as = 1.0_dp + fhmn / fhmx
+         at = (fhmx - fhmn) / fhmx
+         au = (ga / fhmx)**2
+         c = 2.0_dp / (sqrt(as * as + au) + sqrt(at * at + au))
+         ssmin = fhmn * c
+         ssmax = fhmx / c
+      else
+         au = fhmx / ga
+         if (au == 0.0_dp) then
+            ssmin = (fhmn * fhmx) / ga
+            ssmax = ga
+         else
+            as = 1.0_dp + fhmn / fhmx
+            at = (fhmx - fhmn) / fhmx
+            c = 1.0_dp / (sqrt(1.0_dp + (as * au)**2) + sqrt(1.0_dp + (at * au)**2))
+            ssmin = (fhmn * c) * au
+            ssmin = ssmin + ssmin
+            ssmax = ga / (c + c)
+         end if
+      end if
+   end if
+end subroutine dlas2_
+
+subroutine dlasr_(side, direct, c, sn, a)
+   ! LAPACK's dlasr with pivot 'V': a sequence of plane rotations applied from the
+   ! left ('L', to rows) or right ('R', to columns), forward or backward
+   character, intent(in) :: side, direct
+   real(dp), intent(in) :: c(:), sn(:)
+   real(dp), intent(inout) :: a(:,:)
+   integer :: j, k, nrot
+   real(dp) :: ct, st
+   real(dp), allocatable :: tmp(:)
+   if (side == 'L') then
+      nrot = size(a, 1) - 1
+   else
+      nrot = size(a, 2) - 1
+   end if
+   do k = 1, nrot
+      if (direct == 'F') then
+         j = k
+      else
+         j = nrot + 1 - k
+      end if
+      ct = c(j); st = sn(j)
+      if (ct == 1.0_dp .and. st == 0.0_dp) cycle
+      if (side == 'L') then
+         tmp = a(j + 1, :)
+         a(j + 1, :) = ct * tmp - st * a(j, :)
+         a(j, :) = st * tmp + ct * a(j, :)
+      else
+         tmp = a(:, j + 1)
+         a(:, j + 1) = ct * tmp - st * a(:, j)
+         a(:, j) = st * tmp + ct * a(:, j)
+      end if
+   end do
+end subroutine dlasr_
+
+subroutine dlarf_left(v, tau, c)
+   ! c = (I - tau v v') c  (LAPACK's dlarf 'Left': dgemv 'T', then dger)
+   real(dp), intent(in) :: v(:), tau
+   real(dp), intent(inout) :: c(:,:)
+   real(dp), allocatable :: w(:)
+   integer :: j
+   if (tau == 0.0_dp .or. size(c, 2) == 0) return
+   w = gemv_t(c, v)
+   do j = 1, size(c, 2)
+      if (w(j) /= 0.0_dp) c(:, j) = c(:, j) + v * (-tau * w(j))
+   end do
+end subroutine dlarf_left
+
+subroutine dlarf_right(v, tau, c)
+   ! c = c (I - tau v v')  (LAPACK's dlarf 'Right': dgemv 'N', then dger)
+   real(dp), intent(in) :: v(:), tau
+   real(dp), intent(inout) :: c(:,:)
+   real(dp), allocatable :: w(:)
+   integer :: j
+   if (tau == 0.0_dp .or. size(c, 1) == 0) return
+   w = gemv_n(c, v)
+   do j = 1, size(c, 2)
+      if (v(j) /= 0.0_dp) c(:, j) = c(:, j) + w * (-tau * v(j))
+   end do
+end subroutine dlarf_right
+
+subroutine dgebd2_(a, d, e, tauq, taup)
+   ! LAPACK's dgebd2: Householder reduction to bidiagonal form (upper when m >= n,
+   ! lower when m < n), the reflectors left in a
+   real(dp), intent(inout) :: a(:,:)
+   real(dp), allocatable, intent(out) :: d(:), e(:), tauq(:), taup(:)
+   real(dp), allocatable :: x(:), v(:)
+   real(dp) :: alpha
+   integer :: m, n, i, k
+   m = size(a, 1); n = size(a, 2)
+   k = min(m, n)
+   allocate(d(k), e(max(k - 1, 0)), tauq(k), taup(k))
+   tauq = 0; taup = 0
+   if (m >= n) then
+      do i = 1, n
+         alpha = a(i, i)
+         x = [a(i+1:m, i), 0.0_dp]
+         call dlarfg_(m - i + 1, alpha, x, tauq(i))
+         a(i+1:m, i) = x(1:m-i)
+         d(i) = alpha
+         v = [1.0_dp, a(i+1:m, i)]
+         if (i < n) call dlarf_left(v, tauq(i), a(i:m, i+1:n))
+         if (i < n) then
+            alpha = a(i, i + 1)
+            x = [a(i, i+2:n), 0.0_dp]
+            call dlarfg_(n - i, alpha, x, taup(i))
+            a(i, i+2:n) = x(1:n-i-1)
+            e(i) = alpha
+            v = [1.0_dp, a(i, i+2:n)]
+            call dlarf_right(v, taup(i), a(i+1:m, i+1:n))
+         else
+            taup(i) = 0
+         end if
+      end do
+   else
+      do i = 1, m
+         alpha = a(i, i)
+         x = [a(i, i+1:n), 0.0_dp]
+         call dlarfg_(n - i + 1, alpha, x, taup(i))
+         a(i, i+1:n) = x(1:n-i)
+         d(i) = alpha
+         v = [1.0_dp, a(i, i+1:n)]
+         if (i < m) call dlarf_right(v, taup(i), a(i+1:m, i:n))
+         if (i < m) then
+            alpha = a(i + 1, i)
+            x = [a(i+2:m, i), 0.0_dp]
+            call dlarfg_(m - i, alpha, x, tauq(i))
+            a(i+2:m, i) = x(1:m-i-1)
+            e(i) = alpha
+            v = [1.0_dp, a(i+2:m, i)]
+            call dlarf_left(v, tauq(i), a(i+1:m, i+1:n))
+         else
+            tauq(i) = 0
+         end if
+      end do
+   end if
+end subroutine dgebd2_
+
+subroutine dorg2r_(a, k, tau)
+   ! LAPACK's dorg2r: the m x n matrix Q with orthonormal columns from k reflectors
+   ! stored below the diagonal of a
+   real(dp), intent(inout) :: a(:,:)
+   integer, intent(in) :: k
+   real(dp), intent(in) :: tau(:)
+   integer :: m, n, i, j
+   real(dp), allocatable :: v(:)
+   m = size(a, 1); n = size(a, 2)
+   do j = k + 1, n
+      a(:, j) = 0
+      if (j <= m) a(j, j) = 1
+   end do
+   do i = k, 1, -1
+      if (i < n) then
+         a(i, i) = 1
+         v = a(i:m, i)
+         call dlarf_left(v, tau(i), a(i:m, i+1:n))
+      end if
+      if (i < m) a(i+1:m, i) = -tau(i) * a(i+1:m, i)
+      a(i, i) = 1.0_dp - tau(i)
+      a(1:i-1, i) = 0
+   end do
+end subroutine dorg2r_
+
+subroutine dorgl2_(a, k, tau)
+   ! LAPACK's dorgl2: the m x n matrix Q with orthonormal rows from k reflectors
+   ! stored right of the diagonal of a
+   real(dp), intent(inout) :: a(:,:)
+   integer, intent(in) :: k
+   real(dp), intent(in) :: tau(:)
+   integer :: m, n, i, j
+   real(dp), allocatable :: v(:)
+   m = size(a, 1); n = size(a, 2)
+   if (k < m) then
+      do j = 1, n
+         a(k+1:m, j) = 0
+         if (j > k .and. j <= m) a(j, j) = 1
+      end do
+   end if
+   do i = k, 1, -1
+      if (i < n) then
+         if (i < m) then
+            a(i, i) = 1
+            v = a(i, i:n)
+            call dlarf_right(v, tau(i), a(i+1:m, i:n))
+         end if
+         a(i, i+1:n) = -tau(i) * a(i, i+1:n)
+      end if
+      a(i, i) = 1.0_dp - tau(i)
+      a(i, 1:i-1) = 0
+   end do
+end subroutine dorgl2_
+
+subroutine dbdsqr_(lower, d, e, vt, u)
+   ! LAPACK 3.9's dbdsqr with singular vectors: implicit QR on the bidiagonal
+   ! matrix (d, e), the rotations applied to the rows of vt and columns of u
+   logical, intent(in) :: lower
+   real(dp), intent(inout) :: d(:), e(:), vt(:,:), u(:,:)
+   integer, parameter :: maxitr = 6
+   real(dp) :: eps, unfl, tolmul, tol, smax, sminl, sminoa, mu, thresh, smin, abss, abse, &
+               sigmn, sigmx, sinr, cosr, sinl, cosl, shift, r, sll, cs, sn, oldcs, oldsn, &
+               h, f, g
+   real(dp), allocatable :: w1(:), w2(:), w3(:), w4(:)
+   integer :: n, i, j, ll, lll, m, oldll, oldm, idir, iter, maxit, isub
+   logical :: split
+   n = size(d)
+   if (n == 0) return
+   if (n > 1) then
+      eps = epsilon(1.0_dp) * 0.5_dp
+      unfl = tiny(1.0_dp)
+      allocate(w1(n), w2(n), w3(n), w4(n))
+      if (lower) then
+         do i = 1, n - 1
+            call dlartg_(d(i), e(i), cs, sn, r)
+            d(i) = r
+            e(i) = sn * d(i + 1)
+            d(i + 1) = cs * d(i + 1)
+            w1(i) = cs
+            w2(i) = sn
+         end do
+         if (size(u, 1) > 0) call dlasr_('R', 'F', w1, w2, u(:, 1:n))
+      end if
+      tolmul = max(10.0_dp, min(100.0_dp, eps**(-0.125_dp)))
+      tol = tolmul * eps
+      smax = 0
+      do i = 1, n
+         smax = max(smax, abs(d(i)))
+      end do
+      do i = 1, n - 1
+         smax = max(smax, abs(e(i)))
+      end do
+      sminl = 0
+      sminoa = abs(d(1))
+      if (sminoa /= 0.0_dp) then
+         mu = sminoa
+         do i = 2, n
+            mu = abs(d(i)) * (mu / (mu + abs(e(i - 1))))
+            sminoa = min(sminoa, mu)
+            if (sminoa == 0.0_dp) exit
+         end do
+      end if
+      sminoa = sminoa / sqrt(real(n, dp))
+      thresh = max(tol * sminoa, maxitr * (n * (n * unfl)))
+      maxit = maxitr * n * n
+      iter = 0
+      oldll = -1
+      oldm = -1
+      m = n
+      idir = 0
+      do
+         if (m <= 1) exit
+         if (iter > maxit) call error_stop("svd: the QR iteration failed to converge")
+         smax = abs(d(m))
+         smin = smax
+         split = .false.
+         do lll = 1, m - 1
+            ll = m - lll
+            abss = abs(d(ll))
+            abse = abs(e(ll))
+            if (abse <= thresh) then
+               split = .true.
+               exit
+            end if
+            smin = min(smin, abss)
+            smax = max(smax, abss, abse)
+         end do
+         if (split) then
+            e(ll) = 0
+            if (ll == m - 1) then
+               m = m - 1
+               cycle
+            end if
+         else
+            ll = 0
+         end if
+         ll = ll + 1
+         if (ll == m - 1) then
+            call dlasv2_(d(m - 1), e(m - 1), d(m), sigmn, sigmx, sinr, cosr, sinl, cosl)
+            d(m - 1) = sigmx
+            e(m - 1) = 0
+            d(m) = sigmn
+            if (size(vt, 2) > 0) call rot_rows(vt, m - 1, m, cosr, sinr)
+            if (size(u, 1) > 0) call rot_cols(u, m - 1, m, cosl, sinl)
+            m = m - 2
+            cycle
+         end if
+         if (ll > oldm .or. m < oldll) then
+            if (abs(d(ll)) >= abs(d(m))) then
+               idir = 1
+            else
+               idir = 2
+            end if
+         end if
+         if (idir == 1) then
+            if (abs(e(m - 1)) <= abs(tol) * abs(d(m))) then
+               e(m - 1) = 0
+               cycle
+            end if
+            mu = abs(d(ll))
+            sminl = mu
+            split = .false.
+            do lll = ll, m - 1
+               if (abs(e(lll)) <= tol * mu) then
+                  e(lll) = 0
+                  split = .true.
+                  exit
+               end if
+               mu = abs(d(lll + 1)) * (mu / (mu + abs(e(lll))))
+               sminl = min(sminl, mu)
+            end do
+            if (split) cycle
+         else
+            if (abs(e(ll)) <= abs(tol) * abs(d(ll))) then
+               e(ll) = 0
+               cycle
+            end if
+            mu = abs(d(m))
+            sminl = mu
+            split = .false.
+            do lll = m - 1, ll, -1
+               if (abs(e(lll)) <= tol * mu) then
+                  e(lll) = 0
+                  split = .true.
+                  exit
+               end if
+               mu = abs(d(lll)) * (mu / (mu + abs(e(lll))))
+               sminl = min(sminl, mu)
+            end do
+            if (split) cycle
+         end if
+         oldll = ll
+         oldm = m
+         if (n * tol * (sminl / smax) <= max(eps, 0.01_dp * tol)) then
+            shift = 0
+         else
+            if (idir == 1) then
+               sll = abs(d(ll))
+               call dlas2_(d(m - 1), e(m - 1), d(m), shift, r)
+            else
+               sll = abs(d(m))
+               call dlas2_(d(ll), e(ll), d(ll + 1), shift, r)
+            end if
+            if (sll > 0.0_dp) then
+               if ((shift / sll)**2 < eps) shift = 0
+            end if
+         end if
+         iter = iter + m - ll
+         if (shift == 0.0_dp) then
+            if (idir == 1) then
+               cs = 1
+               oldcs = 1
+               do i = ll, m - 1
+                  call dlartg_(d(i) * cs, e(i), cs, sn, r)
+                  if (i > ll) e(i - 1) = oldsn * r
+                  call dlartg_(oldcs * r, d(i + 1) * sn, oldcs, oldsn, d(i))
+                  w1(i - ll + 1) = cs
+                  w2(i - ll + 1) = sn
+                  w3(i - ll + 1) = oldcs
+                  w4(i - ll + 1) = oldsn
+               end do
+               h = d(m) * cs
+               d(m) = h * oldcs
+               e(m - 1) = h * oldsn
+               if (size(vt, 2) > 0) call dlasr_('L', 'F', w1, w2, vt(ll:m, :))
+               if (size(u, 1) > 0) call dlasr_('R', 'F', w3, w4, u(:, ll:m))
+               if (abs(e(m - 1)) <= thresh) e(m - 1) = 0
+            else
+               cs = 1
+               oldcs = 1
+               do i = m, ll + 1, -1
+                  call dlartg_(d(i) * cs, e(i - 1), cs, sn, r)
+                  if (i < m) e(i) = oldsn * r
+                  call dlartg_(oldcs * r, d(i - 1) * sn, oldcs, oldsn, d(i))
+                  w1(i - ll) = cs
+                  w2(i - ll) = -sn
+                  w3(i - ll) = oldcs
+                  w4(i - ll) = -oldsn
+               end do
+               h = d(ll) * cs
+               d(ll) = h * oldcs
+               e(ll) = h * oldsn
+               if (size(vt, 2) > 0) call dlasr_('L', 'B', w3, w4, vt(ll:m, :))
+               if (size(u, 1) > 0) call dlasr_('R', 'B', w1, w2, u(:, ll:m))
+               if (abs(e(ll)) <= thresh) e(ll) = 0
+            end if
+         else
+            if (idir == 1) then
+               f = (abs(d(ll)) - shift) * (sign(1.0_dp, d(ll)) + shift / d(ll))
+               g = e(ll)
+               do i = ll, m - 1
+                  call dlartg_(f, g, cosr, sinr, r)
+                  if (i > ll) e(i - 1) = r
+                  f = cosr * d(i) + sinr * e(i)
+                  e(i) = cosr * e(i) - sinr * d(i)
+                  g = sinr * d(i + 1)
+                  d(i + 1) = cosr * d(i + 1)
+                  call dlartg_(f, g, cosl, sinl, r)
+                  d(i) = r
+                  f = cosl * e(i) + sinl * d(i + 1)
+                  d(i + 1) = cosl * d(i + 1) - sinl * e(i)
+                  if (i < m - 1) then
+                     g = sinl * e(i + 1)
+                     e(i + 1) = cosl * e(i + 1)
+                  end if
+                  w1(i - ll + 1) = cosr
+                  w2(i - ll + 1) = sinr
+                  w3(i - ll + 1) = cosl
+                  w4(i - ll + 1) = sinl
+               end do
+               e(m - 1) = f
+               if (size(vt, 2) > 0) call dlasr_('L', 'F', w1, w2, vt(ll:m, :))
+               if (size(u, 1) > 0) call dlasr_('R', 'F', w3, w4, u(:, ll:m))
+               if (abs(e(m - 1)) <= thresh) e(m - 1) = 0
+            else
+               f = (abs(d(m)) - shift) * (sign(1.0_dp, d(m)) + shift / d(m))
+               g = e(m - 1)
+               do i = m, ll + 1, -1
+                  call dlartg_(f, g, cosr, sinr, r)
+                  if (i < m) e(i) = r
+                  f = cosr * d(i) + sinr * e(i - 1)
+                  e(i - 1) = cosr * e(i - 1) - sinr * d(i)
+                  g = sinr * d(i - 1)
+                  d(i - 1) = cosr * d(i - 1)
+                  call dlartg_(f, g, cosl, sinl, r)
+                  d(i) = r
+                  f = cosl * e(i - 1) + sinl * d(i - 1)
+                  d(i - 1) = cosl * d(i - 1) - sinl * e(i - 1)
+                  if (i > ll + 1) then
+                     g = sinl * e(i - 2)
+                     e(i - 2) = cosl * e(i - 2)
+                  end if
+                  w1(i - ll) = cosr
+                  w2(i - ll) = -sinr
+                  w3(i - ll) = cosl
+                  w4(i - ll) = -sinl
+               end do
+               e(ll) = f
+               if (abs(e(ll)) <= thresh) e(ll) = 0
+               if (size(vt, 2) > 0) call dlasr_('L', 'B', w3, w4, vt(ll:m, :))
+               if (size(u, 1) > 0) call dlasr_('R', 'B', w1, w2, u(:, ll:m))
+            end if
+         end if
+      end do
+   end if
+   do i = 1, n
+      if (d(i) < 0.0_dp) then
+         d(i) = -d(i)
+         if (size(vt, 2) > 0) vt(i, :) = -vt(i, :)
+      end if
+   end do
+   do i = 1, n - 1
+      isub = 1
+      smin = d(1)
+      do j = 2, n + 1 - i
+         if (d(j) <= smin) then
+            isub = j
+            smin = d(j)
+         end if
+      end do
+      if (isub /= n + 1 - i) then
+         d(isub) = d(n + 1 - i)
+         d(n + 1 - i) = smin
+         if (size(vt, 2) > 0) call swap_rows(vt, isub, n + 1 - i)
+         if (size(u, 1) > 0) call swap_cols(u, isub, n + 1 - i)
+      end if
+   end do
+contains
+   subroutine rot_rows(x, i1, i2, c, sn_)
+      real(dp), intent(inout) :: x(:,:)
+      integer, intent(in) :: i1, i2
+      real(dp), intent(in) :: c, sn_
+      real(dp), allocatable :: t1(:)
+      t1 = x(i1, :)
+      x(i1, :) = c * t1 + sn_ * x(i2, :)
+      x(i2, :) = c * x(i2, :) - sn_ * t1
+   end subroutine rot_rows
+   subroutine rot_cols(x, i1, i2, c, sn_)
+      real(dp), intent(inout) :: x(:,:)
+      integer, intent(in) :: i1, i2
+      real(dp), intent(in) :: c, sn_
+      real(dp), allocatable :: t1(:)
+      t1 = x(:, i1)
+      x(:, i1) = c * t1 + sn_ * x(:, i2)
+      x(:, i2) = c * x(:, i2) - sn_ * t1
+   end subroutine rot_cols
+   subroutine swap_rows(x, i1, i2)
+      real(dp), intent(inout) :: x(:,:)
+      integer, intent(in) :: i1, i2
+      real(dp), allocatable :: t1(:)
+      t1 = x(i1, :); x(i1, :) = x(i2, :); x(i2, :) = t1
+   end subroutine swap_rows
+   subroutine swap_cols(x, i1, i2)
+      real(dp), intent(inout) :: x(:,:)
+      integer, intent(in) :: i1, i2
+      real(dp), allocatable :: t1(:)
+      t1 = x(:, i1); x(:, i1) = x(:, i2); x(:, i2) = t1
+   end subroutine swap_cols
+end subroutine dbdsqr_
+
+subroutine gesvd_square(r, d, ur, vtr)
+   ! the SVD of a square matrix as dgesvd's inner steps: dgebd2, dorgbr ('Q' and
+   ! 'P', k = n), dbdsqr (upper)
+   real(dp), intent(in) :: r(:,:)
+   real(dp), allocatable, intent(out) :: d(:), ur(:,:), vtr(:,:)
+   real(dp), allocatable :: a(:,:), e(:), tauq(:), taup(:)
+   integer :: n, i, j
+   n = size(r, 1)
+   a = r
+   call dgebd2_(a, d, e, tauq, taup)
+   ur = a
+   do j = 1, n
+      ur(1:j-1, j) = 0
+   end do
+   call dorg2r_(ur, n, tauq)
+   allocate(vtr(n, n), source=0.0_dp)
+   vtr(1, 1) = 1
+   do j = 2, n
+      do i = j - 1, 2, -1
+         vtr(i, j) = a(i - 1, j)
+      end do
+      vtr(1, j) = 0
+   end do
+   if (n > 1) call dorgl2_(vtr(2:n, 2:n), n - 1, taup)
+   call dbdsqr_(.false., d, e, vtr, ur)
+end subroutine gesvd_square
+
+subroutine gesvd_tall(a_in, econ, u, s, v)
+   ! dgesvd for m much larger than n (paths 6 and 9): A = Q R (dgeqr2, dorg2r),
+   ! the SVD of R, then U = Q * U_R (dgemm)
+   real(dp), intent(in) :: a_in(:,:)
+   integer, intent(in) :: econ
+   real(dp), allocatable, intent(out) :: u(:,:), s(:,:), v(:,:)
+   real(dp), allocatable :: a(:,:), tau(:), x(:), q(:,:), r(:,:), d(:), ur(:,:), vtr(:,:)
+   real(dp) :: alpha
+   integer :: m, n, i, ncu
+   m = size(a_in, 1); n = size(a_in, 2)
+   a = a_in
+   allocate(tau(n))
+   do i = 1, n
+      alpha = a(i, i)
+      x = [a(i+1:m, i), 0.0_dp]
+      call dlarfg_(m - i + 1, alpha, x, tau(i))
+      a(i+1:m, i) = x(1:m-i)
+      a(i, i) = alpha
+      if (i < n) call dlarf_left([1.0_dp, a(i+1:m, i)], tau(i), a(i:m, i+1:n))
+   end do
+   ncu = m
+   if (econ /= 0) ncu = n
+   allocate(q(m, ncu), source=0.0_dp)
+   q(:, 1:n) = a(:, 1:n)
+   do i = 1, n
+      q(1:i-1, i) = 0
+   end do
+   call dorg2r_(q, n, tau)
+   allocate(r(n, n), source=0.0_dp)
+   do i = 1, n
+      r(1:i, i) = a(1:i, i)
+   end do
+   call gesvd_square(r, d, ur, vtr)
+   u = q
+   u(:, 1:n) = gemm_o(q(:, 1:n), ur)
+   allocate(s(merge(n, m, econ /= 0), n), source=0.0_dp)
+   do i = 1, n
+      s(i, i) = d(i)
+   end do
+   v = transpose(vtr)
+end subroutine gesvd_tall
+
+subroutine gesvd_wide(a_in, econ, u, s, v)
+   ! dgesvd for n much larger than m (paths 6t and 9t): A = L Q (dgelq2, dorgl2),
+   ! the SVD of L, then V' = V_L' * Q (dgemm)
+   real(dp), intent(in) :: a_in(:,:)
+   integer, intent(in) :: econ
+   real(dp), allocatable, intent(out) :: u(:,:), s(:,:), v(:,:)
+   real(dp), allocatable :: a(:,:), tau(:), x(:), q(:,:), l(:,:), d(:), ul(:,:), vtl(:,:), vt(:,:)
+   real(dp) :: alpha
+   integer :: m, n, i, nrv
+   m = size(a_in, 1); n = size(a_in, 2)
+   a = a_in
+   allocate(tau(m))
+   do i = 1, m
+      alpha = a(i, i)
+      x = [a(i, i+1:n), 0.0_dp]
+      call dlarfg_(n - i + 1, alpha, x, tau(i))
+      a(i, i+1:n) = x(1:n-i)
+      a(i, i) = alpha
+      if (i < m) call dlarf_right([1.0_dp, a(i, i+1:n)], tau(i), a(i+1:m, i:n))
+   end do
+   nrv = n
+   if (econ /= 0) nrv = m
+   allocate(q(nrv, n), source=0.0_dp)
+   q(1:m, :) = a(1:m, :)
+   do i = 1, m
+      q(i, 1:i-1) = 0
+   end do
+   call dorgl2_(q, m, tau)
+   allocate(l(m, m), source=0.0_dp)
+   do i = 1, m
+      l(i:m, i) = a(i:m, i)
+   end do
+   call gesvd_square(l, d, ul, vtl)
+   vt = q
+   vt(1:m, :) = gemm_o(vtl, q(1:m, :))
+   u = ul
+   allocate(s(m, merge(m, n, econ /= 0)), source=0.0_dp)
+   do i = 1, m
+      s(i, i) = d(i)
+   end do
+   v = transpose(vt)
+end subroutine gesvd_wide
+
+logical function gesvd_path10(a_in, econ, u, s, v) result(ok)
+   ! [U, S, V] = svd(A) as LAPACK's dgesvd when neither dimension is much larger
+   ! than the other (its "path 10"): dgebd2, dorgbr, dbdsqr.  .false. otherwise
+   real(dp), intent(in) :: a_in(:,:)
+   integer, intent(in) :: econ
+   real(dp), allocatable, intent(out) :: u(:,:), s(:,:), v(:,:)
+   real(dp), allocatable :: a(:,:), d(:), e(:), tauq(:), taup(:), vt(:,:), q(:,:), p(:,:)
+   integer :: m, n, k, i, j, ncu, nrv
+   ok = .false.
+   m = size(a_in, 1); n = size(a_in, 2)
+   k = min(m, n)
+   if (k < 2) return
+   if (any(isnan_e(a_in)) .or. any(isinf_e(a_in))) return
+   if (m >= n .and. m >= int(1.6_dp * n)) then
+      call gesvd_tall(a_in, econ, u, s, v)
+      ok = .true.
+      return
+   end if
+   if (m < n .and. n >= int(1.6_dp * m)) then
+      call gesvd_wide(a_in, econ, u, s, v)
+      ok = .true.
+      return
+   end if
+   a = a_in
+   call dgebd2_(a, d, e, tauq, taup)
+   ncu = m
+   nrv = n
+   if (econ /= 0) then
+      ncu = k
+      nrv = k
+   end if
+   if (m >= n) then
+      ! Q: m x ncu from the column reflectors
+      allocate(q(m, ncu), source=0.0_dp)
+      q(:, 1:n) = a(:, 1:n)
+      do j = 1, n
+         q(1:j-1, j) = 0
+      end do
+      call dorg2r_(q, n, tauq)
+      ! P': n x n, the row reflectors shifted down one row (dorgbr 'P', k = n)
+      allocate(p(n, n), source=0.0_dp)
+      p(1, 1) = 1
+      do j = 2, n
+         do i = j - 1, 2, -1
+            p(i, j) = a(i - 1, j)
+         end do
+         p(1, j) = 0
+      end do
+      if (n > 1) call dorgl2_(p(2:n, 2:n), n - 1, taup)
+      call dbdsqr_(.false., d, e, p, q)
+      vt = p
+   else
+      ! Q: m x m, the column reflectors shifted right one column (dorgbr 'Q', k = n > m)
+      allocate(q(m, m), source=0.0_dp)
+      do j = m, 2, -1
+         q(1, j) = 0
+         do i = j + 1, m
+            q(i, j) = a(i, j - 1)
+         end do
+      end do
+      q(1, 1) = 1
+      if (m > 1) call dorg2r_(q(2:m, 2:m), m - 1, tauq)
+      ! P': nrv x n from the row reflectors
+      allocate(p(nrv, n), source=0.0_dp)
+      p(1:m, :) = a(1:m, :)
+      do i = 1, m
+         p(i, 1:i-1) = 0
+      end do
+      call dorgl2_(p, m, taup)
+      call dbdsqr_(.true., d, e, p(1:m, :), q)
+      vt = p
+   end if
+   u = q
+   allocate(s(merge(k, m, econ /= 0), merge(k, n, econ /= 0)), source=0.0_dp)
+   do i = 1, k
+      s(i, i) = d(i)
+   end do
+   v = transpose(vt)
+   ok = .true.
+end function gesvd_path10
+
+subroutine svd2_lapack(a, u, s, v)
+   ! [U, S, V] = svd(A) of a 2 x 2 matrix as LAPACK's dgesvd: Householder
+   ! bidiagonalization (dgebd2, dorgbr), then dbdsqr's 2 x 2 step (dlasv2), signs
+   ! made positive and the singular values sorted
+   real(dp), intent(in) :: a(2, 2)
+   real(dp), allocatable, intent(out) :: u(:,:), s(:,:), v(:,:)
+   real(dp) :: b(2, 2), x(1), alpha, tau, w, d1, d2, e1, vt(2, 2), uu(2, 2), &
+               sigmn, sigmx, sinr, cosr, sinl, cosl, t1(2), t2(2)
+   b = a
+   ! H(1) = I - tau v v', v = [1; x], annihilating b(2,1)
+   alpha = b(1, 1)
+   x(1) = b(2, 1)
+   call dlarfg_(2, alpha, x, tau)
+   d1 = alpha
+   ! apply H(1) from the left to column 2
+   w = b(1, 2) + x(1) * b(2, 2)
+   b(1, 2) = b(1, 2) - tau * w
+   b(2, 2) = b(2, 2) - tau * w * x(1)
+   e1 = b(1, 2)
+   d2 = b(2, 2)
+   ! Q = H(1), P' = I
+   uu(1, 1) = 1.0_dp - tau
+   uu(2, 1) = -tau * x(1)
+   uu(1, 2) = -tau * x(1)
+   uu(2, 2) = 1.0_dp - tau * x(1) * x(1)
+   vt = 0
+   vt(1, 1) = 1; vt(2, 2) = 1
+   if (e1 /= 0.0_dp) then
+      call dlasv2_(d1, e1, d2, sigmn, sigmx, sinr, cosr, sinl, cosl)
+      d1 = sigmx
+      d2 = sigmn
+      t1 = vt(1, :); t2 = vt(2, :)
+      vt(1, :) = cosr * t1 + sinr * t2
+      vt(2, :) = cosr * t2 - sinr * t1
+      t1 = uu(:, 1); t2 = uu(:, 2)
+      uu(:, 1) = cosl * t1 + sinl * t2
+      uu(:, 2) = cosl * t2 - sinl * t1
+   end if
+   if (d1 < 0.0_dp) then
+      d1 = -d1
+      vt(1, :) = -vt(1, :)
+   end if
+   if (d2 < 0.0_dp) then
+      d2 = -d2
+      vt(2, :) = -vt(2, :)
+   end if
+   if (d1 < d2) then
+      w = d1; d1 = d2; d2 = w
+      t1 = vt(1, :); vt(1, :) = vt(2, :); vt(2, :) = t1
+      t1 = uu(:, 1); uu(:, 1) = uu(:, 2); uu(:, 2) = t1
+   end if
+   u = uu
+   allocate(s(2, 2), source=0.0_dp)
+   s(1, 1) = d1
+   s(2, 2) = d2
+   v = transpose(vt)
+end subroutine svd2_lapack
+
 subroutine svd_sub(a, econ, u, s, v)
    ! [U, S, V] = svd(A) (econ /= 0: svd(A, 0)) by one-sided Jacobi rotations
    real(dp), intent(in) :: a(:,:)
@@ -10528,6 +11464,11 @@ subroutine svd_sub(a, econ, u, s, v)
    integer :: m, n, i, j, k, sweep, r
    real(dp) :: alpha, beta, gamma, zeta, t, c, sn, off
    logical :: trans
+   if (size(a, 1) == 2 .and. size(a, 2) == 2) then
+      call svd2_lapack(a, u, s, v)
+      return
+   end if
+   if (gesvd_path10(a, econ, u, s, v)) return
    trans = size(a, 1) < size(a, 2)
    if (trans) then
       w = transpose(a)

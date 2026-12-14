@@ -597,6 +597,10 @@ def aggregate_builtin(self, name: str, args: list, node):
     if name == "cell":
         from .builtins import _dims_from_args
         rank, orient, dims = _dims_from_args(self, args)
+        if rank == 2 and len(args) == 1 and dims:
+            # cell(n), used through one subscript: its n*n elements in a row
+            n = dims[0]
+            return Ex(f"cells(({n}) * ({n}))", T("cell", 1, "row", None, UNKNOWN))
         if rank == 2:
             raise _err("2-D cell arrays are not supported; use cell(1, n)")
         n = dims[0] if dims else "1"
