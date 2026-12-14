@@ -604,6 +604,30 @@ def aggregate_builtin(self, name: str, args: list, node):
             if not _is_str(args[1]):
                 raise _err("getfield needs a literal field name")
             return self.expr(A.Field(base=args[0], name=args[1].value))
+        if name == "rmfield" and len(args) == 2 and x.t.rank == 0:
+            # a struct of a new type with the other fields
+            if _is_str(args[1]):
+                drop = [args[1].value]
+            elif isinstance(args[1], A.Cell) and all(_is_str(v) for r in args[1].rows for v in r):
+                drop = [v.value for r in args[1].rows for v in r]
+            else:
+                raise _err("rmfield needs literal field names")
+            missing = [f for f in drop if f not in fields]
+            if missing:
+                return Ex(f'error_value("rmfield: structure does not contain remove field {missing[0]}")',
+                          x.t)
+            keep = [f for f in fields if f not in drop]
+            sid = self.new_struct(("rmfield", id(node)), "struct")
+            for f in keep:
+                self.set_field(sid, f, self.field_type(x.t, f))
+            sid = self.sfind(sid)
+            st = T("struct", 0, "", sid)
+            if self.mode != "emit":
+                return Ex("?", st)
+            b = self.designator(x)
+            parts = [f"{self.comp_name(sid, f)}={b.code}%{self.comp_name(x.t.target, f)}"
+                     for f in keep]
+            return Ex(f"{self.type_name(sid)}({', '.join(parts)})", st)
         raise _err(f"{name} is not supported")
     if name == "cell":
         from .builtins import _dims_from_args
