@@ -406,3 +406,18 @@ def test_long_lines_are_wrapped():
     code = tr(src)
     assert all(len(ln) <= 132 for ln in code.splitlines())
     assert "&" in code
+
+
+def test_rmpath_of_own_directory(tmp_path):
+    # after rmpath of the program's own directory, Octave no longer finds the
+    # functions of that directory that have not run yet
+    from o2f import translate_file
+    d = tmp_path / "lib"
+    d.mkdir()
+    (d / "first_fn.m").write_text("function first_fn()\n  disp(1)\nend\n")
+    (d / "second_fn.m").write_text("function second_fn()\n  disp(2)\nend\n")
+    (d / "main_test.m").write_text("function main_test()\n  first_fn();\n"
+                                   "  rmpath('../lib');\n  first_fn();\n  second_fn();\nend\n")
+    code, _ = translate_file(d / "main_test.m")
+    assert "call cwd_path(0)" in code
+    assert 'call cwd_enter(' in code and '"second_fn")' in code

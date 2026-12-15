@@ -51,6 +51,8 @@ type :: ofile_t
    character(len=:), allocatable :: name, buf
 end type ofile_t
 integer, parameter :: max_files = 64
+! rmpath of the program's own directory: functions there not called yet are not found
+logical, save :: cwd_on = .true.
 type(ofile_t), save :: files(max_files)
 ! indentation of displayed output (fields of structs, elements of cells)
 integer, save :: ind = 0
@@ -178,7 +180,7 @@ public :: inpolygon_v, inpolygon_sub, vectorize_str, set_char_row
 public :: sum_columns, prod_columns, undefined_function, first_of, eps_of, strncmp_s, strncmpi_s, strtok_sub, sphere_sub, sort_columns
 public :: lu_sub, qr_sub, chol_sub, unique_sub, find_rc, sparse_build, spdiags_build, sparse_build_z
 public :: sind, cosd, tand, asind, acosd, atand, sec, csc, cot, sech, csch, coth, asec, acsc, acot, asech, acsch, acoth, cbrt
-public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek, weekday_name, fscanf, sscanf
+public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek, weekday_name, cwd_path, cwd_enter, fscanf, sscanf
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -9243,6 +9245,21 @@ subroutine frewind(fid)
    integer, intent(in) :: fid
    if (valid_fid(fid)) files(fid - 2)%pos = 1
 end subroutine frewind
+
+subroutine cwd_path(on)
+   ! addpath (1) or rmpath (0) of the program's own directory
+   integer, intent(in) :: on
+   cwd_on = on /= 0
+end subroutine cwd_path
+
+subroutine cwd_enter(k, name)
+   ! a function of the program's directory starts: Octave does not find it while
+   ! the directory is off the path (after rmpath of it)
+   integer, intent(in) :: k
+   character(len=*), intent(in) :: name
+   if (k < 0) return
+   if (.not. cwd_on) call error_stop("'" // name // "' undefined")
+end subroutine cwd_enter
 
 function weekday_name(k, long) result(s)
    ! the name of day k (1 = Sunday) as weekday gives it

@@ -566,6 +566,61 @@ def _eigs_rewrite(prog: A.Program) -> None:
         visit(f.body)
 
 
+def _cwd_rmpath_rewrite(prog: A.Program, main: Path) -> None:
+    """rmpath of the program's own directory (rmpath('../here')): Octave then no
+    longer finds the functions of that directory ("undefined") until an addpath
+    of it.  The runtime keeps the state of the path."""
+    main = main.resolve()
+
+    def own(args):
+        for a in args:
+            if isinstance(a, A.Str) and not a.value.startswith("-"):
+                d = (main / a.value).resolve() if not os.path.isabs(a.value) else Path(a.value)
+                if d == main:
+                    return True
+        return False
+    bodies = [prog.body] + [f.body for f in prog.functions.values()]
+    found = False
+    for node in walk_nodes(bodies):
+        if isinstance(node, A.Index) and isinstance(node.base, A.Id) \
+                and node.base.name == "rmpath" and own(node.args):
+            found = True
+    if not found:
+        return
+
+    def visit(stmts):
+        out = []
+        for st in stmts:
+            for v in vars(st).values():
+                if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
+                    v[:] = visit(v)
+                elif isinstance(v, list):
+                    for x in v:
+                        if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
+                            x[1][:] = visit(x[1])
+            out.append(st)
+            if isinstance(st, A.ExprStmt) and isinstance(st.expr, A.Index) \
+                    and isinstance(st.expr.base, A.Id) and st.expr.base.name in ("addpath", "rmpath") \
+                    and own(st.expr.args):
+                on = "1" if st.expr.base.name == "addpath" else "0"
+                out.append(A.ExprStmt(A.Index(A.Id("o2f_cwd_path", st.line), [A.Num(on, st.line)],
+                                              st.line), printed=False, line=st.line))
+        return out
+    prog.body[:] = visit(prog.body)
+    k = 0
+    for name, f in prog.functions.items():
+        f.body[:] = visit(f.body)
+        d = getattr(f, "o2f_dir", None)
+        if d is None or d != main or name == getattr(prog, "entry_function", None):
+            continue
+        src = getattr(f, "src_lines", None)
+        if not (main / f"{name}.m").is_file():
+            continue          # a subfunction (private to its file)
+        k += 1
+        f.body.insert(0, A.ExprStmt(A.Index(A.Id("o2f_cwd_enter", 0), [A.Num(str(k), 0), A.Str(name)], 0),
+                                    printed=False, line=0))
+
+
 def _polyfit_rewrite(prog: A.Program) -> None:
     """[p, S] = polyfit(x, y, n) and [p, S, mu] = polyfit(...): a function following
     Octave's polyfit.m (pivoted QR; S with yf, X, R, C, df and normr)."""
@@ -660,6 +715,7 @@ def translate_source(src: str, name: str = "main", search_dirs=None) -> tuple[st
         if search_dirs:
             load_function_files(prog, [Path(d) for d in search_dirs])
     if search_dirs:
+        _cwd_rmpath_rewrite(prog, Path(search_dirs[0]))
         _formula_dispatch(prog, [Path(d) for d in search_dirs])
     if not prog.body:
         raise TranslateError("no script statements: the functions are specialized from their "
