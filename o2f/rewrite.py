@@ -718,6 +718,9 @@ def split_program(prog) -> None:
                              protected=(glob - free_globals) | {"varargin"})
         split_branch_reorientations(f.body, set(f.outputs) | glob | {"varargin"})
         split_loop_reorientations(f.body, set(f.params) | set(f.outputs) | glob | {"varargin"})
+        split_block_temporaries(f.body, set(f.params) | set(f.outputs) | glob | {"varargin"})
+    split_block_temporaries(prog.body, {n for st in _walk(prog.body) if isinstance(st, A.Global)
+                                        for n in st.names})
     prog.aliases = dict(ALIASES)
 
 
@@ -797,8 +800,25 @@ def _fresh_name(name: str, used: set) -> str:
     return f"{base}_{k}"
 
 
+def _walk_scoped(node, name):
+    """_walk, without entering anonymous functions that have a parameter ``name``
+    (inside them the name is that parameter)."""
+    if isinstance(node, (list, tuple)):
+        for x in node:
+            yield from _walk_scoped(x, name)
+        return
+    if not isinstance(node, A.Node):
+        return
+    if isinstance(node, A.AnonFunc) and name in node.params:
+        return
+    yield node
+    for v in vars(node).values():
+        if isinstance(v, (A.Node, list, tuple)):
+            yield from _walk_scoped(v, name)
+
+
 def _rename(node, old, new):
-    for n in _walk(node):
+    for n in _walk_scoped(node, old):
         if isinstance(n, A.Id) and n.name == old:
             n.name = new
         elif isinstance(n, A.For) and n.var == old:
@@ -948,6 +968,66 @@ def split_reorientations(body: list, params=None, outputs=(), protected=()) -> N
                 return a
             _insert_before_returns(earlier, copy)
             body[:k] = earlier
+
+
+def _nested_blocks(body: list):
+    """The statement lists nested in body (loop and branch bodies), not body itself."""
+    for n in _walk(body):
+        if not isinstance(n, A.Node) or isinstance(n, A.Function):
+            continue
+        for v in vars(n).values():
+            if not isinstance(v, list) or not v:
+                continue
+            if all(isinstance(x, A.Node) for x in v) and any(
+                    isinstance(x, (A.Assign, A.ExprStmt, A.If, A.For, A.While)) for x in v):
+                yield v
+            else:
+                for x in v:
+                    if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
+                        yield x[1]
+
+
+def _whole_assign_of(st, name: str) -> bool:
+    return isinstance(st, A.Assign) and st.op == "=" and len(st.targets) == 1 \
+        and isinstance(st.targets[0], A.Id) and st.targets[0].name == name
+
+
+def split_block_temporaries(body: list, protected=()) -> None:
+    """In a loop or branch body, x = e1; ...; x = e2 (both replacing x whole, e1 not
+    reading x, no break, continue or return between): the x of the first stretch
+    cannot be seen after it, so it gets its own name (a temporary reused for values
+    of different classes or shapes, as in swaps of matrix rows and of indices)."""
+    used = {n.name for n in _walk(body) if isinstance(n, A.Id)}
+    for lb in list(_nested_blocks(body)):
+        k = 0
+        while k < len(lb):
+            st = lb[k]
+            if not (isinstance(st, A.Assign) and st.op == "=" and len(st.targets) == 1
+                    and isinstance(st.targets[0], A.Id)):
+                k += 1
+                continue
+            name = st.targets[0].name
+            if name in protected or any(isinstance(n, A.Id) and n.name == name
+                                        for n in _walk(st.expr)):
+                k += 1
+                continue
+            j = next((i for i in range(k + 1, len(lb)) if _whole_assign_of(lb[i], name)), None)
+            if j is None:
+                k += 1
+                continue
+            seg = lb[k:j]
+            if any(isinstance(n, (A.Break, A.Continue, A.Return, A.Global)) for n in _walk(seg)) \
+                    or any(isinstance(n, A.Index) and isinstance(n.base, A.Id)
+                           and n.base.name in ("eval", "evalin", "assignin", "exist", "clear", "save")
+                           for n in _walk(seg)):
+                k += 1
+                continue
+            new = _fresh_name(name, used)
+            used.add(new)
+            ALIASES[new] = name
+            _rename(seg, name, new)
+            _rename(lb[j].expr, name, new)
+            k = j
 
 
 def split_loop_reorientations(body: list, protected=()) -> None:

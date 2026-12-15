@@ -161,7 +161,7 @@ public :: tic, toc, toc_print, cputime, datenum_now, datevec, datestr, clock_vec
 public :: put_line, struct_begin, struct_end, struct_disp_begin, struct_disp_end
 public :: struct_array_show, to_cell, cells, strjoin, strsplit, cat_str, cat_num, num2cell
 public :: cell_show_elem, cell_list, cell_append, cell_cat, cell_isempty
-public :: roots, fft, ifft, magic, floor_r, ceil_r, scalar_product, char_codes, codes_to_char, set_chars, fsolve, scalar_of, randperm, order_int, max_z, min_z, ode_solve
+public :: roots, fft, ifft, magic, floor_r, ceil_r, scalar_product, scalar_product_z, maxmin_zi, char_codes, codes_to_char, set_chars, fsolve, scalar_of, randperm, order_int, max_z, min_z, ode_solve
 public :: sscanf_sub, hist_sub, sortrows_sub, fileparts_sub, vander
 public :: formula_s, formula_v, formula_set_hook, formula_set_hook2
 public :: svd_sub, histc_sub, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, fscanf_sub
@@ -9885,6 +9885,24 @@ real(dp) function scalar_product(a, b)
    scalar_product = a(1) * b(1)
 end function scalar_product
 
+complex(dp) function scalar_product_z(a, b)
+   ! scalar_product of complex vectors (without conjugation)
+   complex(dp), intent(in) :: a(:), b(:)
+   if (size(a) == size(b)) then
+      scalar_product_z = sum(a * b)
+      return
+   end if
+   if (min(size(a), size(b)) == 0 .and. max(size(a), size(b)) <= 1) then
+      scalar_product_z = (0.0_dp, 0.0_dp)
+      return
+   end if
+   if (size(a) /= 1 .or. size(b) /= 1) then
+      write(error_unit, '(a)') "error: operator *: nonconformant arguments"
+      error stop 1
+   end if
+   scalar_product_z = a(1) * b(1)
+end function scalar_product_z
+
 pure function char_codes(s) result(r)
    ! the character codes of a string, as Octave's double(s)
    character(len=*), intent(in) :: s
@@ -10551,6 +10569,17 @@ complex(dp) function min_z(x)
    p = sort_perm_z(x, .false.)
    min_z = x(p(1))
 end function min_z
+
+integer function maxmin_zi(x, big)
+   ! the index that max_z (big) or min_z gives
+   complex(dp), intent(in) :: x(:)
+   logical, intent(in) :: big
+   integer :: p(size(x))
+   maxmin_zi = 1
+   if (size(x) == 0) return
+   p = sort_perm_z(x, big)
+   maxmin_zi = p(1)
+end function maxmin_zi
 
 subroutine ode_options(v)
    ! the options of odeset: RelTol, AbsTol, MaxStep, InitialStep (NaN: the default)

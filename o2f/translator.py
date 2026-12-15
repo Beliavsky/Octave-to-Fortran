@@ -2982,8 +2982,10 @@ class Translator:
                 # legal in Octave only when the vectors have one element each
                 return Ex(f"scalar_product({self.to_real(l).code}, {self.to_real(r).code})",
                           REAL)
-            raise TranslateError("matrix product of two complex vectors with the same "
-                                 "orientation")
+            if base == "complex":
+                return Ex(f"scalar_product_z({self.to_complex(l).code}, {self.to_complex(r).code})",
+                          T("complex"))
+            raise TranslateError("matrix product of two vectors with the same orientation")
         raise TranslateError("unsupported operands for '*'")
 
     def compare(self, op: str, l: Ex, r: Ex) -> Ex:
