@@ -488,6 +488,21 @@ def find_grow_vars(stmts: list, scope: Scope):
 
 def real_literal(text: str) -> str:
     t = text.lower().replace("d", "e")
+    try:
+        v = float(t)
+    except ValueError:
+        v = None
+    if v is not None and "e" in t:
+        import math
+        import struct
+        if math.isinf(v):
+            return "inf"                  # beyond the range of doubles, as Octave reads it
+        if v == 0.0 and any(c in "123456789" for c in t.split("e")[0]):
+            return "0.0_dp"               # below the smallest subnormal
+        if 0.0 < v < 2.2250738585072014e-308:
+            # a subnormal: gfortran's reading of such a constant is not exact
+            bits = struct.unpack("<q", struct.pack("<d", v))[0]
+            return f"transfer({bits}_int64, 1.0_dp)"
     if t.startswith("."):
         t = "0" + t
     if "e" in t:
