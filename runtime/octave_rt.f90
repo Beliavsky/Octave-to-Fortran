@@ -178,7 +178,7 @@ public :: inpolygon_v, inpolygon_sub, vectorize_str, set_char_row
 public :: sum_columns, prod_columns, undefined_function, first_of, eps_of, strncmp_s, strncmpi_s, strtok_sub, sphere_sub, sort_columns
 public :: lu_sub, qr_sub, chol_sub, unique_sub, find_rc, sparse_build, spdiags_build, sparse_build_z
 public :: sind, cosd, tand, asind, acosd, atand, sec, csc, cot, sech, csch, coth, asec, acsc, acot, asech, acsch, acoth, cbrt
-public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, fscanf, sscanf
+public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek, fscanf, sscanf
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -9243,6 +9243,42 @@ subroutine frewind(fid)
    integer, intent(in) :: fid
    if (valid_fid(fid)) files(fid - 2)%pos = 1
 end subroutine frewind
+
+real(dp) function ftell(fid)
+   ! the position (bytes from the start) of an open file, -1 for an invalid id
+   integer, intent(in) :: fid
+   integer :: p
+   ftell = -1.0_dp
+   if (.not. valid_fid(fid)) return
+   if (files(fid - 2)%reading) then
+      ftell = real(files(fid - 2)%pos - 1, dp)
+   else
+      inquire(unit=files(fid - 2)%unit, pos=p)
+      ftell = real(p - 1, dp)
+   end if
+end function ftell
+
+real(dp) function fseek(fid, offset, origin)
+   ! fseek of a file opened for reading: origin -1 (bof), 0 (cof) or 1 (eof);
+   ! 0 on success, -1 (the position unchanged) outside the file
+   integer, intent(in) :: fid, offset, origin
+   integer :: p, n
+   fseek = -1.0_dp
+   if (.not. valid_fid(fid)) return
+   if (.not. files(fid - 2)%reading) return
+   n = len(files(fid - 2)%buf)
+   select case (origin)
+   case (-1)
+      p = offset
+   case (0)
+      p = files(fid - 2)%pos - 1 + offset
+   case default
+      p = n + offset
+   end select
+   if (p < 0 .or. p > n) return
+   files(fid - 2)%pos = p + 1
+   fseek = 0.0_dp
+end function fseek
 
 logical function is_space(c)
    character, intent(in) :: c

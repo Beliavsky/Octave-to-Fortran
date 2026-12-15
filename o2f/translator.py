@@ -539,6 +539,9 @@ def paren(ex: Ex, min_prec: int, right: bool = False) -> str:
     return ex.code
 
 
+# calls with a value that also move a file's position (kept as statements)
+FILE_POSITION_CALLS = {"fseek", "fgetl", "fgets", "fscanf", "fread", "fskipl"}
+
 NOOP_FUNCS = {"tetramesh", "polarplot", "plotmatrix", "xline", "yline", "hggroup", "quiverc", "stackedplot", "lightangle", "campos", "camtarget", "camup", "camzoom", "camva", "rotate", "bar3h", "scatterbar", 
     "figure", "plot", "hold", "xlabel", "ylabel", "zlabel", "title", "legend", "grid", "axis",
     "subplot", "close", "clf", "drawnow", "print", "semilogx", "semilogy", "loglog", "bar",
@@ -1085,7 +1088,10 @@ class Translator:
             return
         if ex.t.base == "func":
             return
-        if not self.ans_is_read() and not self.has_user_call(e):
+        moves = any(isinstance(n, A.Index) and isinstance(n.base, A.Id)
+                    and n.base.name in FILE_POSITION_CALLS and self.lookup_var(n.base.name)[0] is None
+                    for n in walk_nodes(e))
+        if not self.ans_is_read() and not self.has_user_call(e) and not moves:
             # the value is only displayed: no need for an 'ans' variable
             if st.printed:
                 self.flush_pre()
