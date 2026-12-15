@@ -3408,8 +3408,8 @@ subroutine jacobi_eig(a_in, w, v)
    real(dp), allocatable :: col(:)
    n = size(a_in, 1)
    if (n /= size(a_in, 2)) call error_stop("eig: argument must be a square matrix")
-   if (maxval(abs(a_in - transpose(a_in)), mask=.true.) > &
-       1.0e-10_dp * max(1.0_dp, maxval(abs(a_in)))) then
+   if (any(a_in /= transpose(a_in))) then
+      ! not exactly symmetric: Octave's eig then uses the general solver (dgeev)
       call eig_general_vec(a_in, w, v)
       return
    end if
