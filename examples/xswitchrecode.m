@@ -1,5 +1,5 @@
 % switch x with every case (and otherwise) replacing x, a string option made a number: the x before the switch has its own name and type
-function swrec4()
+function xswitchrecode()
   show(3, 'ascii'); show(4, 'Binary'); show(5, 'BIG');
 end
 function show(n, fmt)
