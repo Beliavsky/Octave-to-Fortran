@@ -21,6 +21,13 @@ and infers types before generating code.
 Requirements: Python 3.10 or later, and `gfortran` (or another Fortran 2008 compiler)
 to build the output.  Python needs no extra packages (`pytest` is used for the tests).
 
+For output identical to Octave's, the compiled program should use the same math library
+as Octave: functions such as `sin` and `exp` differ in the last bit between libraries
+(`sin(pi)` is 1.2246063538223773e-16 in Octave 6.2 on Windows but 1.2246467991473532e-16
+with a correctly rounded `sin`).  On Windows the `gfortran` that ships with Octave
+(`Octave-6.2.0\mingw64\bin`, first on the `PATH`) gives exactly that; the comparisons in
+`tests/` and `tools/burkardt_corpus.py` are made with it.
+
 Install it as the command `o2f` (from a checkout, or from GitHub):
 
 ```bat
