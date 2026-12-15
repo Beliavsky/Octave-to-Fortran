@@ -14204,6 +14204,22 @@ function gemv_n(a, x) result(y)
       if (mod(r, 2) == 1) yb = yb + a(i, j) * x(j)
       y(i) = yb
    end do
+   if (m == 2 .or. m == 3) then
+      ! a matrix of two or three rows (its leading dimension): OpenBLAS adds the
+      ! columns in pairs, four columns at a time
+      do i = 1, m
+         t = 0.0_dp
+         do j = 1, 4 * nb, 4
+            t = t + (a(i, j) * x(j) + a(i, j + 1) * x(j + 1))
+            t = t + (a(i, j + 2) * x(j + 2) + a(i, j + 3) * x(j + 3))
+         end do
+         do j = 4 * nb + 1, n
+            t = t + a(i, j) * x(j)
+         end do
+         y(i) = t
+      end do
+      return
+   end if
    do i = m1 + 1, m
       t = 0.0_dp
       do j = 1, n
