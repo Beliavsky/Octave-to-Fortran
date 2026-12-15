@@ -719,6 +719,7 @@ def split_program(prog) -> None:
         split_branch_reorientations(f.body, set(f.outputs) | glob | {"varargin"})
         split_loop_reorientations(f.body, set(f.params) | set(f.outputs) | glob | {"varargin"})
         split_block_temporaries(f.body, set(f.params) | set(f.outputs) | glob | {"varargin"})
+        split_switch_recodes(f.body, f.params, set(f.outputs) | glob | {"varargin", "nargin"})
     split_block_temporaries(prog.body, {n for st in _walk(prog.body) if isinstance(st, A.Global)
                                         for n in st.names})
     prog.aliases = dict(ALIASES)
@@ -990,6 +991,59 @@ def _nested_blocks(body: list):
 def _whole_assign_of(st, name: str) -> bool:
     return isinstance(st, A.Assign) and st.op == "=" and len(st.targets) == 1 \
         and isinstance(st.targets[0], A.Id) and st.targets[0].name == name
+
+
+def split_switch_recodes(body: list, params: list, protected=()) -> None:
+    """switch x, case 'a', x = 0; case 'b', x = 1; ... end: each case replaces x (a
+    string option made a number), and so does an otherwise (or it stops with an
+    error): the x before the switch gets its own name. (Without an otherwise an
+    unmatched x keeps its string, so the switch is left alone.)"""
+    used = {n.name for n in _walk(body) if isinstance(n, A.Id)} | set(params)
+    for k, st in enumerate(body):
+        if not isinstance(st, A.Switch) or not st.otherwise:
+            continue
+        head = st.expr
+        if isinstance(head, A.Index) and isinstance(head.base, A.Id) \
+                and head.base.name in ("lower", "upper", "tolower", "toupper") and len(head.args) == 1:
+            head = head.args[0]
+        if not isinstance(head, A.Id):
+            continue
+        name = head.name
+        if name in protected:
+            continue
+        branches = [b for _, b in st.cases] + ([st.otherwise] if st.otherwise else [])
+
+        def stops(b):
+            return bool(b) and isinstance(b[-1], A.ExprStmt) and isinstance(b[-1].expr, A.Index) \
+                and isinstance(b[-1].expr.base, A.Id) and b[-1].expr.base.name == "error" \
+                and not any(isinstance(n, (A.Assign, A.Return, A.Break, A.Continue))
+                            for n in _walk(b))
+
+        def recodes(b):
+            if stops(b):
+                return True      # it may read the old x, for its message
+            for s2 in b:
+                if _whole_assign_of(s2, name):
+                    return not any(isinstance(n, A.Id) and n.name == name for n in _walk(s2.expr))
+                if any(isinstance(n, A.Id) and n.name == name for n in _walk(s2)):
+                    return False
+                if isinstance(s2, (A.Return, A.Break, A.Continue)):
+                    return False
+            return False
+        if not st.cases or not all(recodes(b) for b in branches):
+            continue
+        if not any(_whole_assign_of(s2, name) for b in branches for s2 in b):
+            continue
+        new = _fresh_name(name, used)
+        used.add(new)
+        ALIASES[new] = name
+        _rename(body[:k], name, new)
+        _rename(st.expr, name, new)
+        for b in branches:
+            if stops(b):
+                _rename(b, name, new)
+        if name in params:
+            params[params.index(name)] = new
 
 
 def split_block_temporaries(body: list, protected=()) -> None:
