@@ -49,10 +49,12 @@ def _called_names(prog: A.Program) -> set[str]:
     return names
 
 
-def _addpath_dirs(prog: A.Program, base: Path) -> list[Path]:
-    """Existing directories named by addpath with literal arguments."""
+def _addpath_dirs(prog: A.Program, base: Path, nodes=None) -> list[Path]:
+    """Existing directories named by addpath with literal arguments (in ``nodes``,
+    by default the whole program)."""
     words: list[str] = []
-    nodes = [prog.body] + [f.body for f in prog.functions.values()]
+    if nodes is None:
+        nodes = [prog.body] + [f.body for f in prog.functions.values()]
     for node in walk_nodes(nodes):
         if isinstance(node, A.Index) and isinstance(node.base, A.Id) \
                 and node.base.name == "addpath":
@@ -265,6 +267,42 @@ def _feval_name_rewrite(prog: A.Program, search_dirs: list) -> None:
         f.body[:] = rewrite(f.body, f)
 
 
+def _qualify_path_calls(prog: A.Program, search_dirs: list) -> None:
+    """A name defined by files in more than one added directory: which file Octave
+    calls depends on the path at the time of the call.  A function that adds one
+    directory (addpath) calls the file of that directory, and a function loaded
+    from a directory calls its neighbours there: such calls get a name of their own
+    (prog.o2f_qualified maps it to the file)."""
+    if not search_dirs:
+        return
+    main = search_dirs[0].resolve()
+    quals = getattr(prog, "o2f_qualified", None)
+    if quals is None:
+        quals = prog.o2f_qualified = {}
+    others = [d.resolve() for d in search_dirs[1:]]
+    for f in list(prog.functions.values()):
+        adds = {d.resolve() for d in _addpath_dirs(prog, search_dirs[0], [f.body])}
+        home = next(iter(adds)) if len(adds) == 1 else getattr(f, "o2f_dir", None)
+        if home is None or home == main:
+            continue
+        local = set(f.params) | set(f.outputs) | {
+            t.name for n in walk_nodes(f.body) if isinstance(n, A.Assign)
+            for t in n.targets if isinstance(t, A.Id)}
+        for nd in walk_nodes(f.body):
+            if not isinstance(nd, (A.Id, A.FuncHandle)) or nd.name in local \
+                    or nd.name in quals:
+                continue
+            name = nd.name
+            if (main / f"{name}.m").is_file() or not (home / f"{name}.m").is_file():
+                continue           # the current directory comes first; or not in home
+            if not any((d / f"{name}.m").is_file() for d in others if d != home):
+                continue
+            tag = re.sub(r"\W", "_", home.name)
+            q = f"{name}_o2f_{tag}"[:45]
+            quals[q] = home / f"{name}.m"
+            nd.name = q
+
+
 def load_function_files(prog: A.Program, search_dirs: list[Path]) -> list[Path]:
     """Add functions defined in NAME.m files of ``search_dirs`` that the
     program refers to (transitively).  Returns the files loaded."""
@@ -279,13 +317,16 @@ def load_function_files(prog: A.Program, search_dirs: list[Path]) -> list[Path]:
                 if d not in search_dirs and d.resolve() not in {x.resolve() for x in search_dirs}:
                     search_dirs.append(d)
         _feval_name_rewrite(prog, search_dirs)
+        _qualify_path_calls(prog, search_dirs)
+        quals = getattr(prog, "o2f_qualified", {})
         wanted = [n for n in sorted(_called_names(prog))
                   if n not in prog.functions and n not in seen]
         added = False
         for name in wanted:
             seen.add(name)
-            for d in search_dirs:
-                p = d / f"{name}.m"
+            cands = [quals[name]] if name in quals else [d / f"{name}.m" for d in search_dirs]
+            for p in cands:
+                d = p.parent
                 if p.is_file():
                     text = p.read_text(encoding="utf-8", errors="replace")
                     try:
@@ -299,6 +340,7 @@ def load_function_files(prog: A.Program, search_dirs: list[Path]) -> list[Path]:
                         break
                     for f_ in sub.functions.values():
                         f_.src_lines = text.splitlines()
+                        f_.o2f_dir = d.resolve()
                     if not sub.functions:
                         # a script (perhaps empty): its statements run where it is
                         # called, in the caller's workspace
@@ -313,8 +355,8 @@ def load_function_files(prog: A.Program, search_dirs: list[Path]) -> list[Path]:
                     first = next(iter(sub.functions.values()))
                     # another directory on the path with a file of this name: which one
                     # Octave calls depends on the path at the time of the call
-                    if any((d2 / f"{name}.m").is_file() for d2 in search_dirs
-                           if d2.resolve() != d.resolve()):
+                    if name not in quals and any((d2 / f"{name}.m").is_file() for d2 in search_dirs
+                                                 if d2.resolve() != d.resolve()):
                         ambiguous = getattr(prog, "ambiguous_names", set())
                         ambiguous.add(name)
                         prog.ambiguous_names = ambiguous
