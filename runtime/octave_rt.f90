@@ -163,24 +163,40 @@ public :: tic, toc, toc_print, cputime, datenum_now, datevec, datestr, clock_vec
 public :: put_line, struct_begin, struct_end, struct_disp_begin, struct_disp_end
 public :: struct_array_show, to_cell, cells, strjoin, strsplit, cat_str, cat_num, num2cell
 public :: cell_show_elem, cell_list, cell_append, cell_cat, cell_isempty
-public :: roots, fft, ifft, magic, floor_r, ceil_r, scalar_product, scalar_product_z, maxmin_zi, char_codes, codes_to_char, set_chars, fsolve, scalar_of, randperm, order_int, max_z, min_z, ode_solve
+public :: roots, fft, ifft, magic, floor_r, ceil_r, scalar_product, scalar_product_z, maxmin_zi
+public :: char_codes, codes_to_char, set_chars, fsolve, scalar_of, randperm, order_int, max_z, min_z
+public :: ode_solve
 public :: sscanf_sub, hist_sub, sortrows_sub, fileparts_sub, vander
 public :: formula_s, formula_v, formula_set_hook, formula_set_hook2
 public :: svd_sub, histc_sub, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, fscanf_sub
 public :: fscanf_sub_m
 public :: zeros3, ones3, get_linear3, run_command
 public :: unique_rows_sub, spline_eval, mat2str_bool
-public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu, besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k, poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c, poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m, mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, conv_v, filter_v, deconv_v, filter_core, interp1_extrap, interp1_value, factor_v, cumtrapz_v, pchip_v, cell_query, regexprep_s, regexp_pos, regexp_match, regexp_match1, regexp_split, dec2hex_s, base2dec_s, char_class_v, postpad_v, prepad_v, ostrsplit_c, textread_words, spconvert_m, qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
-public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m, accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, blas_dot, gemv_n, gemv_t, gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn, invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
+public :: error_text, ew_add, ew_sub, ew_mul, ew_div, num2str_mat, num2str_zn, besselj_nu
+public :: besseli_nu, besselk_nu, expint_e1, betainc_r, hess_sub, set_linear3, size3_oct, diff_k
+public :: poly_zr, gcd_ext_v, fit_length_z, fft_cols, pinv_m, char_vcat, set_charmat, roots_c
+public :: poly_zc, fill_like, fscan_word, eig_herm, norm2_z, eig_c, eig_zg, eigs_small, hsv2rgb_m
+public :: mrdiv_rows, interp2_pts, interp2_grid, null_m, orth_m, nchoosek_rows, conv_v, filter_v
+public :: deconv_v, filter_core, interp1_extrap, interp1_value, factor_v, cumtrapz_v, pchip_v
+public :: cell_query, regexprep_s, regexp_pos, regexp_match, regexp_match1, regexp_split, dec2hex_s
+public :: base2dec_s, char_class_v, postpad_v, prepad_v, ostrsplit_c, textread_words, spconvert_m
+public :: qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
+public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m
+public :: accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, blas_dot, gemv_n, gemv_t
+public :: gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn
+public :: invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows
+public :: log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
 ! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
 logical, public, save :: last_line_ok = .true.
 ! the function whose format sprintf is reading (for its error messages)
 character(len=8), save :: printf_name = "sprintf"
 public :: inpolygon_v, inpolygon_sub, vectorize_str, set_char_row
-public :: sum_columns, prod_columns, undefined_function, first_of, eps_of, strncmp_s, strncmpi_s, strtok_sub, sphere_sub, sort_columns
+public :: sum_columns, prod_columns, undefined_function, first_of, eps_of, strncmp_s, strncmpi_s
+public :: strtok_sub, sphere_sub, sort_columns
 public :: lu_sub, qr_sub, chol_sub, unique_sub, find_rc, sparse_build, spdiags_build, sparse_build_z
 public :: sind, cosd, tand, asind, acosd, atand, sec, csc, cot, sech, csch, coth, asec, acsc, acot, asech, acsch, acoth, cbrt
-public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek, weekday_name, cwd_path, cwd_enter, bc_op, fscanf, sscanf
+public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek
+public :: weekday_name, cwd_path, cwd_enter, bc_op, fscanf, sscanf
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 

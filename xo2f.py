@@ -32,9 +32,28 @@ def build_dir() -> Path:
     return d
 
 
+_FC_IDS: dict = {}
+
+
+def compiler_id(fc: str) -> str:
+    """A short tag for the compiler: its resolved path and version (module and object
+    files of one compiler cannot be used with another)."""
+    if fc not in _FC_IDS:
+        import hashlib
+        path = shutil.which(fc) or fc
+        try:
+            r = subprocess.run([fc, "--version"], capture_output=True, text=True, timeout=60)
+            ver = (r.stdout or r.stderr).splitlines()[0] if (r.stdout or r.stderr) else ""
+        except (OSError, subprocess.TimeoutExpired):
+            ver = ""
+        _FC_IDS[fc] = hashlib.sha1(f"{Path(path).resolve()}|{ver}".encode()).hexdigest()[:8]
+    return _FC_IDS[fc]
+
+
 def compile_runtime(fc: str, flags: list[str]) -> Path:
-    """Compile octave_rt.f90 once per compiler/flags; returns the object file."""
-    tag = "_".join([Path(fc).stem] + [f.strip("-").replace("=", "") for f in flags]) or "default"
+    """Compile octave_rt.f90 once per compiler (path and version) and flags; returns
+    the object file."""
+    tag = "_".join([Path(fc).stem, compiler_id(fc)] + [f.strip("-").replace("=", "") for f in flags])
     tag = "".join(ch if ch.isalnum() or ch in "_." else "_" for ch in tag)
     d = build_dir() / tag
     d.mkdir(parents=True, exist_ok=True)

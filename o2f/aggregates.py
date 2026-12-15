@@ -625,9 +625,13 @@ def aggregate_builtin(self, name: str, args: list, node):
             if self.mode != "emit":
                 return Ex("?", st)
             b = self.designator(x)
-            parts = [f"{self.comp_name(sid, f)}={b.code}%{self.comp_name(x.t.target, f)}"
-                     for f in keep]
-            return Ex(f"{self.type_name(sid)}({', '.join(parts)})", st)
+            # field by field into a temporary (a structure constructor with
+            # deferred-length character components loses them in older gfortran)
+            tmp = self.temp_for(st)
+            for f in keep:
+                self.pre.append(f"{tmp}%{self.comp_name(sid, f)} = "
+                                f"{b.code}%{self.comp_name(x.t.target, f)}")
+            return Ex(tmp, st)
         raise _err(f"{name} is not supported")
     if name == "cell":
         from .builtins import _dims_from_args
