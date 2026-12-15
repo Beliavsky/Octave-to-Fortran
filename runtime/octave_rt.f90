@@ -197,6 +197,7 @@ public :: lu_sub, qr_sub, chol_sub, unique_sub, find_rc, sparse_build, spdiags_b
 public :: sind, cosd, tand, asind, acosd, atand, sec, csc, cot, sech, csch, coth, asec, acsc, acot, asech, acsch, acoth, cbrt
 public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek
 public :: weekday_name, cwd_path, cwd_enter, bc_op, first_dim, first_dim_back, fscanf, sscanf
+public :: regexp_tokens1, regexp_group1
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -7338,6 +7339,14 @@ recursive integer function rx_parse_atom() result(node)
       if (rx_pos + 1 <= len(rx_pat)) then
          if (rx_pat(rx_pos:rx_pos+1) == '?:') then
             rx_pos = rx_pos + 2
+         else if (rx_pat(rx_pos:rx_pos+1) == '?<' .and. index(rx_pat(rx_pos:), '>') > 0 &
+                  .and. rx_pos + 2 <= len(rx_pat)) then
+            ! a named group (?<name>...): a capture (the names are the translator's)
+            if (rx_pat(rx_pos+2:rx_pos+2) /= '=' .and. rx_pat(rx_pos+2:rx_pos+2) /= '!') then
+               rx_pos = rx_pos + index(rx_pat(rx_pos:), '>')
+            end if
+            rx_ncap = rx_ncap + 1
+            cap = rx_ncap
          else
             rx_ncap = rx_ncap + 1
             cap = rx_ncap
@@ -7871,6 +7880,43 @@ function regexp_match(s, pat, icase) result(c)
       c(k) = to_cell_c(s(st(k):en(k)))
    end do
 end function regexp_match
+
+function regexp_tokens1(s, pat, icase) result(c)
+   ! regexp(s, pat, 'tokens', 'once'): the groups of the first match (the whole
+   ! match when the pattern has no groups; none when nothing matches)
+   character(len=*), intent(in) :: s, pat
+   logical, intent(in) :: icase
+   type(cell_t), allocatable :: c(:)
+   integer, allocatable :: st(:), en(:)
+   integer :: k, ncap
+   call rx_all(s, pat, icase, .true., st, en)
+   if (size(st) == 0) then
+      allocate(c(0))
+      return
+   end if
+   ncap = rx_ncap
+   allocate(c(0))
+   do k = 1, ncap
+      ! a group that took no part in the match gives no token (as Octave)
+      if (rx_cap(2 * k) > 0 .and. rx_cap(2 * k + 1) >= rx_cap(2 * k)) &
+         c = [c, to_cell_c(s(rx_cap(2 * k):rx_cap(2 * k + 1) - 1))]
+   end do
+end function regexp_tokens1
+
+function regexp_group1(s, pat, icase, k) result(t)
+   ! the text of group k in the first match ('' if it took no part or nothing
+   ! matches): a field of regexp(s, pat, 'names', 'once')
+   character(len=*), intent(in) :: s, pat
+   logical, intent(in) :: icase
+   integer, intent(in) :: k
+   character(len=:), allocatable :: t
+   integer, allocatable :: st(:), en(:)
+   call rx_all(s, pat, icase, .true., st, en)
+   t = ""
+   if (size(st) == 0 .or. k > rx_ncap) return
+   if (rx_cap(2 * k) > 0 .and. rx_cap(2 * k + 1) >= rx_cap(2 * k)) &
+      t = s(rx_cap(2 * k):rx_cap(2 * k + 1) - 1)
+end function regexp_group1
 
 function regexp_match1(s, pat, icase) result(t)
    ! regexp(s, pat, 'match', 'once'): the first match ('' if none)
