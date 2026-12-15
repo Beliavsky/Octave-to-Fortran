@@ -468,6 +468,62 @@ end
 """
 
 
+_EIGS_SRC = """function [V, D] = o2f_eigs2(A, k, sigma)
+  [V0, D0] = eig (A);
+  d = diag (D0);
+  if (ischar (sigma))
+    switch (lower (sigma))
+      case 'lm'
+        [~, idx] = sort (abs (d), 'descend');
+      case 'sm'
+        [~, idx] = sort (abs (d), 'ascend');
+      case {'la', 'lr'}
+        [~, idx] = sort (real (d), 'descend');
+      case {'sa', 'sr'}
+        [~, idx] = sort (real (d), 'ascend');
+      case 'li'
+        [~, idx] = sort (imag (d), 'descend');
+      case 'si'
+        [~, idx] = sort (imag (d), 'ascend');
+      otherwise
+        error ('eigs: unrecognized value for SIGMA: %s', sigma);
+    end
+  else
+    [~, idx] = sort (abs (d - sigma));
+  end
+  k = min (k, numel (d));
+  V = V0(:, idx(1:k));
+  D = diag (d(idx(1:k)));
+end
+"""
+
+
+def _eigs_rewrite(prog: A.Program) -> None:
+    """[V, D] = eigs(A [, k [, sigma]]): as Octave's eigs.m does for small problems,
+    eig followed by the selection of k eigenpairs by sigma (ARPACK, which Octave
+    uses for larger ones, is not available)."""
+    made = False
+
+    def visit(node):
+        nonlocal made
+        for n in walk_nodes(node):
+            if isinstance(n, A.Assign) and len(n.targets) == 2 \
+                    and isinstance(n.expr, A.Index) and isinstance(n.expr.base, A.Id) \
+                    and n.expr.base.name == "eigs" and 1 <= len(n.expr.args) <= 3:
+                args = list(n.expr.args)
+                if len(args) < 2:
+                    args.append(A.Num("6", n.line))
+                if len(args) < 3:
+                    args.append(A.Str("lm", n.line))
+                n.expr = A.Index(A.Id("o2f_eigs2", n.line), args, n.line)
+                if not made and "o2f_eigs2" not in prog.functions:
+                    prog.functions.update(parse(_EIGS_SRC).functions)
+                    made = True
+    visit(prog.body)
+    for f in list(prog.functions.values()):
+        visit(f.body)
+
+
 def _polyfit_rewrite(prog: A.Program) -> None:
     """[p, S] = polyfit(x, y, n) and [p, S, mu] = polyfit(...): a function following
     Octave's polyfit.m (pivoted QR; S with yf, X, R, C, df and normr)."""
@@ -554,6 +610,7 @@ def translate_source(src: str, name: str = "main", search_dirs=None) -> tuple[st
         load_function_files(prog, [Path(d) for d in search_dirs])
     _ode_events_rewrite(prog)
     _polyfit_rewrite(prog)
+    _eigs_rewrite(prog)
     if search_dirs:
         load_function_files(prog, [Path(d) for d in search_dirs])
     if propagate_string_params(prog):
