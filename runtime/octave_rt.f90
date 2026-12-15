@@ -178,7 +178,7 @@ public :: inpolygon_v, inpolygon_sub, vectorize_str, set_char_row
 public :: sum_columns, prod_columns, undefined_function, first_of, eps_of, strncmp_s, strncmpi_s, strtok_sub, sphere_sub, sort_columns
 public :: lu_sub, qr_sub, chol_sub, unique_sub, find_rc, sparse_build, spdiags_build, sparse_build_z
 public :: sind, cosd, tand, asind, acosd, atand, sec, csc, cot, sech, csch, coth, asec, acsc, acot, asech, acsch, acoth, cbrt
-public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek, fscanf, sscanf
+public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek, weekday_name, fscanf, sscanf
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -9243,6 +9243,17 @@ subroutine frewind(fid)
    integer, intent(in) :: fid
    if (valid_fid(fid)) files(fid - 2)%pos = 1
 end subroutine frewind
+
+function weekday_name(k, long) result(s)
+   ! the name of day k (1 = Sunday) as weekday gives it
+   integer, intent(in) :: k
+   logical, intent(in) :: long
+   character(len=:), allocatable :: s
+   character(len=9), parameter :: names(7) = [character(len=9) :: "Sunday", "Monday", &
+      "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+   s = trim(names(k))
+   if (.not. long) s = s(1:3)
+end function weekday_name
 
 real(dp) function ftell(fid)
    ! the position (bytes from the start) of an open file, -1 for an invalid id
