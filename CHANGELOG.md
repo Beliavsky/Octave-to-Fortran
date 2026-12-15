@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+Language
+
+* Indexing the value of any expression, as Octave allows: `size(A)(1)`,
+  `sum(eye(3)(:))`, `sort(v)(1)`, `(A')(i, j)`, `f(x){k}`.
+* Struct arrays from `struct()` with cell values (`struct('a', {})`); `rmfield` of a
+  scalar struct.
+* Cell arrays of literals of different kinds read with literal indices (`c{2}`,
+  `c{1:2}`, `c{:}`); `cellfun` queries (`numel`, `isempty`, `ischar`, ...) over cells
+  of mixed types; `cell2mat` of 1-D cell arrays.
+* A temporary reused within a loop or branch for values of different classes or
+  shapes; integer-class arithmetic of literals rounds and saturates.
+
+Library
+
+* Regular expressions: `regexprep`, `regexp` and `regexpi` (start, end, match,
+  split, once), with Octave's handling of empty matches.
+* `conv`, `deconv` and `filter`; `interp1` with `pchip`/`cubic` and extrapolation;
+  `pchip`; `interp2` (linear); `fminsearch` as Octave's nmsmax; `[p, S, mu] =
+  polyfit(...)`; `null`, `orth`, `vecnorm`, `nchoosek`, `factor`, `cumtrapz`, `rot90`,
+  `permute`/`ipermute`; complex `[m, k] = max/min(v)`; economy-size pivoted QR.
+* String helpers: `dec2hex`, `bin2dec`, `hex2dec`, `isdigit`, `isletter`, `isupper`,
+  `islower`, `isalnum`, `ispunct`, `ostrsplit`, `substr`, `rindex`, `postpad`,
+  `prepad`; `upper`/`lower` of cell arrays; `strsplit` merges runs of delimiters.
+* More plotting functions are no-ops.
+
 ## 0.1.0 (alpha)
 
 First public version: a translator from Octave (and much MATLAB) code to Fortran 2008,
