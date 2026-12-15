@@ -2549,6 +2549,8 @@ class Translator:
 
     # ================================================================ expressions
     def expr(self, e) -> Ex:
+        if isinstance(e, A.Pre):
+            return e.ex
         if isinstance(e, A.Num):
             if e.is_imag:
                 return Ex(complex_literal("0", e.text[:-1]), COMPLEX)

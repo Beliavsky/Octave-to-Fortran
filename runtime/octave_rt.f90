@@ -196,7 +196,7 @@ public :: strtok_sub, sphere_sub, sort_columns
 public :: lu_sub, qr_sub, chol_sub, unique_sub, find_rc, sparse_build, spdiags_build, sparse_build_z
 public :: sind, cosd, tand, asind, acosd, atand, sec, csc, cot, sech, csch, coth, asec, acsc, acot, asech, acsch, acoth, cbrt
 public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek
-public :: weekday_name, cwd_path, cwd_enter, bc_op, fscanf, sscanf
+public :: weekday_name, cwd_path, cwd_enter, bc_op, first_dim, first_dim_back, fscanf, sscanf
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -556,6 +556,13 @@ end interface log1p
 interface expm1
    module procedure expm1_0
 end interface expm1
+
+interface first_dim
+   module procedure first_dim_r, first_dim_i, first_dim_l
+end interface first_dim
+interface first_dim_back
+   module procedure first_dim_back_r, first_dim_back_i, first_dim_back_l
+end interface first_dim_back
 
 contains
 
@@ -4188,6 +4195,12 @@ subroutine sort_index_m(x, descend, s, idx)
    integer, allocatable, intent(out) :: idx(:,:)
    integer :: j
    allocate(s(size(x, 1), size(x, 2)), idx(size(x, 1), size(x, 2)))
+   if (size(x, 1) == 1 .and. size(x, 2) /= 1) then
+      ! one row: sorted along it (the first dimension that is not 1)
+      idx(1, :) = sort_perm(x(1, :), descend)
+      s(1, :) = x(1, idx(1, :))
+      return
+   end if
    do j = 1, size(x, 2)
       idx(:, j) = sort_perm(x(:, j), descend)
       s(:, j) = x(idx(:, j), j)
@@ -13501,6 +13514,72 @@ function ew_v(a, b, op) result(c)
       c = aa / bb
    end select
 end function ew_v
+
+function first_dim_r(x) result(y)
+   ! a matrix of one row (and more than one column) transposed: column-wise
+   ! reductions then work along the first dimension that is not 1, as Octave's
+   real(dp), intent(in) :: x(:,:)
+   real(dp), allocatable :: y(:,:)
+   if (size(x, 1) == 1 .and. size(x, 2) /= 1) then
+      y = transpose(x)
+   else
+      y = x
+   end if
+end function first_dim_r
+
+function first_dim_i(x) result(y)
+   integer, intent(in) :: x(:,:)
+   integer, allocatable :: y(:,:)
+   if (size(x, 1) == 1 .and. size(x, 2) /= 1) then
+      y = transpose(x)
+   else
+      y = x
+   end if
+end function first_dim_i
+
+function first_dim_l(x) result(y)
+   logical, intent(in) :: x(:,:)
+   logical, allocatable :: y(:,:)
+   if (size(x, 1) == 1 .and. size(x, 2) /= 1) then
+      y = transpose(x)
+   else
+      y = x
+   end if
+end function first_dim_l
+
+function first_dim_back_r(r, x) result(y)
+   ! the result of a shape-preserving function of first_dim(x), back in x's shape
+   real(dp), intent(in) :: r(:,:)
+   class(*), intent(in) :: x(:,:)
+   real(dp), allocatable :: y(:,:)
+   if (size(x, 1) == 1 .and. size(x, 2) /= 1) then
+      y = transpose(r)
+   else
+      y = r
+   end if
+end function first_dim_back_r
+
+function first_dim_back_i(r, x) result(y)
+   integer, intent(in) :: r(:,:)
+   class(*), intent(in) :: x(:,:)
+   integer, allocatable :: y(:,:)
+   if (size(x, 1) == 1 .and. size(x, 2) /= 1) then
+      y = transpose(r)
+   else
+      y = r
+   end if
+end function first_dim_back_i
+
+function first_dim_back_l(r, x) result(y)
+   logical, intent(in) :: r(:,:)
+   class(*), intent(in) :: x(:,:)
+   logical, allocatable :: y(:,:)
+   if (size(x, 1) == 1 .and. size(x, 2) /= 1) then
+      y = transpose(r)
+   else
+      y = r
+   end if
+end function first_dim_back_l
 
 function bc_op(a, b, op) result(c)
    ! a op b with Octave's broadcasting: each dimension equal, or 1 in one operand

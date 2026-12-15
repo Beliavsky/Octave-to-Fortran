@@ -146,11 +146,15 @@ def join(a: T, b: T) -> T:
     rank = max(a.rank, b.rank)
     if rank == 1:
         if a.rank == 1 and b.rank == 1 and a.orient != b.orient:
-            # keep the orientation of the first assignment
-            orient = a.orient
+            # a row in one place and a column in another: a matrix of one row or
+            # one column (marked "vec"), whose shape is known only at run time
+            return T(base, 2, "vec")
         else:
             orient = a.orient if a.rank == 1 else b.orient
         return T(base, 1, orient)
+    if all(x.rank == 1 or x.rank == 2 and x.orient == "vec" for x in (a, b)):
+        # a row or column matrix with a vector (or another): still one row or column
+        return T(base, 2, "vec")
     return T(base, rank)
 
 

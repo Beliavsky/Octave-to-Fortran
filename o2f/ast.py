@@ -122,6 +122,13 @@ class Cell(Node):
 
 
 @dataclass
+class Pre(Node):
+    """An expression already translated (an Ex), passed back into a builtin."""
+    ex: object
+    line: int = 0
+
+
+@dataclass
 class AnonFunc(Node):
     params: list
     body: Node
