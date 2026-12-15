@@ -720,6 +720,8 @@ def split_program(prog) -> None:
         split_loop_reorientations(f.body, set(f.params) | set(f.outputs) | glob | {"varargin"})
         split_block_temporaries(f.body, set(f.params) | set(f.outputs) | glob | {"varargin"})
         split_switch_recodes(f.body, f.params, set(f.outputs) | glob | {"varargin", "nargin"})
+        product_accumulators_real(f.body)
+    product_accumulators_real(prog.body)
     split_block_temporaries(prog.body, {n for st in _walk(prog.body) if isinstance(st, A.Global)
                                         for n in st.names})
     prog.aliases = dict(ALIASES)
@@ -991,6 +993,58 @@ def _nested_blocks(body: list):
 def _whole_assign_of(st, name: str) -> bool:
     return isinstance(st, A.Assign) and st.op == "=" and len(st.targets) == 1 \
         and isinstance(st.targets[0], A.Id) and st.targets[0].name == name
+
+
+def product_accumulators_real(body: list) -> None:
+    """x = 1; for ... x = x * e; end: in Octave x is a double, and a product of
+    whole numbers soon passes 2^31.  When every whole assignment to x is an integer
+    literal or such a product (in a loop), the literals are written as reals, so
+    that x is a real variable rather than a 32-bit integer that overflows."""
+    loops = [n for n in _walk(body) if isinstance(n, (A.For, A.While))]
+    in_loop = {id(x) for lp in loops for x in _walk(lp.body)}
+    # names that are variables here (so that v(...) is indexing, not a call)
+    variables = {t.name for n in _walk(body) if isinstance(n, A.Assign)
+                 for t in n.targets if isinstance(t, A.Id)} | {
+        r.base.name for n in _walk(body) if isinstance(n, A.Assign)
+        for r in n.targets if isinstance(r, A.Index) and isinstance(r.base, A.Id)} | {
+        n.var for n in _walk(body) if isinstance(n, A.For)}
+
+    def is_product_of(e, name):
+        return isinstance(e, A.BinOp) and e.op in ("*", ".*") and any(
+            isinstance(o, A.Id) and o.name == name for o in (e.left, e.right))
+    cands = set()
+    for n in _walk(body):
+        if isinstance(n, A.Assign) and id(n) in in_loop and len(n.targets) == 1 \
+                and isinstance(n.targets[0], A.Id):
+            nm = n.targets[0].name
+            if n.op == "*=" or n.op == "=" and is_product_of(n.expr, nm):
+                cands.add(nm)
+    for nm in cands:
+        inits, ok = [], True
+        for n in _walk(body):
+            if isinstance(n, A.For) and n.var == nm:
+                ok = False
+            elif isinstance(n, A.Assign):
+                for t in n.targets:
+                    if isinstance(t, A.Id) and t.name == nm:
+                        if len(n.targets) != 1:
+                            ok = False
+                        elif n.op == "*=" or n.op == "=" and is_product_of(n.expr, nm):
+                            pass
+                        elif n.op == "=" and isinstance(n.expr, A.Num) and n.expr.is_int:
+                            inits.append(n.expr)
+                        else:
+                            ok = False
+                    elif not isinstance(t, A.Id) and any(
+                            isinstance(x, A.Id) and x.name == nm for x in _walk(t)):
+                        pass
+            elif isinstance(n, A.Index) and isinstance(n.base, A.Id) \
+                    and n.base.name in variables and any(
+                    isinstance(x, A.Id) and x.name == nm for a in n.args for x in _walk(a)):
+                ok = False      # used in a subscript: left alone
+        if ok and inits:
+            for num in inits:
+                num.text = num.text + ".0"
 
 
 def split_switch_recodes(body: list, params: list, protected=()) -> None:
