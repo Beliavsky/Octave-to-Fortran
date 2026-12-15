@@ -180,7 +180,7 @@ public :: inpolygon_v, inpolygon_sub, vectorize_str, set_char_row
 public :: sum_columns, prod_columns, undefined_function, first_of, eps_of, strncmp_s, strncmpi_s, strtok_sub, sphere_sub, sort_columns
 public :: lu_sub, qr_sub, chol_sub, unique_sub, find_rc, sparse_build, spdiags_build, sparse_build_z
 public :: sind, cosd, tand, asind, acosd, atand, sec, csc, cot, sech, csch, coth, asec, acsc, acot, asech, acsch, acoth, cbrt
-public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek, weekday_name, cwd_path, cwd_enter, fscanf, sscanf
+public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek, weekday_name, cwd_path, cwd_enter, bc_op, fscanf, sscanf
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -13485,6 +13485,43 @@ function ew_v(a, b, op) result(c)
       c = aa / bb
    end select
 end function ew_v
+
+function bc_op(a, b, op) result(c)
+   ! a op b with Octave's broadcasting: each dimension equal, or 1 in one operand
+   real(dp), intent(in) :: a(:,:), b(:,:)
+   character, intent(in) :: op
+   real(dp), allocatable :: c(:,:)
+   integer :: m, n, i, j, ia, ja, ib, jb
+   real(dp) :: x, y
+   if ((size(a, 1) /= size(b, 1) .and. size(a, 1) /= 1 .and. size(b, 1) /= 1) .or. &
+       (size(a, 2) /= size(b, 2) .and. size(a, 2) /= 1 .and. size(b, 2) /= 1)) then
+      call error_stop("operator " // op // ": nonconformant arguments (op1 is " // &
+         trim(itoa(int(size(a, 1), int64))) // "x" // trim(itoa(int(size(a, 2), int64))) // ", op2 is " // &
+         trim(itoa(int(size(b, 1), int64))) // "x" // trim(itoa(int(size(b, 2), int64))) // ")")
+   end if
+   m = max(size(a, 1), size(b, 1))
+   n = max(size(a, 2), size(b, 2))
+   if (size(a, 1) == 0 .or. size(b, 1) == 0) m = 0
+   if (size(a, 2) == 0 .or. size(b, 2) == 0) n = 0
+   allocate(c(m, n))
+   do j = 1, n
+      ja = min(j, size(a, 2)); jb = min(j, size(b, 2))
+      do i = 1, m
+         ia = min(i, size(a, 1)); ib = min(i, size(b, 1))
+         x = a(ia, ja); y = b(ib, jb)
+         select case (op)
+         case ("+")
+            c(i, j) = x + y
+         case ("-")
+            c(i, j) = x - y
+         case ("*")
+            c(i, j) = x * y
+         case default
+            c(i, j) = x / y
+         end select
+      end do
+   end do
+end function bc_op
 
 function ew_add(a, b) result(c)
    real(dp), intent(in) :: a(:,:), b(:,:)

@@ -2804,6 +2804,14 @@ class Translator:
             o = {"+": "+", "-": "-", ".*": "*", "./": "/"}[op]
             return Ex(f'ew_v({self.to_real(l).code}, {self.to_real(r).code}, "{o}")',
                       T("real", 1, l.t.orient))
+        if op in ("+", "-", ".*", "./") and {l.t.rank, r.t.rank} == {1, 2} \
+                and all(x.t.base in ("int", "real", "bool") for x in (l, r)):
+            # a vector and a matrix: Octave's broadcasting, by the shapes at run time
+            # (the matrix may be a row or a column whose orientation varies)
+            o = {"+": "+", "-": "-", ".*": "*", "./": "/"}[op]
+            lm = self.as_matrix(self.to_real(self.to_num(l)))
+            rm = self.as_matrix(self.to_real(self.to_num(r)))
+            return Ex(f'bc_op({lm}, {rm}, "{o}")', mat("real"))
         if op in ("+", "-"):
             l, r = self.arith_pair(l, r)
             l, r, st = self.broadcast(l, r, op)
@@ -3485,7 +3493,8 @@ class Translator:
             if k == "scalar":
                 return Ex(f"{v}({subs[0]})", t.elem())
             if k == "colon":
-                return Ex(v, T(t.base, 1, "col"))
+                # v(:) is a column; v(1, :) of a row (v(:, 1) of a column) is v itself
+                return Ex(v, T(t.base, 1, "col" if nd == 1 else t.orient))
             if k == "mask":
                 return Ex(f"pack({v}, {subs[0]})", t)
             m = _matrix_subscript(subs[0]) if k == "vector" and nd == 1 else None
