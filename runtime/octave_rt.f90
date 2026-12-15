@@ -12052,9 +12052,52 @@ subroutine dlartg_(f, g, cs, sn, r)
    else if (f == 0.0_dp) then
       cs = 0; sn = 1; r = g
    else
-      r = sqrt(f**2 + g**2)
-      cs = f / r
-      sn = g / r
+      ! scaled by powers of 2 when f or g is very large or very small (safmn2 =
+      ! 2**int(log2(safmin / eps) / 2)), so that f**2 + g**2 neither overflows
+      ! nor underflows
+      block
+         real(dp), parameter :: safmn2 = 2.0_dp**(-484), safmx2 = 2.0_dp**484
+         real(dp) :: f1, g1, scl
+         integer :: cnt, i
+         f1 = f
+         g1 = g
+         scl = max(abs(f1), abs(g1))
+         if (scl >= safmx2) then
+            cnt = 0
+            do
+               cnt = cnt + 1
+               f1 = f1 * safmn2
+               g1 = g1 * safmn2
+               scl = max(abs(f1), abs(g1))
+               if (.not. (scl >= safmx2 .and. cnt < 20)) exit
+            end do
+            r = sqrt(f1**2 + g1**2)
+            cs = f1 / r
+            sn = g1 / r
+            do i = 1, cnt
+               r = r * safmx2
+            end do
+         else if (scl <= safmn2) then
+            cnt = 0
+            do
+               cnt = cnt + 1
+               f1 = f1 * safmx2
+               g1 = g1 * safmx2
+               scl = max(abs(f1), abs(g1))
+               if (.not. scl <= safmn2) exit
+            end do
+            r = sqrt(f1**2 + g1**2)
+            cs = f1 / r
+            sn = g1 / r
+            do i = 1, cnt
+               r = r * safmn2
+            end do
+         else
+            r = sqrt(f1**2 + g1**2)
+            cs = f1 / r
+            sn = g1 / r
+         end if
+      end block
       if (abs(f) > abs(g) .and. cs < 0.0_dp) then
          cs = -cs; sn = -sn; r = -r
       end if
