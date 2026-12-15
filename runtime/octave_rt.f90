@@ -10024,7 +10024,7 @@ function fsolve_v(f, x0) result(x)
    nfev = 1
    info = 0
    fval = f(x)
-   fn = norm2(fval)
+   fn = norm_oct(fval)
    m = size(fval)
    nsuciter = 0
    delta = 0.0_dp
@@ -10033,7 +10033,7 @@ function fsolve_v(f, x0) result(x)
       fjac = fsolve_fdjac(f, x, fval)
       nfev = nfev + n
       if (niter == 1) then
-         xn = norm2(dg * x)
+         xn = norm_oct(dg * x)
          delta = max(xn, 1.0_dp)
       end if
       lastratio = 0.0_dp
@@ -10047,17 +10047,17 @@ function fsolve_v(f, x0) result(x)
          end if
          s = -fsolve_dogleg(fjac, fval, dg, delta)
          w = fval + matmul(fjac, s)
-         sn = norm2(dg * s)
+         sn = norm_oct(dg * s)
          if (niter == 1) delta = min(delta, sn)
          fval1 = f(x + s)
-         fn1 = norm2(fval1)
+         fn1 = norm_oct(fval1)
          nfev = nfev + 1
          if (fn1 < fn) then
             actred = 1.0_dp - (fn1 / fn)**2
          else
             actred = -1.0_dp
          end if
-         t = norm2(w)
+         t = norm_oct(w)
          if (t < fn) then
             prered = 1.0_dp - (t / fn)**2
             ratio = actred / prered
@@ -10089,7 +10089,7 @@ function fsolve_v(f, x0) result(x)
          end if
          if (ratio >= 1.0e-4_dp) then
             x = x + s
-            xn = norm2(dg * x)
+            xn = norm_oct(dg * x)
             fval = fval1
             fn = fn1
             nsuciter = nsuciter + 1
@@ -10134,16 +10134,16 @@ function fsolve_dogleg(r, b, d, delta) result(x)
    real(dp), allocatable :: x(:), s(:)
    real(dp) :: xn, sn, tn, snm, bn, dxn, snmd, t, alpha
    x = solve(r, b)
-   xn = norm2(d * x)
+   xn = norm_oct(d * x)
    if (xn > delta) then
       s = matmul(transpose(r), b) / d
-      sn = norm2(s)
+      sn = norm_oct(s)
       if (sn > 0.0_dp) then
          s = (s / sn) / d
-         tn = norm2(matmul(r, s))
+         tn = norm_oct(matmul(r, s))
          snm = (sn / tn) / tn
          if (snm < delta) then
-            bn = norm2(b)
+            bn = norm_oct(b)
             dxn = delta / xn
             snmd = snm / delta
             t = (bn / sn) * (bn / xn) * snmd
