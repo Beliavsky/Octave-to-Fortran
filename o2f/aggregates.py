@@ -428,9 +428,6 @@ def path_type(self, cur: T, path: list, rt: T, key: tuple, line: int) -> T:
         else:
             if rt.base in ("struct", "func"):
                 raise _err("cell arrays may hold strings, numeric arrays and cell arrays only", line)
-            if rt.base == "cell" and rest:
-                raise _err("assignment into a cell array inside a cell array (c{i}{j} = ...) "
-                           "is not supported", line)
             new_item = cell_item(rt)
         orient = cur.orient if cur.base == "cell" else "row"
         if cur.base != "cell" and len(arg) == 2 and isinstance(arg[1], A.Num) and arg[1].text == "1":
@@ -521,6 +518,14 @@ def path_code(self, code: str, t: T, path: list, rhs, root: str, line: int) -> l
                 lines.append(f"call ensure_size({code}, {sub})")
             if last:
                 lines.append(f"{code}({sub}) = {self.cell_values([rhs], item)[0]}")
+                return lines
+            if item.base == "cell":
+                # c{i}{...} = v: the inner cell array copied out, changed, and stored
+                # back as a new entry (entries of the table never change)
+                tmp = self.temp_for(item)
+                lines.append(f"{tmp} = cbox({code}({sub}))")
+                lines.extend(self.path_code(tmp, item, path[i + 1:], rhs, "", line))
+                lines.append(f"{code}({sub}) = to_cell({tmp})")
                 return lines
             if item == MIXED:
                 raise _err("c{i}(...) on a cell array whose elements have different types", line)
