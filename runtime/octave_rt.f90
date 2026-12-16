@@ -197,7 +197,7 @@ public :: lu_sub, qr_sub, chol_sub, unique_sub, find_rc, sparse_build, spdiags_b
 public :: sind, cosd, tand, asind, acosd, atand, sec, csc, cot, sech, csch, coth, asec, acsc, acot, asech, acsch, acoth, cbrt
 public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek
 public :: weekday_name, cwd_path, cwd_enter, bc_op, first_dim, first_dim_back, fscanf, sscanf
-public :: regexp_tokens1, regexp_group1
+public :: regexp_tokens1, expm_z, eig_zvec, regexp_group1
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -8536,10 +8536,12 @@ real(dp) function znrm2_x(x)
    znrm2_x = real(sqrt(acc), dp)
 end function znrm2_x
 
-subroutine zgebal_full(a, ilo, ihi)
-   ! LAPACK 3.9's zgebal ('B'): permutations isolating eigenvalues, then scaling
+subroutine zgebal_full(a, ilo, ihi, sc)
+   ! LAPACK 3.9's zgebal ('B'): permutations isolating eigenvalues, then scaling;
+   ! sc as LAPACK's SCALE (the row swapped with for a permutation, else the factor)
    complex(dp), intent(inout) :: a(:,:)
    integer, intent(out) :: ilo, ihi
+   real(dp), allocatable, intent(out), optional :: sc(:)
    real(dp), parameter :: sclfac = 2.0_dp, factor = 0.95_dp
    real(dp) :: c, r, ca, ra, g, f, s, sfmin1, sfmax1, sfmin2, sfmax2
    real(dp), allocatable :: scal(:)
@@ -8566,12 +8568,14 @@ subroutine zgebal_full(a, ilo, ihi)
       end do
       if (.not. found) exit
       m = l
+      scal(m) = real(j, dp)
       if (j /= m) then
          tmp = a(1:l, j); a(1:l, j) = a(1:l, m); a(1:l, m) = tmp
          tmp = a(j, k:n); a(j, k:n) = a(m, k:n); a(m, k:n) = tmp
       end if
       if (l == 1) then
          ilo = 1; ihi = 1
+         if (present(sc)) sc = scal
          return
       end if
       l = l - 1
@@ -8591,6 +8595,7 @@ subroutine zgebal_full(a, ilo, ihi)
       end do
       if (.not. found) exit
       m = k
+      scal(m) = real(j, dp)
       if (j /= m) then
          tmp = a(1:l, j); a(1:l, j) = a(1:l, m); a(1:l, m) = tmp
          tmp = a(j, k:n); a(j, k:n) = a(m, k:n); a(m, k:n) = tmp
@@ -8638,6 +8643,7 @@ subroutine zgebal_full(a, ilo, ihi)
          a(1:l, i) = a(1:l, i) * f
       end do
    end do
+   if (present(sc)) sc = scal
 end subroutine zgebal_full
 
 subroutine zlarfg_n(n, alpha, x, tau)
@@ -8661,21 +8667,24 @@ subroutine zlarfg_n(n, alpha, x, tau)
    alpha = beta
 end subroutine zlarfg_n
 
-subroutine zgehd2_(a, ilo, ihi)
+subroutine zgehd2_(a, ilo, ihi, taus)
    ! LAPACK's zgehd2: Householder reduction of rows and columns ilo..ihi to upper
-   ! Hessenberg form
+   ! Hessenberg form (taus: the scalars of the reflectors, for zunghr)
    complex(dp), intent(inout) :: a(:,:)
    integer, intent(in) :: ilo, ihi
+   complex(dp), allocatable, intent(out), optional :: taus(:)
    complex(dp), allocatable :: v(:), w(:), x(:)
    complex(dp) :: tau, alpha
    integer :: n, i, j, m
    n = size(a, 1)
+   if (present(taus)) allocate(taus(max(n - 1, 0)), source=(0.0_dp, 0.0_dp))
    do i = ilo, ihi - 1
       m = ihi - i
       alpha = a(i + 1, i)
       x = [((0.0_dp, 0.0_dp), j = 1, max(m - 1, 1))]
       if (m - 1 >= 1) x(1:m-1) = a(i + 2:ihi, i)
       call zlarfg_n(m, alpha, x, tau)
+      if (present(taus)) taus(i) = tau
       if (m - 1 >= 1) a(i + 2:ihi, i) = x(1:m-1)
       v = [(1.0_dp, 0.0_dp), a(i + 2:ihi, i)]
       if (tau /= (0.0_dp, 0.0_dp)) then
@@ -8713,6 +8722,285 @@ subroutine zlarfg2(alpha, x, tau)
    x = x * alpha
    alpha = beta
 end subroutine zlarfg2
+
+subroutine zlahqr_sz(h, ilo, ihi, z, w)
+   ! LAPACK 3.9's zlahqr with WANTT and WANTZ (as zhseqr calls it for zgeev): the
+   ! Schur form T of the Hessenberg matrix h (rows/columns ilo..ihi active), the
+   ! Schur vectors accumulated into rows ilo..ihi of z, eigenvalues w
+   complex(dp), intent(inout) :: h(:,:), z(:,:)
+   integer, intent(in) :: ilo, ihi
+   complex(dp), intent(out) :: w(:)
+   real(dp), parameter :: dat1 = 0.75_dp
+   integer :: n, i, j, k, l, m, its, itmax, i1, i2, jj
+   real(dp) :: ulp, smlnum, tst, ab, ba, aa, bb, s, sx, h21, h10, t2, rtemp
+   complex(dp) :: t, u, x, y, sc, h11, h22, h11s, v(2), t1, v2, sm, temp
+   logical :: conv
+   n = size(h, 1)
+   if (n == 0) return
+   do jj = 1, ilo - 1
+      w(jj) = h(jj, jj)
+   end do
+   do jj = ihi + 1, n
+      w(jj) = h(jj, jj)
+   end do
+   if (ilo == ihi) then
+      w(ilo) = h(ilo, ilo)
+      return
+   end if
+   do j = ilo, ihi - 3
+      h(j + 2, j) = 0
+      h(j + 3, j) = 0
+   end do
+   if (ilo <= ihi - 2) h(ihi, ihi - 2) = 0
+   do i = ilo + 1, ihi
+      if (aimag(h(i, i - 1)) /= 0.0_dp) then
+         sc = h(i, i - 1) / cabs1(h(i, i - 1))
+         sc = conjg(sc) / abs(sc)
+         h(i, i - 1) = abs(h(i, i - 1))
+         h(i, i:n) = sc * h(i, i:n)
+         h(1:min(n, i + 1), i) = conjg(sc) * h(1:min(n, i + 1), i)
+         z(ilo:ihi, i) = conjg(sc) * z(ilo:ihi, i)
+      end if
+   end do
+   ulp = epsilon(1.0_dp)
+   smlnum = tiny(1.0_dp) * (real(ihi - ilo + 1, dp) / ulp)
+   i1 = 1
+   i2 = n
+   itmax = 30 * max(10, ihi - ilo + 1)
+   i = ihi
+   do while (i >= ilo)
+      l = ilo
+      conv = .false.
+      do its = 0, itmax
+         do k = i, l + 1, -1
+            if (cabs1(h(k, k - 1)) <= smlnum) exit
+            tst = cabs1(h(k - 1, k - 1)) + cabs1(h(k, k))
+            if (tst == 0.0_dp) then
+               if (k - 2 >= ilo) tst = tst + abs(real(h(k - 1, k - 2), dp))
+               if (k + 1 <= ihi) tst = tst + abs(real(h(k + 1, k), dp))
+            end if
+            if (abs(real(h(k, k - 1), dp)) <= ulp * tst) then
+               ab = max(cabs1(h(k, k - 1)), cabs1(h(k - 1, k)))
+               ba = min(cabs1(h(k, k - 1)), cabs1(h(k - 1, k)))
+               aa = max(cabs1(h(k, k)), cabs1(h(k - 1, k - 1) - h(k, k)))
+               bb = min(cabs1(h(k, k)), cabs1(h(k - 1, k - 1) - h(k, k)))
+               s = aa + ab
+               if (ba * (ab / s) <= max(smlnum, ulp * (bb * (aa / s)))) exit
+            end if
+         end do
+         l = k
+         if (l > ilo) h(l, l - 1) = 0
+         if (l >= i) then
+            conv = .true.
+            exit
+         end if
+         if (its == 10) then
+            s = dat1 * abs(real(h(l + 1, l), dp))
+            t = s + h(l, l)
+         else if (its == 20) then
+            s = dat1 * abs(real(h(i, i - 1), dp))
+            t = s + h(i, i)
+         else
+            t = h(i, i)
+            u = sqrt(h(i - 1, i)) * sqrt(h(i, i - 1))
+            s = cabs1(u)
+            if (s /= 0.0_dp) then
+               x = 0.5_dp * (h(i - 1, i - 1) - t)
+               sx = cabs1(x)
+               s = max(s, cabs1(x))
+               y = s * sqrt((x / s)**2 + (u / s)**2)
+               if (sx > 0.0_dp) then
+                  if (real(x / sx, dp) * real(y, dp) + aimag(x / sx) * aimag(y) < 0.0_dp) y = -y
+               end if
+               t = t - u * (u / (x + y))
+            end if
+         end if
+         do m = i - 1, l + 1, -1
+            h11 = h(m, m)
+            h22 = h(m + 1, m + 1)
+            h11s = h11 - t
+            h21 = real(h(m + 1, m), dp)
+            s = cabs1(h11s) + abs(h21)
+            h11s = h11s / s
+            h21 = h21 / s
+            v(1) = h11s
+            v(2) = h21
+            h10 = real(h(m, m - 1), dp)
+            if (abs(h10) * abs(h21) <= ulp * (cabs1(h11s) * (cabs1(h11) + cabs1(h22)))) exit
+         end do
+         if (m < l + 1) then
+            m = l
+            h11 = h(l, l)
+            h22 = h(l + 1, l + 1)
+            h11s = h11 - t
+            h21 = real(h(l + 1, l), dp)
+            s = cabs1(h11s) + abs(h21)
+            h11s = h11s / s
+            h21 = h21 / s
+            v(1) = h11s
+            v(2) = h21
+         end if
+         do k = m, i - 1
+            if (k > m) then
+               v(1) = h(k, k - 1)
+               v(2) = h(k + 1, k - 1)
+            end if
+            call zlarfg2(v(1), v(2), t1)
+            if (k > m) then
+               h(k, k - 1) = v(1)
+               h(k + 1, k - 1) = 0
+            end if
+            v2 = v(2)
+            t2 = real(t1 * v2, dp)
+            do j = k, i2
+               sm = conjg(t1) * h(k, j) + t2 * h(k + 1, j)
+               h(k, j) = h(k, j) - sm
+               h(k + 1, j) = h(k + 1, j) - sm * v2
+            end do
+            do j = i1, min(k + 2, i)
+               sm = t1 * h(j, k) + t2 * h(j, k + 1)
+               h(j, k) = h(j, k) - sm
+               h(j, k + 1) = h(j, k + 1) - sm * conjg(v2)
+            end do
+            do j = ilo, ihi
+               sm = t1 * z(j, k) + t2 * z(j, k + 1)
+               z(j, k) = z(j, k) - sm
+               z(j, k + 1) = z(j, k + 1) - sm * conjg(v2)
+            end do
+            if (k == m .and. m > l) then
+               temp = (1.0_dp, 0.0_dp) - t1
+               temp = temp / abs(temp)
+               h(m + 1, m) = h(m + 1, m) * conjg(temp)
+               if (m + 2 <= i) h(m + 2, m + 1) = h(m + 2, m + 1) * temp
+               do j = m, i
+                  if (j /= m + 1) then
+                     if (i2 > j) h(j, j+1:i2) = temp * h(j, j+1:i2)
+                     h(i1:j-1, j) = conjg(temp) * h(i1:j-1, j)
+                     z(ilo:ihi, j) = conjg(temp) * z(ilo:ihi, j)
+                  end if
+               end do
+            end if
+         end do
+         temp = h(i, i - 1)
+         if (aimag(temp) /= 0.0_dp) then
+            rtemp = abs(temp)
+            h(i, i - 1) = rtemp
+            temp = temp / rtemp
+            if (i2 > i) h(i, i+1:i2) = conjg(temp) * h(i, i+1:i2)
+            h(i1:i-1, i) = temp * h(i1:i-1, i)
+            z(ilo:ihi, i) = temp * z(ilo:ihi, i)
+         end if
+      end do
+      if (.not. conv) call error_stop("eig: the QR algorithm failed to converge")
+      w(i) = h(i, i)
+      i = l - 1
+   end do
+end subroutine zlahqr_sz
+
+subroutine eig_zvec(a, v, d)
+   ! [V, D] = eig(A) of a complex matrix as LAPACK's zgeev: balancing, Hessenberg
+   ! reduction, the Schur form with its vectors (zlahqr), eigenvectors of the
+   ! triangular factor by back-substitution transformed back (ztrevc), the
+   ! balancing undone (zgebak), each vector of unit 2-norm with its largest
+   ! component real
+   complex(dp), intent(in) :: a(:,:)
+   complex(dp), allocatable, intent(out) :: v(:,:), d(:,:)
+   complex(dp), allocatable :: h(:,:), taus(:), w(:), x(:), q(:,:), vk(:)
+   real(dp), allocatable :: sc(:)
+   real(dp) :: smin, smlnum, ulp, nrm, rmax, t
+   complex(dp) :: tkk, tmpz
+   integer :: n, i, j, k, ki, ilo, ihi, ii
+   n = size(a, 1)
+   if (n /= size(a, 2)) call error_stop("eig: argument must be a square matrix")
+   allocate(v(n, n), d(n, n), w(n))
+   d = (0.0_dp, 0.0_dp)
+   if (n == 0) return
+   h = a
+   call zgebal_full(h, ilo, ihi, sc)
+   call zgehd2_(h, ilo, ihi, taus)
+   ! Q from the reflectors (zunghr): the identity outside ilo+1..ihi
+   v = (0.0_dp, 0.0_dp)
+   do i = 1, n
+      v(i, i) = (1.0_dp, 0.0_dp)
+   end do
+   do i = ihi - 1, ilo, -1
+      if (taus(i) == (0.0_dp, 0.0_dp)) cycle
+      allocate(vk(ihi - i))
+      vk(1) = (1.0_dp, 0.0_dp)
+      if (ihi - i > 1) vk(2:) = h(i + 2:ihi, i)
+      do j = i + 1, ihi
+         tmpz = taus(i) * sum(conjg(vk) * v(i + 1:ihi, j))
+         v(i + 1:ihi, j) = v(i + 1:ihi, j) - tmpz * vk
+      end do
+      deallocate(vk)
+   end do
+   ! the reflectors are no longer needed: the Hessenberg form proper
+   do j = 1, n - 2
+      h(j + 2:n, j) = (0.0_dp, 0.0_dp)
+   end do
+   call zlahqr_sz(h, ilo, ihi, v, w)
+   ! eigenvectors of the upper triangular T, transformed back by the Schur vectors
+   ulp = epsilon(1.0_dp) * 0.5_dp
+   smlnum = tiny(1.0_dp) * (real(n, dp) / ulp)
+   q = v
+   do ki = n, 1, -1
+      tkk = h(ki, ki)
+      smin = max(ulp * cabs1(tkk), smlnum)
+      allocate(x(ki))
+      x(ki) = (1.0_dp, 0.0_dp)
+      do k = 1, ki - 1
+         x(k) = -h(k, ki)
+      end do
+      do j = ki - 1, 1, -1
+         tmpz = h(j, j) - tkk
+         if (cabs1(tmpz) < smin) tmpz = smin
+         x(j) = x(j) / tmpz
+         if (j > 1) x(1:j-1) = x(1:j-1) - x(j) * h(1:j-1, j)
+      end do
+      v(:, ki) = matmul(q(:, 1:ki), x)
+      rmax = 0.0_dp
+      do k = 1, n
+         rmax = max(rmax, cabs1(v(k, ki)))
+      end do
+      if (rmax > 0.0_dp) v(:, ki) = v(:, ki) * (1.0_dp / rmax)
+      deallocate(x)
+   end do
+   ! zgebak: undo the scaling, then the permutations
+   do i = ilo, ihi
+      v(i, :) = v(i, :) * sc(i)
+   end do
+   do ii = 1, n
+      i = ii
+      if (i >= ilo .and. i <= ihi) cycle
+      if (i < ilo) i = ilo - ii
+      k = int(sc(i))
+      if (k /= i) then
+         vk = v(i, :)
+         v(i, :) = v(k, :)
+         v(k, :) = vk
+      end if
+   end do
+   ! zgeev's normalization
+   do j = 1, n
+      nrm = znrm2_x(v(:, j))
+      if (nrm > 0.0_dp) v(:, j) = v(:, j) * (1.0_dp / nrm)
+      ii = 1
+      rmax = -1.0_dp
+      do k = 1, n
+         t = real(v(k, j), dp)**2 + aimag(v(k, j))**2
+         if (t > rmax) then
+            rmax = t
+            ii = k
+         end if
+      end do
+      tmpz = conjg(v(ii, j)) / sqrt(rmax)
+      v(:, j) = v(:, j) * tmpz
+      v(ii, j) = cmplx(real(v(ii, j), dp), 0.0_dp, kind=dp)
+   end do
+   do i = 1, n
+      d(i, i) = w(i)
+   end do
+end subroutine eig_zvec
 
 subroutine zlahqr_eig(h, w)
    ! eigenvalues of a complex upper Hessenberg matrix by LAPACK 3.9's zlahqr
@@ -14300,6 +14588,71 @@ contains
       end do
    end function solve_m
 end function expm_m
+
+function expm_z(a) result(e)
+   ! complex matrix exponential as Octave's expm: trace reduction, scaling and squaring
+   ! with the degree-8 Pade approximant
+   complex(dp), intent(in) :: a(:,:)
+   complex(dp), allocatable :: e(:,:)
+   real(dp), parameter :: c(8) = [5.0000000000000000e-1_dp, 1.1666666666666667e-1_dp, &
+      1.6666666666666667e-2_dp, 1.6025641025641026e-3_dp, 1.0683760683760684e-4_dp, &
+      4.8562548562548563e-6_dp, 1.3875013875013875e-7_dp, 1.9270852604185938e-9_dp]
+   complex(dp), allocatable :: x(:,:), id(:,:), x2(:,:), xp(:,:), p(:,:), q(:,:)
+   complex(dp) :: tr
+   real(dp) :: nrm
+   integer :: n, i, s, k
+   n = size(a, 1)
+   if (n /= size(a, 2)) then
+      write(error_unit, '(a)') "error: expm: A must be a square matrix"
+      error stop 1
+   end if
+   if (n == 0) then
+      allocate(e(0, 0))
+      return
+   end if
+   allocate(id(n, n), source=(0.0_dp, 0.0_dp))
+   do i = 1, n
+      id(i, i) = (1.0_dp, 0.0_dp)
+   end do
+   tr = (0.0_dp, 0.0_dp)
+   do i = 1, n
+      tr = tr + a(i, i)
+   end do
+   tr = tr / n
+   x = a - tr * id
+   nrm = maxval(sum(abs(x), 1))
+   s = 0
+   if (nrm > 0.0_dp) s = max(0, exponent(nrm) + 1)
+   x = x / 2.0_dp**s
+   ! Pade approximant: p = sum c_k x^k (even terms + odd terms), q with odd signs flipped
+   x2 = id
+   p = id
+   q = id
+   do k = 1, 8
+      x2 = matmul(x, x2)
+      p = p + c(k) * x2
+      if (mod(k, 2) == 1) then
+         q = q - c(k) * x2
+      else
+         q = q + c(k) * x2
+      end if
+   end do
+   xp = solve_zm2(q, p)
+   do k = 1, s
+      xp = matmul(xp, xp)
+   end do
+   e = exp(tr) * xp
+contains
+   function solve_zm2(aa, bb) result(r)
+      complex(dp), intent(in) :: aa(:,:), bb(:,:)
+      complex(dp), allocatable :: r(:,:)
+      integer :: j
+      allocate(r(size(bb, 1), size(bb, 2)))
+      do j = 1, size(bb, 2)
+         r(:, j) = solve(aa, bb(:, j))
+      end do
+   end function solve_zm2
+end function expm_z
 
 subroutine fread_sub(fid, n, v, count)
    ! [v, count] = fread(fid, n): the next n bytes (all that remain for n < 0) as numbers
