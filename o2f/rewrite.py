@@ -724,6 +724,9 @@ def split_program(prog) -> None:
     product_accumulators_real(prog.body)
     split_block_temporaries(prog.body, {n for st in _walk(prog.body) if isinstance(st, A.Global)
                                         for n in st.names})
+    empty_then_struct_rewrite(prog.body)
+    for f in prog.functions.values():
+        empty_then_struct_rewrite(f.body)
     prog.aliases = dict(ALIASES)
 
 
@@ -1045,6 +1048,39 @@ def product_accumulators_real(body: list) -> None:
         if ok and inits:
             for num in inits:
                 num.text = num.text + ".0"
+
+
+def empty_then_struct_rewrite(body: list) -> None:
+    """x = []; x.f = ...: when the next statement in the same block that mentions x
+    assigns one of its fields (without reading x), x = [] only names an empty value
+    that becomes a struct: dropped (a struct cannot hold [])."""
+    def blocks(stmts):
+        yield stmts
+        for st in stmts:
+            for v in vars(st).values():
+                if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
+                    yield from blocks(v)
+                elif isinstance(v, list):
+                    for x in v:
+                        if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
+                            yield from blocks(x[1])
+    for lb in list(blocks(body)):
+        k = 0
+        while k < len(lb):
+            st = lb[k]
+            if isinstance(st, A.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], A.Id) \
+                    and st.op == "=" and isinstance(st.expr, A.Matrix) and not st.expr.rows \
+                    and not st.printed:
+                name = st.targets[0].name
+                nxt = next((s2 for s2 in lb[k + 1:]
+                            if any(isinstance(n, A.Id) and n.name == name for n in _walk(s2))), None)
+                if isinstance(nxt, A.Assign) and len(nxt.targets) == 1 \
+                        and isinstance(nxt.targets[0], A.Field) \
+                        and isinstance(nxt.targets[0].base, A.Id) and nxt.targets[0].base.name == name \
+                        and not any(isinstance(n, A.Id) and n.name == name for n in _walk(nxt.expr)):
+                    del lb[k]
+                    continue
+            k += 1
 
 
 def split_switch_recodes(body: list, params: list, protected=()) -> None:
