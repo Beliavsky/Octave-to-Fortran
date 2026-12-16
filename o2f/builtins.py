@@ -3334,6 +3334,11 @@ def _handle_builtin(self, name: str, args: list):
             uid = self.register_handle(fnode)
             return self.call_handle(uid, rest, None, None)
         raise TranslateError("feval needs a function handle or name")
+    if name == "arrayfun" and len(rest) == 3 and _is_str(rest[1]) \
+            and rest[1].value.lower() == "uniformoutput" and not isinstance(rest[0], A.Str):
+        # arrayfun(f, x, 'UniformOutput', u): cellfun over num2cell(x)
+        cells = A.Index(A.Id("num2cell", 0), [rest[0]], 0)
+        return self.expr(A.Index(A.Id("cellfun", 0), [fnode, cells, rest[1], rest[2]], 0))
     if name == "arrayfun":
         if not rest or any(isinstance(a, A.Str) for a in rest):
             raise TranslateError("arrayfun is supported with array arguments only")
