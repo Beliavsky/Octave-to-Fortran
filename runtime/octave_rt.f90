@@ -208,7 +208,7 @@ public :: sind, cosd, tand, asind, acosd, atand, sec, csc, cot, sech, csch, coth
 public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek
 public :: weekday_name, cwd_path, cwd_enter, bc_op, first_dim, first_dim_back, fscanf, sscanf
 public :: regexp_tokens1, expm_z, eig_zvec, hilb_m
-public :: regexp_tokens, cbox, regexp_group1
+public :: regexp_tokens, cbox, textscan_words, regexp_group1
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -5897,6 +5897,57 @@ function spconvert_m(d) result(a)
       a(nint(d(k, 1)), nint(d(k, 2))) = a(nint(d(k, 1)), nint(d(k, 2))) + d(k, 3)
    end do
 end function spconvert_m
+
+function textscan_words(fid, quoted, nmax) result(c)
+   ! textscan(fid, '%s') or '%q' (quoted): the words from the file's position on,
+   ! separated by white space (a %q word in double quotes may hold spaces; the quotes
+   ! are removed); at most nmax words when nmax >= 0
+   integer, intent(in) :: fid, nmax
+   logical, intent(in) :: quoted
+   type(cell_t), allocatable :: c(:), grown(:)
+   character(len=:), allocatable :: w
+   character(len=*), parameter :: ws = " " // achar(9) // achar(10) // achar(13)
+   integer :: n, start, k, cnt
+   allocate(c(0))
+   if (.not. valid_fid(fid)) return
+   if (.not. files(fid - 2)%reading) return
+   associate (f => files(fid - 2))
+      n = len(f%buf)
+      cnt = 0
+      do while (f%pos <= n .and. (nmax < 0 .or. cnt < nmax))
+         if (index(ws, f%buf(f%pos:f%pos)) > 0) then
+            f%pos = f%pos + 1
+            cycle
+         end if
+         if (quoted .and. f%buf(f%pos:f%pos) == '"') then
+            start = f%pos + 1
+            k = index(f%buf(start:), '"')
+            if (k == 0) then
+               w = f%buf(start:)
+               f%pos = n + 1
+            else
+               w = f%buf(start:start + k - 2)
+               f%pos = start + k
+            end if
+         else
+            start = f%pos
+            do while (f%pos <= n)
+               if (index(ws, f%buf(f%pos:f%pos)) > 0) exit
+               f%pos = f%pos + 1
+            end do
+            w = f%buf(start:f%pos - 1)
+         end if
+         cnt = cnt + 1
+         allocate(grown(cnt))
+         do k = 1, cnt - 1
+            grown(k) = c(k)
+         end do
+         grown(cnt)%kind = 4
+         grown(cnt)%s = w
+         call move_alloc(grown, c)
+      end do
+   end associate
+end function textscan_words
 
 function textread_words(name) result(c)
    ! textread(name, '%s'): the words of a text file (separated by white space)

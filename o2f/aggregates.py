@@ -663,6 +663,22 @@ def aggregate_builtin(self, name: str, args: list, node):
             raise _err("2-D cell arrays are not supported; use cell(1, n)")
         n = dims[0] if dims else "1"
         return Ex(f"cells({n})", T("cell", 1, orient or "row", None, UNKNOWN))
+    if name == "textscan" and len(args) in (2, 3) and isinstance(args[1], A.Str) \
+            and args[1].value.strip() in ("%s", "%q"):
+        # C = textscan(fid, '%s') (or '%q'): a cell holding the cell of words
+        f = self.expr(args[0])
+        if not f.t.known:
+            return unknown()
+        nmax = "-1"
+        if len(args) == 3:
+            nx = self.expr(args[2])
+            if not nx.t.known:
+                return unknown()
+            nmax = self.to_int(self.to_num(nx)).code
+        q = ".true." if args[1].value.strip() == "%q" else ".false."
+        inner = T("cell", 1, "row", None, CHAR)
+        return Ex(f"cell_list(to_cell(textscan_words({self.to_int(f).code}, {q}, {nmax})))",
+                  T("cell", 1, "row", None, inner))
     if name == "textread" and len(args) == 2 and isinstance(args[1], A.Str) \
             and args[1].value.strip() == "%s":
         # the words of a file, as a column cell array of strings
