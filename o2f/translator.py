@@ -1889,6 +1889,33 @@ class Translator:
             return lines + [f"{code} = fill_like({val.code}, {code})"]
         return lines + [f"{code} = {val.code}"]
 
+    def cell2_index(self, v: str, t: T, args: list) -> Ex:
+        """c(i, j), c(:, j), c(i, :) and c(:) of a 2-D cell array: a cell array of the
+        same elements."""
+        item = t.item
+        if len(args) == 1:
+            if not isinstance(args[0], A.Colon):
+                raise TranslateError("linear () indexing of a 2-D cell array is supported only as c(:)")
+            return Ex(f"cell_flat2({v})", T("cell", 1, "col", None, item))
+        subs, kinds = [], []
+        for d, a in enumerate(args):
+            self.end_ctx.append((v, t, d, 2))
+            try:
+                code, kind = self.subscript(a)
+            finally:
+                self.end_ctx.pop()
+            if kind == "mask":
+                raise TranslateError("logical indexing of a 2-D cell array is not supported")
+            subs.append(code)
+            kinds.append(kind)
+        if kinds[0] == "scalar" and kinds[1] == "scalar":
+            return Ex(f"{v}({subs[0]}:{subs[0]}, {subs[1]})", T("cell", 1, "row", None, item))
+        if kinds[1] == "scalar":
+            return Ex(f"{v}({subs[0]}, {subs[1]})", T("cell", 1, "col", None, item))
+        if kinds[0] == "scalar":
+            return Ex(f"{v}({subs[0]}, {subs[1]})", T("cell", 1, "row", None, item))
+        return Ex(f"{v}({subs[0]}, {subs[1]})", T("cell", 2, "", None, item))
+
     def charmat_index(self, v: str, t: T, args: list) -> Ex:
         """m(i, :), m(i, j) and m(i, j1:j2) of a character matrix."""
         if len(args) != 2:
@@ -3430,6 +3457,8 @@ class Translator:
             return self.index_value(b, args[:2])
         if nd > 2:
             raise TranslateError("arrays with more than two dimensions are not supported")
+        if t.base == "cell" and t.rank == 2:
+            return self.cell2_index(v, t, args)
         if t.base == "char" and t.rank == 2:
             return self.charmat_index(v, t, args)
         if t.base == "char":

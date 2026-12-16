@@ -209,7 +209,7 @@ public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, fte
 public :: weekday_name, cwd_path, cwd_enter, bc_op, first_dim, first_dim_back, fscanf, sscanf
 public :: regexp_tokens1, expm_z, eig_zvec, hilb_m
 public :: regexp_tokens, cbox, textscan_words
-public :: cells_2, cell_lin2, show_cell2, disp_cell2, regexp_group1
+public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2, regexp_group1
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -5607,6 +5607,46 @@ function cbox(e) result(r)
       r(k) = cell_boxes(e%box)%c(k)
    end do
 end function cbox
+
+function cell_flat2(c) result(r)
+   ! c(:) of a 2-D cell array: its elements in column-major order, copied one by one
+   ! (reshape of arrays of this type is miscompiled by older gfortran)
+   type(cell_t), intent(in) :: c(:,:)
+   type(cell_t), allocatable :: r(:)
+   integer :: i, j, k
+   allocate(r(size(c)))
+   k = 0
+   do j = 1, size(c, 2)
+      do i = 1, size(c, 1)
+         k = k + 1
+         r(k) = c(i, j)
+      end do
+   end do
+end function cell_flat2
+
+function cell2mat_col(c) result(v)
+   ! cell2mat of a column cell array: the numeric elements (scalars, columns, or
+   ! one-column matrices) stacked into one column
+   type(cell_t), intent(in) :: c(:)
+   real(dp), allocatable :: v(:)
+   integer :: k
+   allocate(v(0))
+   do k = 1, size(c)
+      select case (c(k)%kind)
+      case (1)
+         v = [v, c(k)%x]
+      case (2)
+         v = [v, c(k)%v]
+      case (3)
+         if (size(c(k)%m, 2) /= 1 .and. size(c(k)%m) > 0) &
+            call error_stop("cell2mat: dimension mismatch")
+         v = [v, c(k)%m(:, 1)]
+      case (0)
+      case default
+         call error_stop("cell2mat: wrong type elements or mixed cells, structs, and matrices")
+      end select
+   end do
+end function cell2mat_col
 
 function cells_2(m, n) result(c)
    ! cell(m, n): m*n empty elements

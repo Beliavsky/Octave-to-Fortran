@@ -731,7 +731,7 @@ def split_program(prog) -> None:
 
 
 # x = f(x) with these f changes the class of x
-CONVERSIONS = {"o2f_row2col", "char", "double", "num2str", "str2double", "str2num", "int2str", "logical",
+CONVERSIONS = {"o2f_row2col", "cell2mat", "num2cell", "cellstr", "char", "double", "num2str", "str2double", "str2num", "int2str", "logical",
                "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"}
 
 

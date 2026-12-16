@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field
 
 from . import ast as A
-from .types import (CHAR, MIXED, REAL, UNKNOWN, T, TypeConflict, cell_item, join)
+from .types import (CHAR, MIXED, REAL, UNKNOWN, T, TypeConflict, cell_item, join, vec)
 
 
 @dataclass
@@ -388,7 +388,7 @@ def _cell_lin_elem(self, b, k, item):
     if self.mode != "emit":
         return Ex("?", item)
     flat = self.temp_for(T("cell", 1, "col", None, item))
-    self.pre.append(f"{flat} = reshape({b.code}, [size({b.code})])")
+    self.pre.append(f"{flat} = cell_flat2({b.code})")
     self.pre.append(f"if ({k} < 1 .or. {k} > size({flat})) call error_stop('index ({k}): out of bound')")
     return Ex(f"{flat}({k})%{item_component(item)}", item)
 
@@ -407,7 +407,17 @@ def _cell_literal_2d(self, rows, line):
             raise _err("cell arrays may hold strings, numeric arrays and cell arrays only", line)
         item = self.join_item(item, cell_item(x.t))
     ct = T("cell", 2, "", None, item)
-    return Ex(f"reshape({cell_list_code(self.cell_values(items, item))}, [{m}, {n}])", ct)
+    if self.mode != "emit":
+        return Ex("?", ct)
+    # element by element into a temporary (reshape of cell arrays is miscompiled by
+    # older gfortran)
+    tmp = self.temp_for(ct)
+    codes = self.cell_values(items, item)
+    self.pre.append(f"if (allocated({tmp})) deallocate({tmp})")
+    self.pre.append(f"allocate({tmp}({m}, {n}))")
+    for idx, code in enumerate(codes):
+        self.pre.append(f"{tmp}({idx % m + 1}, {idx // m + 1}) = {code}")
+    return Ex(tmp, ct)
 
 
 def cell_list_code(values: list[str]) -> str:
@@ -767,9 +777,18 @@ def aggregate_builtin(self, name: str, args: list, node):
                        line=line)
         if c.t.orient == "col":
             item = c.t.item
+            if item is None or not item.known:
+                return unknown()
+            if item == MIXED:
+                # elements of different kinds: stacked at run time
+                return Ex(f"cell2mat_col({c.code})", vec("real", "col"))
             if item is not None and item.known and item.rank == 0:
                 return self.expr(A.Postfix(op=".'", operand=cat, line=line))
-            raise _err("cell2mat of a column cell array is supported for scalar elements")
+            if item is not None and (item == MIXED or item.known and item.rank <= 2
+                                     and item.base in ("int", "real", "bool")):
+                # the elements stacked at run time (each a scalar or a column)
+                return Ex(f"cell2mat_col({c.code})", vec("real", "col"))
+            raise _err("cell2mat of a column cell array is supported for numeric elements")
         return self.expr(cat)
     if name in ("strjoin", "strsplit", "num2cell", "cellfun"):
         if name == "cellfun":
