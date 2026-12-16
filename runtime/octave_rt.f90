@@ -10259,10 +10259,18 @@ function dlmread(name, delim) result(a)
       end if
       ncols = max(ncols, size(rows(k)%v))
    end do
-   allocate(a(nl, ncols))
-   a = 0
+   ! blank lines are skipped, as Octave does
+   i = 0
    do k = 1, nl
-      a(k, 1:size(rows(k)%v)) = rows(k)%v
+      if (len_trim(buf(lines(1, k):lines(2, k))) > 0) i = i + 1
+   end do
+   allocate(a(i, ncols))
+   a = 0
+   i = 0
+   do k = 1, nl
+      if (len_trim(buf(lines(1, k):lines(2, k))) == 0) cycle
+      i = i + 1
+      a(i, 1:size(rows(k)%v)) = rows(k)%v
    end do
 end function dlmread
 

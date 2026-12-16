@@ -557,7 +557,7 @@ def paren(ex: Ex, min_prec: int, right: bool = False) -> str:
 # calls with a value that also move a file's position (kept as statements)
 FILE_POSITION_CALLS = {"fseek", "fgetl", "fgets", "fscanf", "fread", "fskipl"}
 
-NOOP_FUNCS = {"tetramesh", "polarplot", "plotmatrix", "xline", "yline", "hggroup", "quiverc", "stackedplot", "lightangle", "campos", "camtarget", "camup", "camzoom", "camva", "rotate", "bar3h", "scatterbar", 
+NOOP_FUNCS = {"tetramesh", "treeplot", "polarplot", "plotmatrix", "xline", "yline", "hggroup", "quiverc", "stackedplot", "lightangle", "campos", "camtarget", "camup", "camzoom", "camva", "rotate", "bar3h", "scatterbar", 
     "figure", "plot", "hold", "xlabel", "ylabel", "zlabel", "title", "legend", "grid", "axis",
     "subplot", "close", "clf", "drawnow", "print", "semilogx", "semilogy", "loglog", "bar",
     "hist", "histogram", "scatter", "surf", "mesh", "contour", "colorbar", "colormap", "text",

@@ -366,7 +366,7 @@ def test_sparse_and_sortrows():
 @pytest.mark.parametrize("src, msg", [
     ("c = {1, 'a'};\nk = 1;\nx = c{k};", "different types"),
     ("s.a = 1;\nfor k = 1:2\n  s = 'abc';\nend", "struct"),
-    ("y = convhulln(1);", "unsupported function"),
+    ("y = convhulln(1);\ndisp(y)", "unsupported function"),
     ("load data.mat", ".mat"),
     ("fid = fopen('a.txt');\nc = fscanf(fid, '%s');", "numeric conversions"),
     ("x = 1;\nfor k = 1:2\n  x = 'abc';\nend", "character"),

@@ -167,7 +167,7 @@ def spline_pp_rewrite(body: list) -> None:
             body.remove(st)
 
 
-EXPENSIVE_FOR_PLOTS = {"delaunay", "delaunayn", "convhull", "convhulln", "voronoi", "hsv2rgb", "interp1",
+EXPENSIVE_FOR_PLOTS = {"delaunay", "treelayout", "delaunayn", "convhull", "convhulln", "voronoi", "hsv2rgb", "interp1",
                        "lsode"}
 
 
@@ -231,22 +231,23 @@ def pure_functions(prog) -> set:
     return set(funcs) - impure
 
 
-def drop_plot_only_values(body: list, pure=frozenset()) -> None:
+def drop_plot_only_values(body: list, pure=frozenset(), protected=frozenset(), top=True) -> None:
     """x = delaunay(...) (and the like), or [a, b] = f(...) of a function with no
     visible effect, whose results are used only as arguments of graphics calls
     (which are not translated): drop the computation."""
     from .translator import NOOP_FUNCS
+    _drop_graphics_only_loops(body, NOOP_FUNCS)
     removed = True
     while removed:
-        removed = _drop_plot_only_pass(body, pure, NOOP_FUNCS)
+        removed = _drop_plot_only_pass(body, pure, NOOP_FUNCS, protected, top)
     for st in body:
         for v in vars(st).values():
             if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
-                drop_plot_only_values(v, pure)
+                drop_plot_only_values(v, pure, protected, False)
             elif isinstance(v, list):
                 for x in v:
                     if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
-                        drop_plot_only_values(x[1], pure)
+                        drop_plot_only_values(x[1], pure, protected, False)
 
 
 def drop_unused_triangulations(body: list) -> None:
@@ -282,18 +283,61 @@ def drop_unused_triangulations(body: list) -> None:
                         drop_unused_triangulations(x[1])
 
 
-def _drop_plot_only_pass(body: list, pure, NOOP_FUNCS) -> bool:
+def _graphics_only(stmts, NOOP_FUNCS) -> bool:
+    """Statements that only draw (calls of graphics functions, which are not
+    translated), possibly inside if and for."""
+    for st in stmts:
+        if isinstance(st, A.Comment):
+            continue
+        if isinstance(st, A.ExprStmt) and isinstance(st.expr, A.Index) \
+                and isinstance(st.expr.base, A.Id) and st.expr.base.name in NOOP_FUNCS:
+            continue
+        if isinstance(st, A.ExprStmt) and isinstance(st.expr, A.Id) and st.expr.name in NOOP_FUNCS:
+            continue
+        if isinstance(st, A.Command) and st.words and st.words[0] in NOOP_FUNCS:
+            continue
+        if isinstance(st, A.For) and _graphics_only(st.body, NOOP_FUNCS):
+            continue
+        if isinstance(st, A.If) and all(_graphics_only(b, NOOP_FUNCS) for _, b in st.clauses) \
+                and _graphics_only(st.else_body or [], NOOP_FUNCS):
+            continue
+        return False
+    return True
+
+
+def _drop_graphics_only_loops(body: list, NOOP_FUNCS) -> None:
+    """for loops whose bodies only draw: dropped (with them, the uses of the values
+    they would plot)."""
+    k = 0
+    while k < len(body):
+        st = body[k]
+        if isinstance(st, A.For) and st.body and _graphics_only(st.body, NOOP_FUNCS):
+            del body[k]
+            continue
+        for v in vars(st).values():
+            if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
+                _drop_graphics_only_loops(v, NOOP_FUNCS)
+            elif isinstance(v, list):
+                for x in v:
+                    if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
+                        _drop_graphics_only_loops(x[1], NOOP_FUNCS)
+        k += 1
+
+
+def _drop_plot_only_pass(body: list, pure, NOOP_FUNCS, protected=frozenset(), top=True) -> bool:
     """One pass of drop_plot_only_values over body; True if a statement was dropped."""
     removed_any = False
     for st in list(body):
         if not (isinstance(st, A.Assign) and st.targets
                 and all(isinstance(t, (A.Id, A.Tilde)) for t in st.targets)
                 and isinstance(st.expr, A.Index) and isinstance(st.expr.base, A.Id)
-                and (st.expr.base.name in EXPENSIVE_FOR_PLOTS and len(st.targets) == 1
+                and (st.expr.base.name in EXPENSIVE_FOR_PLOTS
                      or st.expr.base.name in pure)
                 and not st.printed):
             continue
         names = {t.name for t in st.targets if isinstance(t, A.Id)}
+        if names & set(protected):
+            continue        # a function's result (or a global): used by its caller
         ok, used = True, False
         graphics_ids = set()
         for n in _walk(body):
@@ -305,16 +349,32 @@ def _drop_plot_only_pass(body: list, pure, NOOP_FUNCS) -> bool:
                         if isinstance(m, A.Id) and m.name in names:
                             graphics_ids.add(id(m))
                             used = True
+        def droppable(a):
+            # another assignment of the names that is itself a plot-only value
+            return isinstance(a, A.Assign) and a.targets \
+                and all(isinstance(t, (A.Id, A.Tilde)) for t in a.targets) \
+                and isinstance(a.expr, A.Index) and isinstance(a.expr.base, A.Id) \
+                and (a.expr.base.name in EXPENSIVE_FOR_PLOTS or a.expr.base.name in pure) \
+                and not a.printed \
+                and {t.name for t in a.targets if isinstance(t, A.Id)} == names
+        others = []
         for n in _walk(body):
-            if isinstance(n, A.Id) and n.name in names and id(n) not in graphics_ids \
-                    and not any(n is t for t in st.targets):
-                ok = False
-                break
             if isinstance(n, A.Assign) and n is not st and any(
                     isinstance(t, A.Id) and t.name in names for t in n.targets):
+                if not droppable(n):
+                    ok = False
+                    break
+                others.append(n)
+                continue
+            if isinstance(n, A.Id) and n.name in names and id(n) not in graphics_ids \
+                    and not any(n is t for t in st.targets) \
+                    and not any(n is t for a in others for t in a.targets) \
+                    and not any(n is t for a in _walk(body) if droppable(a) for t in a.targets):
                 ok = False
                 break
-        if ok and used:
+        if ok and (used or top):
+            # used only by graphics calls (or, seen over the whole body, not at all):
+            # the computation goes
             body.remove(st)
             removed_any = True
     return removed_any
@@ -696,9 +756,11 @@ def split_program(prog) -> None:
     for f in prog.functions.values():
         drop_unused_triangulations(f.body)
     pure = pure_functions(prog)
-    drop_plot_only_values(prog.body, pure)
+    drop_plot_only_values(prog.body, pure, {n for st in _walk(prog.body) if isinstance(st, A.Global)
+                                            for n in st.names})
     for f in prog.functions.values():
-        drop_plot_only_values(f.body, pure)
+        glob = {n for st in _walk(f.body) if isinstance(st, A.Global) for n in st.names}
+        drop_plot_only_values(f.body, pure, set(f.outputs) | glob)
     spline_pp_rewrite(prog.body)
     for f in prog.functions.values():
         spline_pp_rewrite(f.body)
@@ -788,6 +850,14 @@ def _reorient_target(st, params=()):
                 isinstance(n, A.Id) and n.name == name for n in _walk(e.args[1:])):
             return name
         return None
+    if isinstance(e, A.Index) and isinstance(e.base, A.Id) and e.base.name == name \
+            and len(e.args) == 2 and sum(isinstance(a, A.Colon) for a in e.args) == 1 \
+            and not any(isinstance(n, A.Id) and n.name == name for n in _walk(e.args)):
+        # x = x(:, k) or x = x(k, :) with k a scalar literal or variable: a matrix x
+        # becomes a vector
+        k = e.args[0] if isinstance(e.args[1], A.Colon) else e.args[1]
+        if isinstance(k, A.Num) or isinstance(k, A.Id):
+            return name
     if isinstance(e, A.Postfix):
         e = e.operand
     if isinstance(e, A.Index) and len(e.args) == 1 and isinstance(e.args[0], A.Colon):
