@@ -197,7 +197,7 @@ public :: lu_sub, qr_sub, chol_sub, unique_sub, find_rc, sparse_build, spdiags_b
 public :: sind, cosd, tand, asind, acosd, atand, sec, csc, cot, sech, csch, coth, asec, acsc, acot, asech, acsch, acoth, cbrt
 public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek
 public :: weekday_name, cwd_path, cwd_enter, bc_op, first_dim, first_dim_back, fscanf, sscanf
-public :: regexp_tokens1, expm_z, eig_zvec, regexp_group1
+public :: regexp_tokens1, expm_z, eig_zvec, hilb_m, regexp_group1
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -13914,6 +13914,19 @@ function first_dim_back_l(r, x) result(y)
       y = r
    end if
 end function first_dim_back_l
+
+function hilb_m(n) result(h)
+   ! the Hilbert matrix, as Octave's hilb.m: row i is 1 ./ (i:i+n-1)
+   integer, intent(in) :: n
+   real(dp), allocatable :: h(:,:)
+   integer :: i, j
+   allocate(h(max(n, 0), max(n, 0)))
+   do i = 1, n
+      do j = 1, n
+         h(i, j) = 1.0_dp / real(i + j - 1, dp)
+      end do
+   end do
+end function hilb_m
 
 function bc_op(a, b, op) result(c)
    ! a op b with Octave's broadcasting: each dimension equal, or 1 in one operand
