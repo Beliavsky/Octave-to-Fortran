@@ -2278,13 +2278,22 @@ def _builtin(self, name: str, args: list):
         x = self.to_num(exs[0])
         if nargs == 2:
             a = args[1]
+            inner = a.args[0] if isinstance(a, A.Index) and isinstance(a.base, A.Id) \
+                and a.base.name == "size" and len(a.args) == 1 else a
+            if not isinstance(a, A.Matrix) and not self.expr(inner).t.known:
+                return unknown()
             if isinstance(a, A.Matrix) and len(a.rows) == 1 and len(a.rows[0]) == 2:
                 dims = a.rows[0]
             elif isinstance(a, A.Index) and isinstance(a.base, A.Id) and a.base.name == "size" \
-                    and len(a.args) == 1 and self.expr(a.args[0]).t.rank == 2:
-                # reshape(x, size(A)) with A a matrix
+                    and len(a.args) == 1 and (self.expr(a.args[0]).t.rank in (1, 2)
+                                              or self.expr(a.args[0]).t.base == "empty"):
+                # reshape(x, size(A)) with A a matrix or a vector
                 dims = [A.Index(A.Id("size", 0), [a.args[0], A.Num("1", 0)], 0),
                         A.Index(A.Id("size", 0), [a.args[0], A.Num("2", 0)], 0)]
+            elif isinstance(a, A.Id) and self.expr(a).t.rank == 1:
+                # reshape(x, d) with d a vector of two dimensions
+                dims = [A.Index(A.Id(a.name, 0), [A.Num("1", 0)], 0),
+                        A.Index(A.Id(a.name, 0), [A.Num("2", 0)], 0)]
             else:
                 raise TranslateError("reshape needs two dimensions")
         else:
