@@ -208,7 +208,8 @@ public :: sind, cosd, tand, asind, acosd, atand, sec, csc, cot, sech, csch, coth
 public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek
 public :: weekday_name, cwd_path, cwd_enter, bc_op, first_dim, first_dim_back, fscanf, sscanf
 public :: regexp_tokens1, expm_z, eig_zvec, hilb_m
-public :: regexp_tokens, cbox, textscan_words, regexp_group1
+public :: regexp_tokens, cbox, textscan_words
+public :: cells_2, cell_lin2, show_cell2, disp_cell2, regexp_group1
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -228,13 +229,13 @@ end interface cells
 
 interface show
    module procedure show_r0, show_r1, show_r2, show_i0, show_i1, show_i2, show_l0, show_l1, &
-                    show_l2, show_c, show_cell, show_z0, show_z1, show_z2, show_cm
+                    show_l2, show_c, show_cell, show_cell2, show_z0, show_z1, show_z2, show_cm
    module procedure show_r3, show_i3, show_l3
 end interface show
 
 interface disp
    module procedure disp_r0, disp_r1, disp_r2, disp_i0, disp_i1, disp_i2, disp_l0, disp_l1, &
-                    disp_l2, disp_c, disp_cell, disp_z0, disp_z1, disp_z2, disp_cm
+                    disp_l2, disp_c, disp_cell, disp_cell2, disp_z0, disp_z1, disp_z2, disp_cm
    module procedure disp_r3, disp_i3, disp_l3
 end interface disp
 
@@ -466,6 +467,7 @@ end interface isequal
 interface ensure_size
    module procedure ensure_size_r1, ensure_size_i1, ensure_size_l1, ensure_size_r2, &
                     ensure_size_i2, ensure_size_l2, ensure_size_cell, ensure_size_z1, ensure_size_z2
+   module procedure ensure_size_cell2
    module procedure ensure_size_r2_lin, ensure_size_i2_lin, ensure_size_r3, ensure_size_i3, &
                     ensure_size_l3, ensure_size_z2_lin
 end interface ensure_size
@@ -5605,6 +5607,73 @@ function cbox(e) result(r)
       r(k) = cell_boxes(e%box)%c(k)
    end do
 end function cbox
+
+function cells_2(m, n) result(c)
+   ! cell(m, n): m*n empty elements
+   integer, intent(in) :: m, n
+   type(cell_t), allocatable :: c(:,:)
+   allocate(c(max(m, 0), max(n, 0)))
+end function cells_2
+
+function cell_lin2(c, k) result(e)
+   ! c{k} of a 2-D cell array: element k in column-major order
+   type(cell_t), intent(in) :: c(:,:)
+   integer, intent(in) :: k
+   type(cell_t) :: e
+   if (k < 1 .or. k > size(c)) call error_stop("index (" // trim(i2s(k)) // &
+      "): out of bound " // trim(i2s(size(c))))
+   e = c(1 + mod(k - 1, size(c, 1)), 1 + (k - 1) / size(c, 1))
+end function cell_lin2
+
+subroutine show_cell2(name, c)
+   ! display of a 2-D cell array: its elements in column-major order, labelled [i,j]
+   character(len=*), intent(in) :: name
+   type(cell_t), intent(in) :: c(:,:)
+   if (size(c) == 0) then
+      call put_line(name // " = {}(" // trim(i2s(size(c, 1))) // "x" // trim(i2s(size(c, 2))) // ")")
+      return
+   end if
+   call put_line(name // " =")
+   call cell_body2(c)
+   call put_line("")
+end subroutine show_cell2
+
+subroutine disp_cell2(c)
+   type(cell_t), intent(in) :: c(:,:)
+   if (size(c) == 0) return
+   call cell_body2(c)
+end subroutine disp_cell2
+
+subroutine cell_body2(c)
+   type(cell_t), intent(in) :: c(:,:)
+   integer :: i, j
+   call put_line("{")
+   ind = ind + 2
+   do j = 1, size(c, 2)
+      do i = 1, size(c, 1)
+         call cell_show_elem("[" // trim(i2s(i)) // "," // trim(i2s(j)) // "]", c(i, j))
+      end do
+   end do
+   ind = ind - 2
+   call put_line("}")
+end subroutine cell_body2
+
+subroutine ensure_size_cell2(x, m, n)
+   ! a 2-D cell array grown to at least m x n (new elements empty)
+   type(cell_t), allocatable, intent(inout) :: x(:,:)
+   integer, intent(in) :: m, n
+   type(cell_t), allocatable :: t(:,:)
+   integer :: i, j
+   if (.not. allocated(x)) allocate(x(0, 0))
+   if (size(x, 1) >= m .and. size(x, 2) >= n) return
+   allocate(t(max(m, size(x, 1)), max(n, size(x, 2))))
+   do j = 1, size(x, 2)
+      do i = 1, size(x, 1)
+         t(i, j) = x(i, j)
+      end do
+   end do
+   call move_alloc(t, x)
+end subroutine ensure_size_cell2
 
 function cells_1(n) result(c)
    ! cell(1, n): n empty elements

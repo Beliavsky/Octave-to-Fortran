@@ -4514,7 +4514,8 @@ class Translator:
         t = self.canon(t)
         if t.base in ("struct", "cell"):
             tn = self.type_name(t.target) if t.base == "struct" else "cell_t"
-            dims = "(:)" if t.rank == 1 or t.base == "cell" else ""
+            dims = "(:,:)" if t.base == "cell" and t.rank == 2 else \
+                "(:)" if t.rank == 1 or t.base == "cell" else ""
             attrs = ", allocatable" if dims and intent != "in" else ""
             if intent:
                 attrs += f", intent({intent})"

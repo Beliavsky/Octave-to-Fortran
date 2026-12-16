@@ -150,6 +150,10 @@ def join_t(self, a: T, b: T) -> T:
         if a.base != b.base:
             raise TypeConflict("a variable holds both a cell array and another kind of value")
         item = self.join_item(a.item, b.item)
+        if a.rank == 2 or b.rank == 2:
+            if a.rank != b.rank:
+                raise TypeConflict("a variable holds both a 1-D and a 2-D cell array")
+            return T("cell", 2, "", None, item)
         return T("cell", 1, a.orient or b.orient or "row", None, item)
     return join(a, b)
 
@@ -258,7 +262,19 @@ def expr_field(self, e: A.Field):
 
 
 def cell_subscript(self, b, args: list, line: int = 0) -> str:
-    """Scalar subscript of c{...}."""
+    """Scalar subscript of c{...} ("i, j" for a 2-D cell array)."""
+    if len(args) == 2 and b.t.rank == 2:
+        subs = []
+        for d, a in enumerate(args):
+            self.end_ctx.append((b.code, b.t, d, 2))
+            try:
+                code, kind = self.subscript(a)
+            finally:
+                self.end_ctx.pop()
+            if kind != "scalar":
+                raise _err("c{i, j} of a 2-D cell array needs scalar subscripts", line)
+            subs.append(code)
+        return ", ".join(subs)
     if len(args) == 2:
         one = [isinstance(a, A.Num) and a.text == "1" for a in args]
         if one[0]:
@@ -302,16 +318,30 @@ def expr_cellindex(self, e: A.CellIndex):
         tmp = self.temp_for(b.t)
         self.pre.append(f"{tmp} = {b.code}")
         b = Ex(tmp, b.t)
-    sub = self.cell_subscript(b, e.args, e.line)
     item = self.canon(b.t.item) if b.t.item is not None else UNKNOWN
+    if b.t.rank == 2 and len(e.args) == 1:
+        # c{k} of a 2-D cell array: element k in column-major order
+        self.end_ctx.append((b.code, b.t, 0, 1))
+        try:
+            k, kind = self.subscript(e.args[0])
+        finally:
+            self.end_ctx.pop()
+        if kind != "scalar":
+            raise _err("c{...} with several indices is supported only as a printf argument "
+                       "or in [c{:}]", e.line)
+        elem = f"cell_lin2({b.code}, {k})"
+    else:
+        elem = f"{b.code}({self.cell_subscript(b, e.args, e.line)})"
     if item == MIXED:
         raise _err("c{i} on a cell array whose elements have different types", e.line)
     if not item.known:
         return unknown()
     if item.base == "cell":
         # a cell array held in a cell array
-        return Ex(f"cbox({b.code}({sub}))", item)
-    return Ex(f"{b.code}({sub})%{item_component(item)}", item)
+        return Ex(f"cbox({elem})", item)
+    if elem.startswith("cell_lin2("):
+        return _cell_lin_elem(self, b, k, item)
+    return Ex(f"{elem}%{item_component(item)}", item)
 
 
 def cell_values(self, items: list, item: T) -> list[str]:
@@ -336,8 +366,10 @@ def expr_cell_literal(self, e: A.Cell):
         nodes, orient = rows[0], "row"
     elif all(len(r) == 1 for r in rows):
         nodes, orient = [r[0] for r in rows], "col"
+    elif all(len(r) == len(rows[0]) for r in rows):
+        return _cell_literal_2d(self, rows, e.line)
     else:
-        raise _err("2-D cell arrays are not supported", e.line)
+        raise _err("vertical dimensions mismatch in a cell array literal", e.line)
     items = [self.expr(n) for n in nodes]
     if any(not x.t.known for x in items):
         return unknown()
@@ -347,6 +379,35 @@ def expr_cell_literal(self, e: A.Cell):
             raise _err("cell arrays may hold strings, numeric arrays and cell arrays only", e.line)
         item = self.join_item(item, cell_item(x.t))
     return Ex(cell_list_code(self.cell_values(items, item)), T("cell", 1, orient, None, item))
+
+
+def _cell_lin_elem(self, b, k, item):
+    """c{k} of a 2-D cell array: the element in column-major order (a function result
+    cannot be followed by %component, so the element goes to a temporary)."""
+    from .translator import Ex
+    if self.mode != "emit":
+        return Ex("?", item)
+    flat = self.temp_for(T("cell", 1, "col", None, item))
+    self.pre.append(f"{flat} = reshape({b.code}, [size({b.code})])")
+    self.pre.append(f"if ({k} < 1 .or. {k} > size({flat})) call error_stop('index ({k}): out of bound')")
+    return Ex(f"{flat}({k})%{item_component(item)}", item)
+
+
+def _cell_literal_2d(self, rows, line):
+    """{a b; c d}: a 2-D cell array (the elements listed column by column)."""
+    from .translator import Ex, unknown
+    m, n = len(rows), len(rows[0])
+    cols = [rows[i][j] for j in range(n) for i in range(m)]
+    items = [self.expr(x) for x in cols]
+    if any(not x.t.known for x in items):
+        return unknown()
+    item = UNKNOWN
+    for x in items:
+        if x.t.base in ("struct", "func"):
+            raise _err("cell arrays may hold strings, numeric arrays and cell arrays only", line)
+        item = self.join_item(item, cell_item(x.t))
+    ct = T("cell", 2, "", None, item)
+    return Ex(f"reshape({cell_list_code(self.cell_values(items, item))}, [{m}, {n}])", ct)
 
 
 def cell_list_code(values: list[str]) -> str:
@@ -429,6 +490,12 @@ def path_type(self, cur: T, path: list, rt: T, key: tuple, line: int) -> T:
             if rt.base in ("struct", "func"):
                 raise _err("cell arrays may hold strings, numeric arrays and cell arrays only", line)
             new_item = cell_item(rt)
+        if cur.base == "cell" and cur.rank == 2:
+            return T("cell", 2, "", None, self.join_item(item, new_item))
+        one = [isinstance(a, A.Num) and a.text == "1" for a in arg]
+        if cur.base != "cell" and len(arg) == 2 and not any(one):
+            # c{i, j} = v creating a cell array: two-dimensional
+            return T("cell", 2, "", None, self.join_item(item, new_item))
         orient = cur.orient if cur.base == "cell" else "row"
         if cur.base != "cell" and len(arg) == 2 and isinstance(arg[1], A.Num) and arg[1].text == "1":
             orient = "col"
@@ -659,6 +726,8 @@ def aggregate_builtin(self, name: str, args: list, node):
             # cell(n), used through one subscript: its n*n elements in a row
             n = dims[0]
             return Ex(f"cells(({n}) * ({n}))", T("cell", 1, "row", None, UNKNOWN))
+        if rank == 2 and len(dims) == 2:
+            return Ex(f"cells_2({dims[0]}, {dims[1]})", T("cell", 2, "", None, UNKNOWN))
         if rank == 2:
             raise _err("2-D cell arrays are not supported; use cell(1, n)")
         n = dims[0] if dims else "1"
@@ -849,7 +918,7 @@ def component_decl(self, t: T, name: str) -> str:
         tn = self.type_name(t.target)
         return f"type({tn}), allocatable :: {name}(:)" if t.rank else f"type({tn}) :: {name}"
     if t.base == "cell":
-        return f"type(cell_t), allocatable :: {name}(:)"
+        return f"type(cell_t), allocatable :: {name}{'(:,:)' if t.rank == 2 else '(:)'}"
     if t.base == "char":
         return f"character(len=:), allocatable :: {name}"
     ft = {"int": "integer", "real": "real(dp)", "bool": "logical", "complex": "complex(dp)"}[t.base]
