@@ -621,6 +621,42 @@ def _cwd_rmpath_rewrite(prog: A.Program, main: Path) -> None:
                                     printed=False, line=0))
 
 
+def _inline_rewrite(prog: A.Program) -> None:
+    """inline('expr', 'x', 'y') (the old string form of an anonymous function, with
+    its argument names given): @(x, y) expr."""
+    def conv(node):
+        if isinstance(node, A.Index) and isinstance(node.base, A.Id) and node.base.name == "inline" \
+                and len(node.args) >= 2 and all(isinstance(a, A.Str) for a in node.args):
+            names = [a.value.strip() for a in node.args[1:]]
+            if all(re.fullmatch(r"[A-Za-z]\w*", n) for n in names):
+                body = node.args[0].value
+                if "p" in names:
+                    # Octave 6.2's inline cannot evaluate a function of an argument named
+                    # p ("'p' undefined"): a call stops there, as in Octave
+                    body = "error(\"'p' undefined\")"
+                try:
+                    sub = parse(f"o2f_inline_tmp = @({', '.join(names)}) {body};")
+                except OctaveSyntaxError:
+                    return node
+                anon = sub.body[0].expr
+                return anon
+        for k, v in vars(node).items():
+            if isinstance(v, A.Node):
+                setattr(node, k, conv(v))
+            elif isinstance(v, list):
+                v[:] = [conv(x) if isinstance(x, A.Node) else
+                        tuple(conv(y) if isinstance(y, A.Node) else
+                              [conv(z) if isinstance(z, A.Node) else z for z in y] if isinstance(y, list) else y
+                              for y in x) if isinstance(x, tuple) else x
+                        for x in v]
+        return node
+    for st in prog.body:
+        conv(st)
+    for f in prog.functions.values():
+        for st in f.body:
+            conv(st)
+
+
 def _polyfit_rewrite(prog: A.Program) -> None:
     """[p, S] = polyfit(x, y, n) and [p, S, mu] = polyfit(...): a function following
     Octave's polyfit.m (pivoted QR; S with yf, X, R, C, df and normr)."""
@@ -728,6 +764,7 @@ def translate_source(src: str, name: str = "main", search_dirs=None) -> tuple[st
         load_function_files(prog, [Path(d) for d in search_dirs])
     _ode_events_rewrite(prog)
     _polyfit_rewrite(prog)
+    _inline_rewrite(prog)
     _eigs_rewrite(prog)
     if search_dirs:
         load_function_files(prog, [Path(d) for d in search_dirs])

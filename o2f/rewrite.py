@@ -732,8 +732,53 @@ def struct_array_ctor_rewrite(body: list) -> None:
         body[i:i + 1] = new
 
 
+def _const_truth(e):
+    """True or False for a condition that is a constant (true, false, 1, 0), else None."""
+    if isinstance(e, A.Id) and e.name in ("true", "false"):
+        return e.name == "true"
+    if isinstance(e, A.Num) and not e.is_imag:
+        try:
+            return float(e.text) != 0.0
+        except ValueError:
+            return None
+    if isinstance(e, A.Index) and isinstance(e.base, A.Id) and e.base.name in ("true", "false") \
+            and not e.args:
+        return e.base.name == "true"
+    return None
+
+
+def constant_if_rewrite(body: list) -> None:
+    """if true ... else ... end (a switch left in the source): the branch taken, in
+    place of the if (the other branch never runs)."""
+    k = 0
+    while k < len(body):
+        st = body[k]
+        if isinstance(st, A.If) and st.clauses:
+            truth = _const_truth(st.clauses[0][0])
+            if truth is True:
+                body[k:k + 1] = st.clauses[0][1]
+                continue
+            if truth is False:
+                if len(st.clauses) > 1:
+                    st.clauses = st.clauses[1:]
+                    continue
+                body[k:k + 1] = st.else_body or []
+                continue
+        for v in vars(st).values():
+            if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
+                constant_if_rewrite(v)
+            elif isinstance(v, list):
+                for x in v:
+                    if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
+                        constant_if_rewrite(x[1])
+        k += 1
+
+
 def split_program(prog) -> None:
     ALIASES.clear()
+    constant_if_rewrite(prog.body)
+    for f in prog.functions.values():
+        constant_if_rewrite(f.body)
     inline_struct_query_rewrite(prog.body)
     for f in prog.functions.values():
         inline_struct_query_rewrite(f.body)

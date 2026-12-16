@@ -421,3 +421,10 @@ def test_rmpath_of_own_directory(tmp_path):
     code, _ = translate_file(d / "main_test.m")
     assert "call cwd_path(0)" in code
     assert 'call cwd_enter(' in code and '"second_fn")' in code
+
+
+def test_inline_argument_p():
+    # Octave 6.2's inline cannot evaluate a function of an argument named p: the
+    # call stops with its error
+    code = tr("h = inline('2*p', 'p');\ndisp(h(3))")
+    assert "error_value(" in code and "'p' undefined" in code

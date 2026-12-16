@@ -2200,6 +2200,11 @@ def _builtin(self, name: str, args: list):
         if k:
             return _ex(f"diag([{self.to_real(x).code}]{k})", mat("real"))
         return x
+    if name == "error" and nargs == 1 and _is_str(args[0]):
+        # error('...') where a value is expected (an anonymous function's body): it
+        # stops the program when evaluated
+        from .translator import fortran_string
+        return _ex(f"error_value({fortran_string(args[0].value)})", REAL)
     if name == "hilb" and nargs == 1:
         return _ex(f"hilb_m({self.to_int(exs[0]).code})", mat("real"))
     if name == "magic" and nargs == 1:
