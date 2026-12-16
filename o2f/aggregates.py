@@ -108,8 +108,15 @@ def join_item(self, a: T, b: T) -> T:
         return a
     if a == MIXED or b == MIXED:
         return MIXED
-    if a.base in ("struct", "cell", "func") or b.base in ("struct", "cell", "func"):
-        raise _err("cell arrays may hold strings and numeric arrays only")
+    if a.base == "cell" and b.base == "cell":
+        # cell arrays inside a cell array: their elements joined
+        ai = a.item if a.item is not None else UNKNOWN
+        bi = b.item if b.item is not None else UNKNOWN
+        return T("cell", 1, "row", None, self.join_item(ai, bi))
+    if a.base == "cell" or b.base == "cell":
+        return MIXED
+    if a.base in ("struct", "func") or b.base in ("struct", "func"):
+        raise _err("cell arrays may hold strings, numeric arrays and cell arrays only")
     try:
         return join(a, b)
     except TypeConflict:
@@ -301,6 +308,9 @@ def expr_cellindex(self, e: A.CellIndex):
         raise _err("c{i} on a cell array whose elements have different types", e.line)
     if not item.known:
         return unknown()
+    if item.base == "cell":
+        # a cell array held in a cell array
+        return Ex(f"cbox({b.code}({sub}))", item)
     return Ex(f"{b.code}({sub})%{item_component(item)}", item)
 
 
@@ -308,7 +318,7 @@ def cell_values(self, items: list, item: T) -> list[str]:
     """to_cell(...) constructors for the elements of a cell literal."""
     codes = []
     for x in items:
-        if item != MIXED and item.known and x.t.base != "char":
+        if item != MIXED and item.known and x.t.base not in ("char", "cell"):
             x2 = self.to_real(self.to_num(x)) if x.t.base in ("int", "bool") else x
             code = self.convert(x2, item)
         else:
@@ -333,8 +343,8 @@ def expr_cell_literal(self, e: A.Cell):
         return unknown()
     item = UNKNOWN
     for x in items:
-        if x.t.base in ("cell", "struct", "func"):
-            raise _err("cell arrays may hold strings and numeric arrays only", e.line)
+        if x.t.base in ("struct", "func"):
+            raise _err("cell arrays may hold strings, numeric arrays and cell arrays only", e.line)
         item = self.join_item(item, cell_item(x.t))
     return Ex(cell_list_code(self.cell_values(items, item)), T("cell", 1, orient, None, item))
 
@@ -416,8 +426,11 @@ def path_type(self, cur: T, path: list, rt: T, key: tuple, line: int) -> T:
         if rest:
             new_item = self.path_type(item, rest, rt, key + ("{}",), line)
         else:
-            if rt.base in ("cell", "struct", "func"):
-                raise _err("cell arrays may hold strings and numeric arrays only", line)
+            if rt.base in ("struct", "func"):
+                raise _err("cell arrays may hold strings, numeric arrays and cell arrays only", line)
+            if rt.base == "cell" and rest:
+                raise _err("assignment into a cell array inside a cell array (c{i}{j} = ...) "
+                           "is not supported", line)
             new_item = cell_item(rt)
         orient = cur.orient if cur.base == "cell" else "row"
         if cur.base != "cell" and len(arg) == 2 and isinstance(arg[1], A.Num) and arg[1].text == "1":
@@ -503,7 +516,8 @@ def path_code(self, code: str, t: T, path: list, rhs, root: str, line: int) -> l
                 lines.append(f"{code} = cell_append({code}, {self.cell_values([rhs], item)[0]})")
                 return lines
             sub = self.cell_subscript(Ex(code, t), arg, line)
-            if grow and i == 0:
+            if i == 0:
+                # c{k} = v past the end grows c, as in Octave
                 lines.append(f"call ensure_size({code}, {sub})")
             if last:
                 lines.append(f"{code}({sub}) = {self.cell_values([rhs], item)[0]}")

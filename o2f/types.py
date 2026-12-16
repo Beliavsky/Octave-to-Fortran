@@ -189,6 +189,9 @@ def cell_item(t: T) -> T:
         return T("real", t.rank, t.orient)
     if t.base == "empty":
         return T("real", 2)
+    if t.base == "cell":
+        # a cell array inside a cell array (stored as a row)
+        return T("cell", 1, "row", None, t.item)
     return T(t.base, t.rank, t.orient)
 
 

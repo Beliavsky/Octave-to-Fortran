@@ -61,12 +61,22 @@ integer, save :: ind = 0
 ! An element of a cell array: an empty value, a real scalar, vector or matrix,
 ! or a string.  Numbers are stored as reals.
 type, public :: cell_t
-   integer :: kind = 0
+   integer :: kind = 0       ! 1 scalar, 2 vector, 3 matrix, 4 string, 5 cell array
    real(dp) :: x = 0.0_dp
    real(dp), allocatable :: v(:)
    real(dp), allocatable :: m(:,:)
    character(len=:), allocatable :: s
+   integer :: box = 0        ! kind 5: the cell array is cell_boxes(box)%c
 end type cell_t
+
+! cell arrays held in cell arrays: a table of entries that never change once
+! written (a type holding its own type would be recursive, which older gfortran
+! miscompiles)
+type :: cell_box_t
+   type(cell_t), allocatable :: c(:)
+end type cell_box_t
+type(cell_box_t), allocatable, save :: cell_boxes(:)
+integer, save :: n_cell_boxes = 0
 
 ! ------------------------------------------------------------------ formulas
 ! str2func of a string made at run time: the formula is compiled to postfix code
@@ -197,7 +207,8 @@ public :: lu_sub, qr_sub, chol_sub, unique_sub, find_rc, sparse_build, spdiags_b
 public :: sind, cosd, tand, asind, acosd, atand, sec, csc, cot, sech, csch, coth, asec, acsc, acot, asech, acsch, acoth, cbrt
 public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, ftell, fseek
 public :: weekday_name, cwd_path, cwd_enter, bc_op, first_dim, first_dim_back, fscanf, sscanf
-public :: regexp_tokens1, expm_z, eig_zvec, hilb_m, regexp_group1
+public :: regexp_tokens1, expm_z, eig_zvec, hilb_m
+public :: regexp_tokens, cbox, regexp_group1
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -208,7 +219,7 @@ end interface oarg
 
 interface to_cell
    module procedure to_cell_r0, to_cell_i0, to_cell_l0, to_cell_r1, to_cell_i1, to_cell_r2, &
-                    to_cell_i2, to_cell_c
+                    to_cell_i2, to_cell_c, to_cell_cc
 end interface to_cell
 
 interface cells
@@ -5557,6 +5568,44 @@ function to_cell_c(x) result(c)
    c%s = x
 end function to_cell_c
 
+function to_cell_cc(x) result(c)
+   ! a cell array as an element of a cell array: a new entry of the table
+   type(cell_t), intent(in) :: x(:)
+   type(cell_t) :: c
+   type(cell_box_t), allocatable :: grown(:)
+   integer :: k
+   if (.not. allocated(cell_boxes)) allocate(cell_boxes(16))
+   if (n_cell_boxes == size(cell_boxes)) then
+      allocate(grown(2 * size(cell_boxes)))
+      do k = 1, n_cell_boxes
+         call move_alloc(cell_boxes(k)%c, grown(k)%c)
+      end do
+      call move_alloc(grown, cell_boxes)
+   end if
+   n_cell_boxes = n_cell_boxes + 1
+   allocate(cell_boxes(n_cell_boxes)%c(size(x)))
+   do k = 1, size(x)
+      cell_boxes(n_cell_boxes)%c(k) = x(k)
+   end do
+   c%kind = 5
+   c%box = n_cell_boxes
+end function to_cell_cc
+
+function cbox(e) result(r)
+   ! the cell array held by a cell element (none for an element of another kind)
+   type(cell_t), intent(in) :: e
+   type(cell_t), allocatable :: r(:)
+   integer :: k
+   if (e%kind /= 5 .or. e%box < 1) then
+      allocate(r(0))
+      return
+   end if
+   allocate(r(size(cell_boxes(e%box)%c)))
+   do k = 1, size(r)
+      r(k) = cell_boxes(e%box)%c(k)
+   end do
+end function cbox
+
 function cells_1(n) result(c)
    ! cell(1, n): n empty elements
    integer, intent(in) :: n
@@ -5586,10 +5635,19 @@ function oarg_cells(c) result(a)
    allocate(a%v(0))
 end function oarg_cells
 
-subroutine cell_show_elem(label, e)
+recursive subroutine cell_show_elem(label, e)
    character(len=*), intent(in) :: label
    type(cell_t), intent(in) :: e
    select case (e%kind)
+   case (5)
+      ! a cell array inside a cell array: its own braces, two places further in
+      if (size(cell_boxes(e%box)%c) == 0) then
+         call put_line(label // " = {}(0x0)")
+      else
+         call put_line(label // " =")
+         call cell_body(cell_boxes(e%box)%c, .false.)
+         call put_line("")
+      end if
    case (1)
       call show_r0(label, e%x)
    case (2)
@@ -5603,7 +5661,7 @@ subroutine cell_show_elem(label, e)
    end select
 end subroutine cell_show_elem
 
-subroutine cell_body(c, col)
+recursive subroutine cell_body(c, col)
    type(cell_t), intent(in) :: c(:)
    logical, intent(in) :: col
    integer :: k
@@ -7917,6 +7975,48 @@ function regexp_group1(s, pat, icase, k) result(t)
    if (rx_cap(2 * k) > 0 .and. rx_cap(2 * k + 1) >= rx_cap(2 * k)) &
       t = s(rx_cap(2 * k):rx_cap(2 * k + 1) - 1)
 end function regexp_group1
+
+function regexp_tokens(s, pat, icase) result(c)
+   ! regexp(s, pat, 'tokens'): for each match a cell array of its groups (groups that
+   ! take no part are left out; none without groups)
+   character(len=*), intent(in) :: s, pat
+   logical, intent(in) :: icase
+   type(cell_t), allocatable :: c(:), t(:), grown(:)
+   integer :: pos, ms, me, k, n, nt
+   call rx_compile(pat, icase)
+   rx_str = s
+   allocate(c(0))
+   pos = 1
+   do while (pos <= len(s) + 1)
+      if (.not. rx_search(pos, ms, me)) exit
+      nt = 0
+      do k = 1, rx_ncap
+         if (rx_cap(2 * k) > 0 .and. rx_cap(2 * k + 1) >= rx_cap(2 * k)) nt = nt + 1
+      end do
+      allocate(t(nt))
+      nt = 0
+      do k = 1, rx_ncap
+         if (rx_cap(2 * k) > 0 .and. rx_cap(2 * k + 1) >= rx_cap(2 * k)) then
+            nt = nt + 1
+            t(nt)%kind = 4
+            t(nt)%s = s(rx_cap(2 * k):rx_cap(2 * k + 1) - 1)
+         end if
+      end do
+      n = size(c)
+      allocate(grown(n + 1))
+      do k = 1, n
+         grown(k) = c(k)
+      end do
+      grown(n + 1) = to_cell_cc(t)
+      call move_alloc(grown, c)
+      deallocate(t)
+      if (me >= ms) then
+         pos = me + 1
+      else
+         pos = ms + 1
+      end if
+   end do
+end function regexp_tokens
 
 function regexp_match1(s, pat, icase) result(t)
    ! regexp(s, pat, 'match', 'once'): the first match ('' if none)
