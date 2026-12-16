@@ -26,6 +26,33 @@ Library
   `islower`, `isalnum`, `ispunct`, `ostrsplit`, `substr`, `rindex`, `postpad`,
   `prepad`; `upper`/`lower` of cell arrays; `strsplit` merges runs of delimiters.
 * More plotting functions are no-ops.
+* `ftell` and `fseek`; `weekday`; `[V, D] = eigs(...)` for small problems; `regexp`
+  `'tokens'` with `'once'` and named groups; `expm` of complex matrices; `[V, D] = eig`
+  of a complex matrix as LAPACK's `zgeev`.
+
+Agreement with Octave
+
+* Reductions of a matrix (`sum`, `max`, `mean`, `cumsum`, `sort`, `diff`, ...) work along
+  its first dimension that is not 1; a vector and a matrix broadcast by their shapes at
+  run time; a variable that is a row in one place and a column in another is a matrix
+  of one row or column.
+* A product accumulated from an integer start is a double (no 32-bit overflow);
+  subnormal literals are exact; `[V, D] = eig` uses the symmetric solver only for an
+  exactly symmetric matrix.
+* OpenBLAS's order of summation for matrix-vector products with two or three rows
+  (`ode45` on systems of two equations follows Octave step for step); LAPACK's scaled
+  plane rotations (no underflow in `svd` of tiny entries); `fsolve`'s scaled norms.
+* Functions of the same name in several added directories are found as the path is at
+  the time of the call; `rmpath` of the program's own directory hides its functions.
+* `x = []; x.f = ...`; a string option turned into a number by a `switch`; a temporary
+  reused for values of different types in a loop.
+
+Tools
+
+* The runtime is compiled once per compiler and version; it builds with GCC 9, the
+  `gfortran` that ships with Octave 6.2 on Windows, whose math library makes results
+  agree with Octave's to the last bit.
+* A value whose type cannot be determined is a translation error, not a compile error.
 
 ## 0.1.0 (alpha)
 
