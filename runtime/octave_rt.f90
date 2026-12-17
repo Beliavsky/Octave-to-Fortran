@@ -210,7 +210,7 @@ public :: weekday_name, cwd_path, cwd_enter, bc_op, first_dim, first_dim_back, f
 public :: regexp_tokens1, expm_z, eig_zvec, hilb_m
 public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
-public :: colon_count, colon_elem, regexp_group1
+public :: colon_count, colon_elem, cross_m, regexp_group1
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -3451,6 +3451,36 @@ function cross(a, b) result(r)
    real(dp) :: r(3)
    r = [a(2)*b(3) - a(3)*b(2), a(3)*b(1) - a(1)*b(3), a(1)*b(2) - a(2)*b(1)]
 end function cross
+
+function cross_m(a, b, dim) result(r)
+   ! cross(A, B [, dim]) of matrices: along dim, or (dim = 0) the first dimension of
+   ! size 3 (the columns of a 3 x n matrix, else the rows of an n x 3 one), as Octave
+   real(dp), intent(in) :: a(:,:), b(:,:)
+   integer, intent(in) :: dim
+   real(dp), allocatable :: r(:,:)
+   integer :: k, d
+   if (any(shape(a) /= shape(b))) call error_stop("cross: X and Y must have the same dimensions")
+   allocate(r(size(a, 1), size(a, 2)))
+   d = dim
+   if (d == 0) then
+      d = 2
+      if (size(a, 1) == 3) d = 1
+   end if
+   if (size(a, d) /= 3) call error_stop("cross: dimension DIM must have 3 elements")
+   if (d == 1) then
+      do k = 1, size(a, 2)
+         r(1, k) = a(2, k) * b(3, k) - a(3, k) * b(2, k)
+         r(2, k) = a(3, k) * b(1, k) - a(1, k) * b(3, k)
+         r(3, k) = a(1, k) * b(2, k) - a(2, k) * b(1, k)
+      end do
+   else
+      do k = 1, size(a, 1)
+         r(k, 1) = a(k, 2) * b(k, 3) - a(k, 3) * b(k, 2)
+         r(k, 2) = a(k, 3) * b(k, 1) - a(k, 1) * b(k, 3)
+         r(k, 3) = a(k, 1) * b(k, 2) - a(k, 2) * b(k, 1)
+      end do
+   end if
+end function cross_m
 
 function kron(a, b) result(r)
    real(dp), intent(in) :: a(:,:), b(:,:)

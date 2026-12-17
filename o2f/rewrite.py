@@ -774,6 +774,129 @@ def constant_if_rewrite(body: list) -> None:
         k += 1
 
 
+_DISPATCH_COUNT = [0]
+
+
+def _handle_arity(prog, e):
+    """Number of arguments of a handle expression (None if not known)."""
+    if isinstance(e, A.AnonFunc):
+        return len(e.params)
+    if isinstance(e, A.FuncHandle):
+        f = prog.functions.get(e.name)
+        if f is not None:
+            return len([q for q in f.params if q != "varargin"])
+    return None
+
+
+def dispatch_handle_vars(prog, body: list, host_params=(), protected=()) -> None:
+    """v = @f1 in one place and v = @f2 (or another anonymous function) in another,
+    the function chosen at run time: each assignment records which one (v_sel = k),
+    and v is one anonymous function that calls o2f_dispatch_N(v_sel, args), which
+    calls function k.  Members must take the same number of arguments; anonymous
+    ones must use no variables of their host (they become named functions)."""
+    from .parser import parse
+    assigns = {}
+    other = set()
+    for n in _walk(body):
+        if isinstance(n, A.Assign):
+            for t in n.targets:
+                r = t
+                while isinstance(r, (A.Index, A.Field, A.CellIndex)):
+                    r = r.base
+                if not isinstance(r, A.Id):
+                    continue
+                if len(n.targets) == 1 and isinstance(t, A.Id) and n.op == "=" \
+                        and isinstance(n.expr, (A.FuncHandle, A.AnonFunc)):
+                    assigns.setdefault(t.name, []).append(n)
+                else:
+                    other.add(r.name)
+        elif isinstance(n, A.For):
+            other.add(n.var)
+    host_vars = {t.name for n in _walk(body) if isinstance(n, A.Assign)
+                 for t in n.targets if isinstance(t, A.Id)} | set(host_params)
+    for name, sts in assigns.items():
+        if name in other or name in protected or name in host_params or len(sts) < 2:
+            continue
+        keys = []
+        for st in sts:
+            e = st.expr
+            keys.append(("f", e.name) if isinstance(e, A.FuncHandle) else ("a", e.uid))
+        if len(set(keys)) < 2:
+            continue
+        arities = {_handle_arity(prog, st.expr) for st in sts}
+        if len(arities) != 1 or None in arities:
+            continue
+        nargs = arities.pop()
+        members, index_of, ok = [], {}, True
+        for st, key in zip(sts, keys):
+            if key in index_of:
+                continue
+            e = st.expr
+            if isinstance(e, A.AnonFunc):
+                free = {n.name for n in _walk(e.body) if isinstance(n, A.Id)} - set(e.params)
+                if free & host_vars:
+                    ok = False      # it uses variables of its host
+                    break
+                _DISPATCH_COUNT[0] += 1
+                fname = f"o2f_lifted_{_DISPATCH_COUNT[0]}"
+                f = A.Function(name=fname, params=list(e.params), outputs=["o2f_r"],
+                               body=[A.Assign([A.Id("o2f_r", e.line)], e.body, False, line=e.line)],
+                               line=e.line)
+                f.src_lines = []
+                prog.functions[fname] = f
+                members.append(fname)
+            else:
+                members.append(e.name)
+            index_of[key] = len(members)
+        if not ok:
+            continue
+        _DISPATCH_COUNT[0] += 1
+        k = _DISPATCH_COUNT[0]
+        dname = f"o2f_dispatch_{k}"
+        params = [f"o2f_a{i}" for i in range(1, nargs + 1)]
+        plist = ", ".join(params)
+        lines = [f"function o2f_r = {dname}(o2f_sel{', ' if params else ''}{plist})"]
+        for i, m in enumerate(members, 1):
+            kw = "if" if i == 1 else "elseif"
+            lines.append(f"  {kw} (o2f_sel == {i})")
+            lines.append(f"    o2f_r = {m}({plist});")
+        lines.append("  else")
+        lines.append(f"    error('function handle not set');")
+        lines.append("  end")
+        lines.append("end")
+        sub = parse("\n".join(lines) + "\n")
+        for fn in sub.functions.values():
+            fn.src_lines = lines
+        prog.functions.update(sub.functions)
+        sel = f"{name}_sel"
+        shared = parse(f"o2f_tmp = @({plist}) {dname}({sel}{', ' if params else ''}{plist});\n").body[0].expr
+        for st, key in zip(sts, keys):
+            st.expr = shared
+            st.o2f_dispatch_sel = (sel, index_of[key])
+        _insert_sel_assigns(body, {id(st) for st in sts})
+
+
+def _insert_sel_assigns(stmts: list, ids: set) -> None:
+    """Before each rewritten handle assignment, the assignment of its selector."""
+    k = 0
+    while k < len(stmts):
+        st = stmts[k]
+        if id(st) in ids:
+            sel, i = st.o2f_dispatch_sel
+            stmts.insert(k, A.Assign([A.Id(sel, st.line)], A.Num(str(i), st.line), False,
+                                     line=st.line))
+            k += 2
+            continue
+        for v in vars(st).values():
+            if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
+                _insert_sel_assigns(v, ids)
+            elif isinstance(v, list):
+                for x in v:
+                    if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
+                        _insert_sel_assigns(x[1], ids)
+        k += 1
+
+
 def split_program(prog) -> None:
     ALIASES.clear()
     constant_if_rewrite(prog.body)
@@ -813,7 +936,7 @@ def split_program(prog) -> None:
     drop_loop_var_inits(prog.body)
     split_reorientations(prog.body)
     split_loop_reorientations(prog.body)
-    for f in prog.functions.values():
+    for f in list(prog.functions.values()):
         split_handle_vars(f.body, protected=set(f.params) | set(f.outputs))
         drop_loop_var_inits(f.body, protected=set(f.params) | set(f.outputs))
         glob = {n for st in _walk(f.body) if isinstance(st, A.Global) for n in st.names}
@@ -834,6 +957,11 @@ def split_program(prog) -> None:
     empty_then_struct_rewrite(prog.body)
     for f in prog.functions.values():
         empty_then_struct_rewrite(f.body)
+    # handle variables whose function is chosen at run time (after the splitting,
+    # which would otherwise split the selector variables)
+    dispatch_handle_vars(prog, prog.body)
+    for f in list(prog.functions.values()):
+        dispatch_handle_vars(prog, f.body, f.params, set(f.outputs))
     prog.aliases = dict(ALIASES)
 
 
