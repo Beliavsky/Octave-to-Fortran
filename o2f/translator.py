@@ -271,6 +271,8 @@ def wholly_assigned(body, name: str) -> bool:
                 if isinstance(t, A.Id) and t.name == name:
                     if n.op != "=":
                         return False
+                    if any(isinstance(x, A.Id) and x.name == name for x in walk_nodes(n.expr)):
+                        return False        # x = [a; x]: it grows from the value passed
                     whole = True
                 elif not isinstance(t, A.Id) and _lvalue_root(t) == name:
                     return False
@@ -842,9 +844,36 @@ class Translator:
             return False                # internal or handled by the translator
         return not knows_function(name)
 
+    def undefined_call_in(self, st):
+        """The name of a function st calls that neither the program nor Octave has."""
+        from .builtins import knows_function
+        e = st.expr if isinstance(st, (A.ExprStmt, A.Assign)) else None
+        if e is None:
+            return None
+        for n in walk_nodes(e):
+            if isinstance(n, A.Index) and isinstance(n.base, A.Id):
+                name = n.base.name
+                if name in self.functions or self.lookup_var(name)[0] is not None \
+                        or name.startswith("o2f_") or self.is_statement_builtin(name):
+                    continue
+                if not knows_function(name):
+                    return name
+        return None
+
     def stmt(self, st):
         self.current_line = getattr(st, "line", 0)
         self.pre = []
+        tc = getattr(self, "try_stack", None)
+        if tc and tc[-1]["scope"] is self.scope and isinstance(st, (A.Assign, A.ExprStmt)):
+            bad = self.undefined_call_in(st)
+            if bad is not None:
+                # Octave fails here, and the catch block runs
+                ctx = tc[-1]
+                self.emit(f"{self.scope.fname(ctx['msg'])} = {fortran_string(repr(bad) + ' undefined')}")
+                self.emit(f"{self.scope.fname(ctx['id'])} = \"Octave:undefined-function\"")
+                self.emit(f"{self.scope.fname(ctx['flag'])} = .true.")
+                self.emit(f"exit {ctx['label']}")
+                return
         try:
             if isinstance(st, A.Assign):
                 self.stmt_assign(st)
@@ -1313,6 +1342,10 @@ class Translator:
             elif ex.t.base == "struct" and self.canon(scope.vars.get(name, UNKNOWN)).base == "struct":
                 # one struct type for both (the same fields)
                 self.set_var(scope, name, ex.t, line)
+            elif not self.canon(scope.vars.get(name, UNKNOWN)).known:
+                # nothing else gives it a type (its other value comes from a recursive
+                # call that returns it): the copy does
+                self.set_var(scope, name, ex.t, line)
             cur = self.canon(scope.vars.get(name, UNKNOWN))
             if not cur.known or self.mode != "emit":
                 return
@@ -1700,6 +1733,34 @@ class Translator:
                     self.end_ctx.pop()
                 self.emit(f"{v} = delete_rows({v}, {idx.code})")
                 return
+        if t.rank == 0 and self.mode == "emit":
+            # a scalar here (a [] argument, say): reached only if the program is wrong
+            self.emit('call error_stop("deleting elements of a scalar is not supported")')
+            return
+        if t.rank == 2 and len(tgt.args) == 1 and t.base in ("real", "int", "bool") \
+                and not isinstance(tgt.args[0], A.Colon):
+            # linear indices into a matrix: the result is a column (a row stays one)
+            self.end_ctx.append((v, t, 0, 1))
+            try:
+                idx = self.expr(tgt.args[0])
+            finally:
+                self.end_ctx.pop()
+            if not idx.t.known:
+                return
+            if idx.t.base == "bool":
+                ic = f"find({idx.code})"
+            else:
+                i = self.to_int(idx)
+                ic = f"[{i.code}]" if i.t.rank == 0 else (f"reshape({i.code}, [size({i.code})])"
+                                                          if i.t.rank == 2 else i.code)
+            src = v if t.base == "real" else f"real({v}, dp)"
+            res = f"delete_lin_m({src}, {ic})"
+            if t.base == "int":
+                res = f"nint({res})"
+            elif t.base == "bool":
+                res = f"({res} /= 0)"
+            self.emit(f"{v} = {res}")
+            return
         if self.mode == "infer":
             return          # the type may still change (x = [x; a, b] grows into a matrix)
         raise TranslateError("unsupported element deletion", line)

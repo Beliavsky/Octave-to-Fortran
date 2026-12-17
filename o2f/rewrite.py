@@ -956,6 +956,160 @@ def eye_display_rewrite(body: list) -> None:
     visit(body)
 
 
+def _is_call(e, name, nargs=None):
+    return isinstance(e, A.Index) and isinstance(e.base, A.Id) and e.base.name == name \
+        and (nargs is None or len(e.args) == nargs)
+
+
+def _permute_of(e, perm):
+    """X if e is permute(X, perm) (perm a literal row), else None."""
+    if not _is_call(e, "permute", 2) or not isinstance(e.args[1], A.Matrix):
+        return None
+    rows = e.args[1].rows
+    if len(rows) != 1 or len(rows[0]) != len(perm):
+        return None
+    if not all(isinstance(x, A.Num) and float(x.text) == q for x, q in zip(rows[0], perm)):
+        return None
+    return e.args[0]
+
+
+def _sum_sq3(e, name):
+    """e is sum(name.^2, 3)."""
+    if not (_is_call(e, "sum", 2) and isinstance(e.args[1], A.Num) and float(e.args[1].text) == 3):
+        return False
+    x = e.args[0]
+    return isinstance(x, A.BinOp) and x.op == ".^" and isinstance(x.left, A.Id) and x.left.name == name \
+        and isinstance(x.right, A.Num) and float(x.right.text) == 2
+
+
+def _pair(e1, e2):
+    """(A, B) for permute(A,[1 3 2]) and permute(B,[3 1 2]) in either order."""
+    a, b = _permute_of(e1, [1, 3, 2]), _permute_of(e2, [3, 1, 2])
+    if a is None or b is None:
+        a, b = _permute_of(e2, [1, 3, 2]), _permute_of(e1, [3, 1, 2])
+    return (a, b) if a is not None and b is not None else None
+
+
+def sqdist_rewrite(body: list) -> None:
+    """D = bsxfun(@minus, permute(A,[1 3 2]), permute(B,[3 1 2])); D = [sqrt(]sum(D.^2,3)[)]
+    (also with the permutes assigned to variables first): the 3-D array of differences
+    is never built; D = o2f_sqdist(A, B) gives the sums of squares ((a-b)^2 = (b-a)^2)."""
+    def names(e):
+        return {n.name for n in _walk(e) if isinstance(n, A.Id)}
+
+    def visit(stmts):
+        k = 0
+        while k < len(stmts):
+            st = stmts[k]
+            if isinstance(st, A.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], A.Id) \
+                    and _is_call(st.expr, "bsxfun", 3) and isinstance(st.expr.args[0], A.FuncHandle) \
+                    and st.expr.args[0].name == "minus" and k + 1 < len(stmts):
+                nm = st.targets[0].name
+                e1, e2 = st.expr.args[1], st.expr.args[2]
+                ab = _pair(e1, e2)
+                pre = []
+                if ab is None and isinstance(e1, A.Id) and isinstance(e2, A.Id):
+                    defs = {}
+                    for j in range(max(0, k - 2), k):
+                        q = stmts[j]
+                        if isinstance(q, A.Assign) and len(q.targets) == 1 and isinstance(q.targets[0], A.Id):
+                            defs[q.targets[0].name] = j
+                    if e1.name in defs and e2.name in defs:
+                        ab = _pair(stmts[defs[e1.name]].expr, stmts[defs[e2.name]].expr)
+                        pre = [defs[e1.name], defs[e2.name]]
+                nx = stmts[k + 1]
+                if ab is not None and isinstance(nx, A.Assign) and len(nx.targets) == 1 \
+                        and isinstance(nx.targets[0], A.Id) and nx.targets[0].name == nm:
+                    root = _is_call(nx.expr, "sqrt", 1)
+                    inner = nx.expr.args[0] if root else nx.expr
+                    if _sum_sq3(inner, nm):
+                        st.expr = A.Index(base=A.Id("o2f_sqdist", st.line), args=list(ab), line=st.line)
+                        if root:
+                            nx.expr = A.Index(base=A.Id("sqrt", nx.line), args=[A.Id(nm, nx.line)],
+                                              line=nx.line)
+                            k += 2
+                        else:
+                            del stmts[k + 1]
+                            k += 1
+                        # permuted copies used nowhere else are dropped
+                        for j in sorted(set(pre), reverse=True):
+                            v = stmts[j].targets[0].name
+                            if not any(v in names(x) for i2, x in enumerate(stmts) if i2 != j):
+                                del stmts[j]
+                                k -= 1
+                        continue
+            for v in vars(st).values():
+                if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
+                    visit(v)
+                elif isinstance(v, list):
+                    for x in v:
+                        if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
+                            visit(x[1])
+            k += 1
+    visit(body)
+
+
+def mat2cell_rows_rewrite(body: list) -> None:
+    """X = mat2cell(M, r, c) (a top-level statement) when X is afterwards used only as
+    X{i} (and numel(X) / length(X)) and not assigned again: the blocks are rows
+    beg(i):fin(i) of a copy of M, so no cell array is built."""
+    from .parser import parse
+    for k, st in enumerate(body):
+        if not (isinstance(st, A.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], A.Id)
+                and _is_call(st.expr, "mat2cell", 3)):
+            continue
+        nm = st.targets[0].name
+        rest = body[k + 1:]
+        ok = True
+        uses = []
+        for n in _walk(rest):
+            if isinstance(n, A.Assign):
+                for t in n.targets:
+                    r = t
+                    while isinstance(r, (A.Index, A.Field, A.CellIndex)):
+                        r = r.base
+                    if isinstance(r, A.Id) and r.name == nm:
+                        ok = False
+            if isinstance(n, A.For) and n.var == nm:
+                ok = False
+        if not ok:
+            continue
+        allowed = set()
+        for n in _walk(rest):
+            if isinstance(n, A.CellIndex) and isinstance(n.base, A.Id) and n.base.name == nm \
+                    and len(n.args) == 1:
+                allowed.add(id(n.base))
+                uses.append(n)
+            elif (_is_call(n, "numel", 1) or _is_call(n, "length", 1)) and isinstance(n.args[0], A.Id) \
+                    and n.args[0].name == nm:
+                allowed.add(id(n.args[0]))
+                uses.append(n)
+        if any(isinstance(n, A.Id) and n.name == nm and id(n) not in allowed for n in _walk(rest)):
+            continue
+        mat, beg, fin = f"o2f_{nm}_mat", f"o2f_{nm}_beg", f"o2f_{nm}_fin"
+        m_arg, r_arg = st.expr.args[0], st.expr.args[1]
+        line = st.line
+        new = [A.Assign([A.Id(mat, line)], m_arg, False, line=line),
+               A.Assign([A.Id(fin, line)], A.Index(base=A.Id("cumsum", line), args=[r_arg], line=line),
+                        False, line=line)]
+        tail = parse(f"{beg} = [1, {fin}(1:end-1) + 1];\n").body
+        for x in tail:
+            x.line = line
+        body[k:k + 1] = new + tail
+        for n in uses:
+            if isinstance(n, A.CellIndex):
+                i = n.args[0]
+                rng = A.Range(start=A.Index(base=A.Id(beg, line), args=[i], line=line), step=None,
+                              stop=A.Index(base=A.Id(fin, line), args=[i], line=line), line=line)
+                # turn the node into mat(beg(i):fin(i), :)
+                n.__class__ = A.Index
+                n.base = A.Id(mat, line)
+                n.args = [rng, A.Colon(line=line)]
+            else:
+                n.args = [A.Id(fin, line)]
+        return mat2cell_rows_rewrite(body)
+
+
 def split_program(prog) -> None:
     ALIASES.clear()
     constant_if_rewrite(prog.body)
@@ -965,9 +1119,13 @@ def split_program(prog) -> None:
     for f in prog.functions.values():
         inline_struct_query_rewrite(f.body)
     eye_display_rewrite(prog.body)
+    sqdist_rewrite(prog.body)
+    mat2cell_rows_rewrite(prog.body)
     literal_cell_rewrite(prog.body)
     for f in prog.functions.values():
         eye_display_rewrite(f.body)
+        sqdist_rewrite(f.body)
+        mat2cell_rows_rewrite(f.body)
         literal_cell_rewrite(f.body)
     struct_array_ctor_rewrite(prog.body)
     for f in prog.functions.values():
@@ -1142,22 +1300,66 @@ def _rename(node, old, new):
             n.var = new
 
 
-def _insert_before_returns(stmts: list, make) -> None:
+def _assigns_name(node, name: str) -> bool:
+    for n in _walk(node):
+        if isinstance(n, A.Assign) and not getattr(n, "weak", False):
+            for t in n.targets:
+                r = t
+                while isinstance(r, (A.Index, A.Field, A.CellIndex)):
+                    r = r.base
+                if isinstance(r, A.Id) and r.name == name:
+                    return True
+        elif isinstance(n, A.For) and n.var == name:
+            return True
+    return False
+
+
+def _insert_before_returns(stmts: list, make, name=None, state=None) -> None:
+    """make() before each return; with name, only before the returns that come after
+    an assignment of name (in a loop that assigns it, any return in the loop)."""
+    if state is None:
+        state = {"seen": name is None}
     i = 0
     while i < len(stmts):
         st = stmts[i]
         if isinstance(st, A.Return):
-            stmts.insert(i, make())
-            i += 2
+            if state["seen"]:
+                stmts.insert(i, make())
+                i += 2
+            else:
+                i += 1
+            continue
+        if name is not None and not state["seen"] and isinstance(st, (A.For, A.While)) \
+                and _assigns_name(st, name):
+            state["seen"] = True        # a later iteration returns after the assignment
+        if isinstance(st, A.If):
+            # each branch starts from the state before the if
+            before = state["seen"]
+            after = before
+            for v in vars(st).values():
+                if isinstance(v, list):
+                    for x in v:
+                        if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
+                            sub = {"seen": before}
+                            _insert_before_returns(x[1], make, name, sub)
+                            after = after or sub["seen"]
+                    if v and all(isinstance(x, A.Node) for x in v):
+                        sub = {"seen": before}
+                        _insert_before_returns(v, make, name, sub)
+                        after = after or sub["seen"]
+            state["seen"] = after
+            i += 1
             continue
         for v in vars(st).values():
             if isinstance(v, list):
                 if v and all(isinstance(x, A.Node) for x in v):
-                    _insert_before_returns(v, make)
+                    _insert_before_returns(v, make, name, state)
                 else:
                     for x in v:
                         if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
-                            _insert_before_returns(x[1], make)
+                            _insert_before_returns(x[1], make, name, state)
+        if name is not None and not state["seen"] and _assigns_name(st, name):
+            state["seen"] = True
         i += 1
 
 
@@ -1287,7 +1489,7 @@ def split_reorientations(body: list, params=None, outputs=(), protected=()) -> N
                 a = A.Assign([A.Id(name, line)], A.Id(new, line), printed=False, line=line)
                 a.weak = True
                 return a
-            _insert_before_returns(earlier, copy)
+            _insert_before_returns(earlier, copy, new)
             body[:k] = earlier
 
 

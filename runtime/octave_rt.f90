@@ -210,13 +210,17 @@ public :: weekday_name, cwd_path, cwd_enter, bc_op, first_dim, first_dim_back, f
 public :: regexp_tokens1, expm_z, eig_zvec, hilb_m
 public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
-public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real
+public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
 interface narrow_real
    module procedure narrow_real_s, narrow_real_v
 end interface narrow_real
+
+interface find
+   module procedure find_v, find_m
+end interface find
 
 interface oarg
    module procedure oarg_r0, oarg_r1, oarg_r2, oarg_i0, oarg_i1, oarg_i2, oarg_c, oarg_cells, oarg_z0, oarg_z1, oarg_z2
@@ -513,11 +517,13 @@ interface delete_elements
 end interface delete_elements
 
 interface delete_rows
-   module procedure delete_rows_0, delete_rows_1, delete_rows_i0, delete_rows_i1
+   module procedure delete_rows_0, delete_rows_1, delete_rows_i0, delete_rows_i1, &
+      delete_rows_l0, delete_rows_l1
 end interface delete_rows
 
 interface delete_cols
-   module procedure delete_cols_0, delete_cols_1, delete_cols_i0, delete_cols_i1
+   module procedure delete_cols_0, delete_cols_1, delete_cols_i0, delete_cols_i1, &
+      delete_cols_l0, delete_cols_l1
 end interface delete_cols
 
 interface fzero
@@ -2230,6 +2236,23 @@ function narrow_real_v(z) result(r)
    r = real(z, dp)
 end function narrow_real_v
 
+function sqdist_m(a, b) result(d)
+   ! d(i, j) = sum over k of (a(i, k) - b(j, k))**2, the terms added in order of k
+   ! (sum(bsxfun(@minus, permute(a, [1 3 2]), permute(b, [3 1 2])).^2, 3))
+   real(dp), intent(in) :: a(:,:), b(:,:)
+   real(dp), allocatable :: d(:,:)
+   integer :: i, j, k
+   if (size(a, 2) /= size(b, 2)) call error_stop("bsxfun: dimensions mismatch")
+   allocate(d(size(a, 1), size(b, 1)), source=0.0_dp)
+   do k = 1, size(a, 2)
+      do j = 1, size(b, 1)
+         do i = 1, size(a, 1)
+            d(i, j) = d(i, j) + (a(i, k) - b(j, k))**2
+         end do
+      end do
+   end do
+end function sqdist_m
+
 integer function colon_count(a, s, b)
    ! the number of elements of a:s:b (as colon_r3), for a loop that does not build it
    real(dp), intent(in) :: a, s, b
@@ -2898,6 +2921,20 @@ function delete_elements_i1(x, idx) result(r)
    r = pack(x, keep_mask(size(x), idx))
 end function delete_elements_i1
 
+function delete_lin_m(x, idx) result(r)
+   ! x(idx) = [] of a matrix (linear indices): a row stays a row, anything else
+   ! becomes a column, as Octave
+   real(dp), intent(in) :: x(:,:)
+   integer, intent(in) :: idx(:)
+   real(dp), allocatable :: r(:,:), v(:)
+   v = pack(reshape(x, [size(x)]), keep_mask(size(x), idx))
+   if (size(x, 1) == 1) then
+      r = reshape(v, [1, size(v)])
+   else
+      r = reshape(v, [size(v), 1])
+   end if
+end function delete_lin_m
+
 function delete_rows_1(a, idx) result(r)
    real(dp), intent(in) :: a(:,:)
    integer, intent(in) :: idx(:)
@@ -2973,6 +3010,34 @@ function delete_cols_i0(a, j) result(r)
    integer, allocatable :: r(:,:)
    r = nint(delete_cols_1(real(a, dp), [j]))
 end function delete_cols_i0
+
+function delete_rows_l1(a, idx) result(r)
+   logical, intent(in) :: a(:,:)
+   integer, intent(in) :: idx(:)
+   logical, allocatable :: r(:,:)
+   r = delete_rows_1(merge(1.0_dp, 0.0_dp, a), idx) /= 0
+end function delete_rows_l1
+
+function delete_rows_l0(a, i) result(r)
+   logical, intent(in) :: a(:,:)
+   integer, intent(in) :: i
+   logical, allocatable :: r(:,:)
+   r = delete_rows_1(merge(1.0_dp, 0.0_dp, a), [i]) /= 0
+end function delete_rows_l0
+
+function delete_cols_l1(a, idx) result(r)
+   logical, intent(in) :: a(:,:)
+   integer, intent(in) :: idx(:)
+   logical, allocatable :: r(:,:)
+   r = delete_cols_1(merge(1.0_dp, 0.0_dp, a), idx) /= 0
+end function delete_cols_l1
+
+function delete_cols_l0(a, j) result(r)
+   logical, intent(in) :: a(:,:)
+   integer, intent(in) :: j
+   logical, allocatable :: r(:,:)
+   r = delete_cols_1(merge(1.0_dp, 0.0_dp, a), [j]) /= 0
+end function delete_cols_l0
 
 integer function size_dim(sz, d)
    integer, intent(in) :: sz(:)
@@ -4378,7 +4443,7 @@ contains
    end function before
 end function sort_perm_z
 
-function find(mask, n) result(idx)
+function find_v(mask, n) result(idx)
    logical, intent(in) :: mask(:)
    integer, intent(in), optional :: n
    integer, allocatable :: idx(:)
@@ -4394,7 +4459,19 @@ function find(mask, n) result(idx)
          idx(k) = i
       end if
    end do
-end function find
+end function find_v
+
+function find_m(mask, n) result(idx)
+   ! the linear indices (column-major) of a logical matrix
+   logical, intent(in) :: mask(:,:)
+   integer, intent(in), optional :: n
+   integer, allocatable :: idx(:)
+   if (present(n)) then
+      idx = find_v(reshape(mask, [size(mask)]), n)
+   else
+      idx = find_v(reshape(mask, [size(mask)]))
+   end if
+end function find_m
 
 function unique_r(x) result(u)
    real(dp), intent(in) :: x(:)
