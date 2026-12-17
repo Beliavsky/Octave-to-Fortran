@@ -517,8 +517,11 @@ def _dims_from_args(self, args: list):
     def dim(x):
         ex = self.to_num(self.expr(x))
         if ex.t.rank > 0:
-            # a size that is an array (one element in Octave)
-            ex = _ex(f"scalar_of({self.to_real(ex).code})", REAL)
+            # a size that is an array: Octave takes its first element
+            code = self.to_real(ex).code
+            if ex.t.rank == 2:
+                code = f"reshape({code}, [size({code})])"
+            ex = _ex(f"first_of({code})", REAL)
         return self.to_int(ex).code
     mc = dim(m)
     nc = dim(n)

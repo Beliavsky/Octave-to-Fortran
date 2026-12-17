@@ -11932,7 +11932,10 @@ function sparse_build(i, j, v, m, n) result(a)
    if (size(j) > 0) nc = maxval(j)
    if (present(m)) nr = m
    if (present(n)) nc = n
-   allocate(a(nr, nc), source=0.0_dp)
+   allocate(a(nr, nc), stat=k)
+   if (k /= 0) call error_stop("out of memory: sparse(...) of size " // trim(i2s(nr)) // "x" // &
+      trim(i2s(nc)) // " (sparse matrices are stored as full ones)")
+   a = 0.0_dp
    do k = 1, np
       a(i(min(k, size(i))), j(min(k, size(j)))) = a(i(min(k, size(i))), j(min(k, size(j)))) &
          + v(min(k, size(v)))
