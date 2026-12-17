@@ -178,7 +178,7 @@ public :: char_codes, codes_to_char, set_chars, fsolve, scalar_of, randperm, ord
 public :: ode_solve
 public :: sscanf_sub, hist_sub, sortrows_sub, fileparts_sub, vander
 public :: formula_s, formula_v, formula_set_hook, formula_set_hook2
-public :: svd_sub, histc_sub, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, fscanf_sub
+public :: svd_sub, histc_sub, histc_sub1, rref_sub, gcd_ext, ismember_loc, ismember_loc_s, fscanf_sub
 public :: fscanf_sub_m
 public :: zeros3, ones3, get_linear3, run_command
 public :: unique_rows_sub, spline_eval, mat2str_bool
@@ -210,9 +210,13 @@ public :: weekday_name, cwd_path, cwd_enter, bc_op, first_dim, first_dim_back, f
 public :: regexp_tokens1, expm_z, eig_zvec, hilb_m
 public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
-public :: colon_count, colon_elem, cross_m, regexp_group1
+public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
+
+interface narrow_real
+   module procedure narrow_real_s, narrow_real_v
+end interface narrow_real
 
 interface oarg
    module procedure oarg_r0, oarg_r1, oarg_r2, oarg_i0, oarg_i1, oarg_i2, oarg_c, oarg_cells, oarg_z0, oarg_z1, oarg_z2
@@ -2208,6 +2212,23 @@ function colon_r3(a, s, b) result(r)
       if ((s > 0 .and. r(n) > b) .or. (s < 0 .and. r(n) < b)) r(n) = b
    end if
 end function colon_r3
+
+function narrow_real_s(z) result(r)
+   ! a complex value whose imaginary part is zero is real in Octave
+   complex(dp), intent(in) :: z
+   real(dp) :: r
+   if (aimag(z) /= 0) call error_stop("a function of a complex value with a nonzero " // &
+      "imaginary part is not supported")
+   r = real(z, dp)
+end function narrow_real_s
+
+function narrow_real_v(z) result(r)
+   complex(dp), intent(in) :: z(:)
+   real(dp), allocatable :: r(:)
+   if (any(aimag(z) /= 0)) call error_stop("a function of a complex value with a nonzero " // &
+      "imaginary part is not supported")
+   r = real(z, dp)
+end function narrow_real_v
 
 integer function colon_count(a, s, b)
    ! the number of elements of a:s:b (as colon_r3), for a loop that does not build it
@@ -13691,6 +13712,16 @@ subroutine histc_sub(x, edges, n, idx)
       end if
    end do
 end subroutine histc_sub
+
+subroutine histc_sub1(x, edges, n, idx)
+   ! [n, idx] = histc(x, edges) of a scalar x
+   real(dp), intent(in) :: x, edges(:)
+   real(dp), allocatable, intent(out) :: n(:)
+   real(dp), intent(out) :: idx
+   real(dp), allocatable :: v(:)
+   call histc_sub([x], edges, n, v)
+   idx = v(1)
+end subroutine histc_sub1
 
 subroutine rref_sub(a, r, jb)
    ! [R, jb] = rref(A) with Octave's default tolerance

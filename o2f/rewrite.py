@@ -827,39 +827,44 @@ def dispatch_handle_vars(prog, body: list, host_params=(), protected=()) -> None
         if len(arities) != 1 or None in arities:
             continue
         nargs = arities.pop()
-        members, index_of, ok = [], {}, True
+        members, index_of, member_caps, caps_of = [], {}, [], {}
         for st, key in zip(sts, keys):
+            e = st.expr
             if key in index_of:
                 continue
-            e = st.expr
             if isinstance(e, A.AnonFunc):
+                # variables of its host it uses: passed as extra arguments, their values
+                # saved where the handle is made (as the anonymous function captures them)
                 free = {n.name for n in _walk(e.body) if isinstance(n, A.Id)} - set(e.params)
-                if free & host_vars:
-                    ok = False      # it uses variables of its host
-                    break
+                caps = sorted(free & host_vars)
                 _DISPATCH_COUNT[0] += 1
                 fname = f"o2f_lifted_{_DISPATCH_COUNT[0]}"
-                f = A.Function(name=fname, params=list(e.params), outputs=["o2f_r"],
+                f = A.Function(name=fname, params=list(e.params) + caps, outputs=["o2f_r"],
                                body=[A.Assign([A.Id("o2f_r", e.line)], e.body, False, line=e.line)],
                                line=e.line)
                 f.src_lines = []
                 prog.functions[fname] = f
                 members.append(fname)
             else:
+                caps = []
                 members.append(e.name)
+            member_caps.append(caps)
             index_of[key] = len(members)
-        if not ok:
-            continue
+            caps_of[key] = caps
+        all_caps = sorted({c for cs in member_caps for c in cs})
         _DISPATCH_COUNT[0] += 1
         k = _DISPATCH_COUNT[0]
         dname = f"o2f_dispatch_{k}"
         params = [f"o2f_a{i}" for i in range(1, nargs + 1)]
         plist = ", ".join(params)
-        lines = [f"function o2f_r = {dname}(o2f_sel{', ' if params else ''}{plist})"]
+        cparams = [f"o2f_c_{c}" for c in all_caps]
+        dlist = ", ".join(["o2f_sel"] + params + cparams)
+        lines = [f"function o2f_r = {dname}({dlist})"]
         for i, m in enumerate(members, 1):
             kw = "if" if i == 1 else "elseif"
             lines.append(f"  {kw} (o2f_sel == {i})")
-            lines.append(f"    o2f_r = {m}({plist});")
+            margs = ", ".join(params + [f"o2f_c_{c}" for c in member_caps[i - 1]])
+            lines.append(f"    o2f_r = {m}({margs});")
         lines.append("  else")
         lines.append(f"    error('function handle not set');")
         lines.append("  end")
@@ -869,10 +874,11 @@ def dispatch_handle_vars(prog, body: list, host_params=(), protected=()) -> None
             fn.src_lines = lines
         prog.functions.update(sub.functions)
         sel = f"{name}_sel"
-        shared = parse(f"o2f_tmp = @({plist}) {dname}({sel}{', ' if params else ''}{plist});\n").body[0].expr
+        clist = ", ".join([sel] + params + [f"{name}_cap_{c}" for c in all_caps])
+        shared = parse(f"o2f_tmp = @({plist}) {dname}({clist});\n").body[0].expr
         for st, key in zip(sts, keys):
             st.expr = shared
-            st.o2f_dispatch_sel = (sel, index_of[key])
+            st.o2f_dispatch_sel = (sel, index_of[key], [(f"{name}_cap_{c}", c) for c in caps_of[key]])
         _insert_sel_assigns(body, {id(st) for st in sts})
 
 
@@ -882,10 +888,11 @@ def _insert_sel_assigns(stmts: list, ids: set) -> None:
     while k < len(stmts):
         st = stmts[k]
         if id(st) in ids:
-            sel, i = st.o2f_dispatch_sel
-            stmts.insert(k, A.Assign([A.Id(sel, st.line)], A.Num(str(i), st.line), False,
-                                     line=st.line))
-            k += 2
+            sel, i, caps = st.o2f_dispatch_sel
+            new = [A.Assign([A.Id(sel, st.line)], A.Num(str(i), st.line), False, line=st.line)]
+            new += [A.Assign([A.Id(cv, st.line)], A.Id(c, st.line), False, line=st.line) for cv, c in caps]
+            stmts[k:k] = new
+            k += len(new) + 1
             continue
         for v in vars(st).values():
             if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
@@ -897,6 +904,58 @@ def _insert_sel_assigns(stmts: list, ids: set) -> None:
         k += 1
 
 
+def imag_sqrt_rewrite(body: list) -> None:
+    """v = sqrt(e) where the code takes imag(v): v is meant to be complex when e is
+    negative (Octave decides that at run time), so the sqrt is taken of complex(e)."""
+    imag_of = set()
+    for n in _walk(body):
+        if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name == "imag" \
+                and len(n.args) == 1 and isinstance(n.args[0], A.Id):
+            imag_of.add(n.args[0].name)
+    if not imag_of:
+        return
+    for n in _walk(body):
+        if isinstance(n, A.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], A.Id) \
+                and n.targets[0].name in imag_of and isinstance(n.expr, A.Index) \
+                and isinstance(n.expr.base, A.Id) and n.expr.base.name == "sqrt" and len(n.expr.args) == 1:
+            a = n.expr.args[0]
+            if not (isinstance(a, A.Index) and isinstance(a.base, A.Id) and a.base.name == "complex"):
+                n.expr.args[0] = A.Index(base=A.Id("complex", n.line), args=[a], line=n.line)
+
+
+def eye_display_rewrite(body: list) -> None:
+    """A = eye(...) shown (no semicolon): Octave's eye is a diagonal matrix, shown
+    with a 'Diagonal Matrix' header."""
+    from .parser import parse
+    def visit(stmts):
+        k = 0
+        while k < len(stmts):
+            st = stmts[k]
+            if isinstance(st, A.Assign) and st.printed and st.op == "=" and len(st.targets) == 1 \
+                    and isinstance(st.targets[0], A.Id) and isinstance(st.expr, A.Index) \
+                    and isinstance(st.expr.base, A.Id) and st.expr.base.name == "eye" \
+                    and 1 <= len(st.expr.args) <= 2 \
+                    and not any(isinstance(a, A.Str) for a in st.expr.args):
+                nm = st.targets[0].name
+                st.printed = False
+                extra = parse(f"if (numel({nm}) > 1)\n fprintf('{nm} =\\n\\nDiagonal Matrix\\n\\n'); "
+                              f"disp({nm}); fprintf('\\n');\nelse\n {nm}\nend\n").body
+                for x in extra:
+                    x.line = st.line
+                stmts[k + 1:k + 1] = extra
+                k += 1 + len(extra)
+                continue
+            for v in vars(st).values():
+                if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
+                    visit(v)
+                elif isinstance(v, list):
+                    for x in v:
+                        if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
+                            visit(x[1])
+            k += 1
+    visit(body)
+
+
 def split_program(prog) -> None:
     ALIASES.clear()
     constant_if_rewrite(prog.body)
@@ -905,8 +964,10 @@ def split_program(prog) -> None:
     inline_struct_query_rewrite(prog.body)
     for f in prog.functions.values():
         inline_struct_query_rewrite(f.body)
+    eye_display_rewrite(prog.body)
     literal_cell_rewrite(prog.body)
     for f in prog.functions.values():
+        eye_display_rewrite(f.body)
         literal_cell_rewrite(f.body)
     struct_array_ctor_rewrite(prog.body)
     for f in prog.functions.values():
@@ -962,6 +1023,9 @@ def split_program(prog) -> None:
     dispatch_handle_vars(prog, prog.body)
     for f in list(prog.functions.values()):
         dispatch_handle_vars(prog, f.body, f.params, set(f.outputs))
+    imag_sqrt_rewrite(prog.body)
+    for f in prog.functions.values():
+        imag_sqrt_rewrite(f.body)
     prog.aliases = dict(ALIASES)
 
 

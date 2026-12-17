@@ -1310,6 +1310,9 @@ class Translator:
             elif self.canon(scope.vars.get(name, UNKNOWN)).base == "empty":
                 # its other assignments are only []: the copy gives it its type
                 self.set_var(scope, name, ex.t, line)
+            elif ex.t.base == "struct" and self.canon(scope.vars.get(name, UNKNOWN)).base == "struct":
+                # one struct type for both (the same fields)
+                self.set_var(scope, name, ex.t, line)
             cur = self.canon(scope.vars.get(name, UNKNOWN))
             if not cur.known or self.mode != "emit":
                 return
@@ -3707,6 +3710,12 @@ class Translator:
         if name_in_scope is not None and sc is self.scope and name_in_scope in sc.params \
                 and sc.kind == "func":
             old = sc.handle_bindings.get(name_in_scope)
+            if old is not None and old is not spec and self.mode == "infer":
+                # while the types are inferred, an argument may still change (a real
+                # value that becomes complex later): the last call decides; a real
+                # conflict is reported when the code is emitted
+                sc.handle_bindings[name_in_scope] = spec
+                return sc.fname(name_in_scope), spec
             if old is not None and old is not spec:
                 raise TranslateError(f"function handle argument '{name_in_scope}' is called "
                                      "with different argument types")
@@ -4316,6 +4325,9 @@ class Translator:
                 for k, s in enumerate(lst, 1):
                     s.fname = f"{base}_{k}"
             for s in lst:
+                # names differing only in case (F and f) are one name in Fortran
+                while s.fname.lower() in used:
+                    s.fname += "_"
                 used.add(s.fname.lower())
         self.used_proc_names = used
         live_anons = [a for a in self.anon_specs.values() if a.last_pass == self.final_pass]
