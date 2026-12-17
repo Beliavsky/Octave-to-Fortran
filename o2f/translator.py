@@ -1307,6 +1307,9 @@ class Translator:
             # its other assignments ([] still makes it an array)
             if ex.t.base == "empty":
                 self.set_var(scope, name, EMPTY, line)
+            elif self.canon(scope.vars.get(name, UNKNOWN)).base == "empty":
+                # its other assignments are only []: the copy gives it its type
+                self.set_var(scope, name, ex.t, line)
             cur = self.canon(scope.vars.get(name, UNKNOWN))
             if not cur.known or self.mode != "emit":
                 return

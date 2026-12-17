@@ -939,8 +939,12 @@ def _walk_scoped(node, name):
 
 
 def _rename(node, old, new):
+    # the target of a copy inserted before a return writes the function's result:
+    # it keeps the result's name
+    keep = {id(t) for n in _walk_scoped(node, old)
+            if isinstance(n, A.Assign) and getattr(n, "weak", False) for t in n.targets}
     for n in _walk_scoped(node, old):
-        if isinstance(n, A.Id) and n.name == old:
+        if isinstance(n, A.Id) and n.name == old and id(n) not in keep:
             n.name = new
         elif isinstance(n, A.For) and n.var == old:
             n.var = new
@@ -1081,7 +1085,11 @@ def split_reorientations(body: list, params=None, outputs=(), protected=()) -> N
         _rename(st.expr, name, new)
         if params is not None and name in params:
             params[params.index(name)] = new
-        if name in outputs:
+        renamed = any(isinstance(n, A.Assign) and any(
+            isinstance(t, A.Id) and t.name == new or isinstance(t, A.Index)
+            and isinstance(t.base, A.Id) and t.base.name == new for t in n.targets)
+            or isinstance(n, A.For) and n.var == new for n in _walk(earlier))
+        if name in outputs and renamed:
             line = st.line
             def copy():
                 a = A.Assign([A.Id(name, line)], A.Id(new, line), printed=False, line=line)
