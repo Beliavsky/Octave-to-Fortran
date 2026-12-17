@@ -209,7 +209,8 @@ public :: fopen, fopen_sub, fclose, fclose_all, fgetl, fgets, feof, frewind, fte
 public :: weekday_name, cwd_path, cwd_enter, bc_op, first_dim, first_dim_back, fscanf, sscanf
 public :: regexp_tokens1, expm_z, eig_zvec, hilb_m
 public :: regexp_tokens, cbox, textscan_words
-public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2, regexp_group1
+public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
+public :: colon_count, colon_elem, regexp_group1
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -2207,6 +2208,34 @@ function colon_r3(a, s, b) result(r)
       if ((s > 0 .and. r(n) > b) .or. (s < 0 .and. r(n) < b)) r(n) = b
    end if
 end function colon_r3
+
+integer function colon_count(a, s, b)
+   ! the number of elements of a:s:b (as colon_r3), for a loop that does not build it
+   real(dp), intent(in) :: a, s, b
+   real(dp) :: q
+   if (s == 0 .or. (s > 0 .and. a > b) .or. (s < 0 .and. a < b)) then
+      colon_count = 0
+      return
+   end if
+   q = (b - a)/s
+   q = real(floor(q + 3*epsilon(1.0_dp)*max(1.0_dp, abs(q))), dp) + 1
+   if (q > real(huge(1), dp)) call error_stop("out of memory or dimension too large for Octave's index type")
+   colon_count = int(q)
+end function colon_count
+
+real(dp) function colon_elem(a, s, b, k, n)
+   ! element k of a:s:b with n elements, exactly as colon_r3 gives it
+   real(dp), intent(in) :: a, s, b
+   integer, intent(in) :: k, n
+   if (k == 1) then
+      colon_elem = a
+      return
+   end if
+   colon_elem = a + (k - 1)*s
+   if (k == n) then
+      if ((s > 0 .and. colon_elem > b) .or. (s < 0 .and. colon_elem < b)) colon_elem = b
+   end if
+end function colon_elem
 
 function linspace(a, b, n) result(r)
    real(dp), intent(in) :: a, b

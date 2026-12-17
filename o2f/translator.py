@@ -2405,6 +2405,26 @@ class Translator:
                 self.indent -= 1
                 self.loop_body(st.body)
                 return
+            if start.t.rank == 0 and stop.t.rank == 0 and (step is None or step.t.rank == 0) \
+                    and vt.base == "real" and vt.rank == 0:
+                # a real range of scalars: counted, its elements computed one at a
+                # time as colon() gives them (the range itself is never built)
+                a_ = self.temp_for(REAL)
+                b_ = self.temp_for(REAL)
+                s_ = self.temp_for(REAL)
+                n_ = self.temp_for(INT)
+                ctr = self.loop_counter()
+                self.flush_pre()
+                self.emit(f"{a_} = {self.to_real(self.to_num(start)).code}")
+                self.emit(f"{s_} = {self.to_real(self.to_num(step)).code if step is not None else '1.0_dp'}")
+                self.emit(f"{b_} = {self.to_real(self.to_num(stop)).code}")
+                self.emit(f"{n_} = colon_count({a_}, {s_}, {b_})")
+                self.emit(f"do {ctr} = 1, {n_}")
+                self.indent += 1
+                self.emit(f"{v} = colon_elem({a_}, {s_}, {b_}, {ctr}, {n_})")
+                self.indent -= 1
+                self.loop_body(st.body)
+                return
             # real-valued range: loop over the elements of colon(...)
             rng_ex = self.expr(e)
             self.loop_over_vector(var, rng_ex, st.body, st.line)
