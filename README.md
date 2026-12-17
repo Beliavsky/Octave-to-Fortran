@@ -478,15 +478,16 @@ python tools\burkardt_corpus.py --all --no-fetch --compare-with before.json
 
 `--octave-timeout` and `--run-timeout` set the time limits (240 and 120 seconds).
 
-On the whole collection (1419 libraries, with Octave 6.2), 1353 test drivers translate
-and compile.  Compared with Octave: 850 give identical output and 79 more stop with the
-same error after identical output; 301 print random numbers or timings, so Octave's own
-runs differ; Octave took more than four minutes on 62 (with plotting stubbed out); 61
-differ, mostly in the last digits of ill-conditioned problems printed with 15 or more
-digits, in long ODE integrations, and in the limitations above.  Most drivers that
-do not translate use three-dimensional computational geometry (`convhulln`,
-`delaunayn` in 3-D), image arrays, symbolic functions, dynamic field names, or nested
-data structures.  `delaunay` triangulates points in the plane (Bowyer and Watson's
+On the whole collection (1419 libraries, with Octave 6.2 and its own `gfortran`), 1361
+test drivers translate and compile.  Compared with Octave: 855 give identical output and
+82 more stop with the same error after identical output; 304 print random numbers or
+timings, so Octave's own runs differ; 58 differ, mostly in the last digits of
+ill-conditioned problems printed with 15 or more digits, and in the limitations above.
+Octave took more than four minutes on 62 (with plotting stubbed out); compared instead
+with the reference output Burkardt ships with each library, 17 of those are identical
+too.  Most drivers that do not translate use three-dimensional computational geometry
+(`convhulln`, `delaunayn` in 3-D), function handles chosen at run time, values that
+become complex only at run time, or iterative sparse solvers.  `delaunay` triangulates points in the plane (Bowyer and Watson's
 algorithm), so its triangles cover the same hull as Octave's but come in another order;
 `convhull` likewise may start its loop at another point.  `imread` does not read images:
 it fails as Octave does for a missing file.  `input` reads a line from standard input.
