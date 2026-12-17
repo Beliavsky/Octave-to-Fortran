@@ -210,7 +210,8 @@ public :: weekday_name, cwd_path, cwd_enter, bc_op, first_dim, first_dim_back, f
 public :: regexp_tokens1, expm_z, eig_zvec, hilb_m
 public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
-public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m
+public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
+   cell2mat_hcols, cell2mat_vrows
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -2252,6 +2253,34 @@ function sqdist_m(a, b) result(d)
       end do
    end do
 end function sqdist_m
+
+function cell2mat_hcols(c) result(r)
+   ! cell2mat of a 1 x n cell array of columns (all of one length): side by side
+   type(cell_t), intent(in) :: c(:)
+   real(dp), allocatable :: r(:,:)
+   integer :: j, m
+   m = 0
+   if (size(c) > 0) m = size(c(1)%v)
+   allocate(r(m, size(c)))
+   do j = 1, size(c)
+      if (size(c(j)%v) /= m) call error_stop("cell2mat: dimension mismatch")
+      r(:, j) = c(j)%v
+   end do
+end function cell2mat_hcols
+
+function cell2mat_vrows(c) result(r)
+   ! cell2mat of an n x 1 cell array of rows (all of one length): stacked
+   type(cell_t), intent(in) :: c(:)
+   real(dp), allocatable :: r(:,:)
+   integer :: i, m
+   m = 0
+   if (size(c) > 0) m = size(c(1)%v)
+   allocate(r(size(c), m))
+   do i = 1, size(c)
+      if (size(c(i)%v) /= m) call error_stop("cell2mat: dimension mismatch")
+      r(i, :) = c(i)%v
+   end do
+end function cell2mat_vrows
 
 integer function colon_count(a, s, b)
    ! the number of elements of a:s:b (as colon_r3), for a loop that does not build it

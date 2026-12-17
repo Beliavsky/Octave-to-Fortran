@@ -775,6 +775,12 @@ def aggregate_builtin(self, name: str, args: list, node):
         line = getattr(node, "line", 0)
         cat = A.Matrix(rows=[[A.CellIndex(base=args[0], args=[A.Colon(line=line)], line=line)]],
                        line=line)
+        item = c.t.item
+        if item is not None and item.known and item.rank == 1 and item.base in ("int", "real", "bool") \
+                and item.orient in ("row", "col") and item.orient != (c.t.orient or "row"):
+            # columns side by side, or rows stacked: a matrix
+            fn = "cell2mat_hcols" if item.orient == "col" else "cell2mat_vrows"
+            return Ex(f"{fn}({c.code})", T("real", 2))
         if c.t.orient == "col":
             item = c.t.item
             if item is None or not item.known:
@@ -864,7 +870,8 @@ def cellfun(self, args: list):
     if spec is None or not spec.result.known:
         return unknown()
     arr = c.code
-    if not is_designator(arr):
+    if not re.fullmatch(r"[A-Za-z_]\w*(%\w+)*", arr):
+        # (num2cell(x) is not an array that can be indexed)
         arr = self.temp_for(c.t)
         self.pre.append(f"{arr} = {c.code}")
     k = self.scope.new_temp("i", T("int")) if self.mode == "emit" else "i_"

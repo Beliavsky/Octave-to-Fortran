@@ -3992,10 +3992,10 @@ class Translator:
         """A copy of function f without the branches that cannot run for these
         argument types (if nargin < k ... elseif ischar(p) ...), its variables split
         again; f itself when nothing changes."""
-        if f.params and f.params[-1] == "varargin":
-            return f
         nargin = len(argtypes)
-        ptypes = {p: t for p, t in zip(f.params, argtypes)}
+        # (with varargin, nargin is still the number of arguments; only the named
+        # parameters have their own types)
+        ptypes = {p: t for p, t in zip(f.params, argtypes) if p != "varargin"}
         lits = lits or {}
 
         def static(c, assigned):
