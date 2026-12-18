@@ -228,7 +228,7 @@ public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m
    cell2mat_hcols, cell2mat_vrows
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
-   sp_scale, sp_plus, sp_solve
+   sp_scale, sp_plus, sp_solve, gmres_sp, gmres_d, mgorth_sub
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -2759,6 +2759,219 @@ logical function sp_banded_solve(a, b, x) result(ok)
    end do
    ok = .true.
 end function sp_banded_solve
+
+subroutine mgorth_sub(x, v, k, h)
+   ! [x, h] = mgorth(x, v(:, 1:k)): modified Gram-Schmidt, as Octave's builtin
+   real(dp), intent(inout) :: x(:)
+   real(dp), intent(in) :: v(:,:)
+   integer, intent(in) :: k
+   real(dp), intent(out) :: h(:)
+   integer :: j
+   do j = 1, k
+      h(j) = blas_dot(v(:, j), x)
+      x = x - h(j) * v(:, j)
+   end do
+   h(k + 1) = norm_oct(x)
+   if (h(k + 1) > 0.0_dp) x = x / h(k + 1)
+end subroutine mgorth_sub
+
+subroutine gmres_core(asp, ad, b, restart_in, tol_in, maxit_in, x0, x_min, flag, relres, it, resvec, &
+      verbose)
+   ! Octave 6's gmres.m without preconditioners: restart_in, maxit_in 0 and tol_in < 0
+   ! for []; x0 empty for []; verbose prints gmres.m's messages for nargout < 2
+   type(sparse_t), intent(in), optional :: asp
+   logical, intent(in), optional :: verbose
+   real(dp), intent(in), optional :: ad(:,:)
+   real(dp), intent(in) :: b(:), tol_in, x0(:)
+   integer, intent(in) :: restart_in, maxit_in
+   real(dp), allocatable, intent(out) :: x_min(:), it(:), resvec(:)
+   real(dp), intent(out) :: flag, relres
+   real(dp), allocatable :: x_old(:), x_pr(:), x(:), bb(:), v(:,:), hh(:,:), u(:), prec_res(:), &
+      tmp(:), y(:), little_res(:), hcol(:)
+   real(dp) :: tol, presn, prec_b_norm, maxit, max_iter
+   integer :: n, restart, iter, iter_min, outer_it, restart_it, kcap, k
+   logical :: empty_restart, empty_maxit
+   n = size(b)
+   tol = tol_in
+   if (tol < 0.0_dp) tol = 1.0e-6_dp
+   empty_restart = restart_in <= 0
+   empty_maxit = maxit_in <= 0
+   restart = restart_in
+   maxit = real(maxit_in, dp)
+   if (empty_restart .and. empty_maxit) then
+      restart = n; maxit = 1; max_iter = min(n, 10)
+   else if (.not. empty_restart .and. restart < n .and. empty_maxit) then
+      maxit = min(real(n, dp) / restart, 10.0_dp); max_iter = maxit * restart
+   else if (.not. empty_restart .and. restart == n .and. empty_maxit) then
+      maxit = 1; max_iter = min(n, 10)
+   else if (.not. empty_restart .and. restart > n .and. empty_maxit) then
+      restart = n; maxit = 1; max_iter = restart
+   else if (empty_restart .and. maxit <= n) then
+      restart = n; max_iter = maxit
+   else if (empty_restart .and. maxit > n) then
+      restart = n; maxit = n; max_iter = n
+   else if (restart > n) then
+      restart = n; max_iter = restart * maxit
+   else if (restart == n .and. maxit <= n) then
+      max_iter = maxit
+   else
+      max_iter = restart * maxit
+   end if
+   allocate(it(2), source=0.0_dp)
+   prec_b_norm = norm_oct(b)
+   if (prec_b_norm == 0.0_dp) then
+      x_min = b; flag = 0; relres = 0
+      resvec = [0.0_dp]
+      if (talk()) call fprintf("The right hand side vector is all zero so gmres" // new_line("a") // &
+         "returned an all zero solution without iterating." // new_line("a"))
+      return
+   end if
+   if (size(x0) == n) then
+      x = x0
+   else
+      allocate(x(n), source=0.0_dp)
+   end if
+   x_old = x; x_pr = x; x_min = x
+   kcap = min(restart, int(max_iter)) + 1   ! the columns of V ever used
+   allocate(bb(restart + 1), source=0.0_dp)
+   allocate(v(n, kcap), source=0.0_dp)
+   allocate(hh(kcap, kcap), source=0.0_dp)
+   allocate(hcol(kcap + 1))
+   iter = 1; iter_min = 0; outer_it = 1; restart_it = 1
+   allocate(resvec(int(max_iter) + 1), source=0.0_dp)
+   flag = 1
+   u = gm_mul(x_old)
+   prec_res = b - u
+   presn = norm_oct(prec_res)
+   resvec(1) = presn
+   prec_b_norm = norm_oct(b)
+   bb(1) = presn
+   v(:, 1) = prec_res / presn
+   do while (iter <= max_iter .and. presn > tol * prec_b_norm)
+      if (restart_it > restart) then
+         restart_it = 1
+         outer_it = outer_it + 1
+         x_old = x
+         u = gm_mul(x_old)
+         prec_res = b - u
+         presn = norm_oct(prec_res)
+         bb(1) = presn
+         hh = 0.0_dp
+         v(:, 1) = prec_res / presn
+      end if
+      k = restart_it
+      tmp = gm_mul(v(:, k))
+      call mgorth_sub(tmp, v, k, hcol)
+      v(:, k + 1) = tmp
+      hh(1:k + 1, k) = hcol(1:k + 1)
+      y = solve(hh(1:k + 1, 1:k), bb(1:k + 1))
+      little_res = bb(1:k + 1) - gemv_n(hh(1:k + 1, 1:k), y(1:k))
+      presn = norm_oct(little_res)
+      x = x_old + gemv_n(v(:, 1:k), y(1:k))
+      resvec(iter + 1) = presn
+      if (norm_oct(x - x_pr) <= epsilon(1.0_dp) * norm_oct(x)) then
+         flag = 3
+         exit
+      end if
+      if (resvec(iter + 1) <= resvec(iter_min + 1)) then
+         x_min = x
+         iter_min = iter
+         it = [real(outer_it, dp), real(restart_it, dp)]
+      end if
+      x_pr = x
+      restart_it = restart_it + 1
+      iter = iter + 1
+   end do
+   resvec = resvec(1:iter)
+   relres = resvec(iter) / prec_b_norm
+   if (relres <= tol .and. flag == 1) flag = 0
+   if (talk()) call gmres_report(restart /= n, restart, outer_it, restart_it, flag, tol, it, relres)
+contains
+   logical function talk()
+      talk = .false.
+      if (present(verbose)) talk = verbose
+   end function talk
+   function gm_mul(z) result(w)
+      real(dp), intent(in) :: z(:)
+      real(dp), allocatable :: w(:)
+      if (present(asp)) then
+         w = sp_matvec(asp, z)
+      else
+         w = gemv_n(ad, z)
+      end if
+   end function gm_mul
+end subroutine gmres_core
+
+subroutine gmres_report(restarted, restart, outer_it, restart_it, flag, tol, it, relres)
+   ! the messages of gmres.m when it is called with one output
+   logical, intent(in) :: restarted
+   integer, intent(in) :: restart, outer_it, restart_it
+   real(dp), intent(in) :: flag, tol, it(:), relres
+   character(len=*), parameter :: nl = new_line("a")
+   real(dp) :: rs, oi, ri
+   rs = restart; oi = outer_it; ri = restart_it - 1
+   if (restarted) then
+      select case (nint(flag))
+      case (0)
+         call fprintf("gmres(%d) converged at outer iteration %d (inner iteration %d) ", &
+            [oarg(rs), oarg(it(1)), oarg(it(2))])
+         call fprintf("to a solution with relative residual %d " // nl, [oarg(relres)])
+      case (1)
+         call fprintf("gmres(%d) stopped at outer iteration %d (inner iteration %d) ", &
+            [oarg(rs), oarg(oi), oarg(ri)])
+         call fprintf("without converging to the desired tolerance %d ", [oarg(tol)])
+         call fprintf("because the maximum number of iterations was reached " // nl)
+         call fprintf("The iterated returned (number %d(%d)) ", [oarg(it(1)), oarg(it(2))])
+         call fprintf("has relative residual %d " // nl, [oarg(relres)])
+      case (3)
+         call fprintf("gmres(%d) stopped at outer iteration %d (inner iteration %d) ", &
+            [oarg(rs), oarg(oi), oarg(ri)])
+         call fprintf("without converging to the desired tolerance %d", [oarg(tol)])
+         call fprintf("because it stagnates. " // nl)
+         call fprintf("The iterated returned (number %d(%d)) ", [oarg(it(1)), oarg(it(2))])
+         call fprintf("has relative residual %d " // nl, [oarg(relres)])
+      end select
+   else
+      select case (nint(flag))
+      case (0)
+         call fprintf("gmres converged at iteration %d ", [oarg(it(2))])
+         call fprintf("to a solution with relative residual %d " // nl, [oarg(relres)])
+      case (1)
+         call fprintf("gmres stopped at iteration %d ", [oarg(ri)])
+         call fprintf("without converging to the desired tolerance %d ", [oarg(tol)])
+         call fprintf("because the maximum number of iterations was reached " // nl)
+         call fprintf("The iterated returned (number %d) ", [oarg(it(2))])
+         call fprintf("has relative residual %d " // nl, [oarg(relres)])
+      case (3)
+         call fprintf("gmres stopped at iteration %d ", [oarg(ri)])
+         call fprintf("without converging at the desired tolerance %d ", [oarg(tol)])
+         call fprintf("because it stagnates" // nl)
+         call fprintf("The iterated returned (number %d) ", [oarg(it(2))])
+         call fprintf("has relative residual %d " // nl, [oarg(relres)])
+      end select
+   end if
+end subroutine gmres_report
+
+subroutine gmres_sp(a, b, restart, tol, maxit, x0, x, flag, relres, it, resvec, verbose)
+   type(sparse_t), intent(in) :: a
+   real(dp), intent(in) :: b(:), tol, x0(:)
+   integer, intent(in) :: restart, maxit
+   real(dp), allocatable, intent(out) :: x(:), it(:), resvec(:)
+   real(dp), intent(out) :: flag, relres
+   logical, intent(in), optional :: verbose
+   call gmres_core(asp=a, b=b, restart_in=restart, tol_in=tol, maxit_in=maxit, x0=x0, &
+      x_min=x, flag=flag, relres=relres, it=it, resvec=resvec, verbose=verbose)
+end subroutine gmres_sp
+
+subroutine gmres_d(a, b, restart, tol, maxit, x0, x, flag, relres, it, resvec, verbose)
+   real(dp), intent(in) :: a(:,:), b(:), tol, x0(:)
+   integer, intent(in) :: restart, maxit
+   real(dp), allocatable, intent(out) :: x(:), it(:), resvec(:)
+   real(dp), intent(out) :: flag, relres
+   logical, intent(in), optional :: verbose
+   call gmres_core(ad=a, b=b, restart_in=restart, tol_in=tol, maxit_in=maxit, x0=x0, &
+      x_min=x, flag=flag, relres=relres, it=it, resvec=resvec, verbose=verbose)
+end subroutine gmres_d
 
 integer function colon_count(a, s, b)
    ! the number of elements of a:s:b (as colon_r3), for a loop that does not build it

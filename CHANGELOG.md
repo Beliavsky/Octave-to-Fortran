@@ -29,6 +29,9 @@ Library
 * `ftell` and `fseek`; `weekday`; `[V, D] = eigs(...)` for small problems; `regexp`
   `'tokens'` with `'once'` and named groups; `expm` of complex matrices; `[V, D] = eig`
   of a complex matrix as LAPACK's `zgeev`.
+* `gmres` without preconditioners, of dense and sparse matrices, as Octave 6's
+  `gmres.m` (all five outputs, and its messages when called with one); `v \ w` of
+  a column `v` as least squares.
 
 Agreement with Octave
 

@@ -1,0 +1,21 @@
+1 1.304e-06 1 10 11
+0.2824428458
+0.6512594730
+1.0429849179
+0 6.854e-11 4 3 19
+0.0000000037
+0 8.822e-09 1 14
+7.0900803442
+0 0.65125886
+The right hand side vector is all zero so gmres
+returned an all zero solution without iterating.
+gmres(4) stopped at outer iteration 3 (inner iteration 4) without converging to the desired tolerance 1e-10 because the maximum number of iterations was reached 
+The iterated returned (number 3(4)) has relative residual 0.00010441 
+-0.53048339
+gmres(6) converged at outer iteration 4 (inner iteration 2) to a solution with relative residual 7.84428e-07 
+-0.53049129
+gmres stopped at iteration 5 without converging to the desired tolerance 1e-12 because the maximum number of iterations was reached 
+The iterated returned (number 5) has relative residual 0.00783863 
+gmres converged at iteration 20 to a solution with relative residual 7.66529e-07 
+-0.53049121
+1.9928571429

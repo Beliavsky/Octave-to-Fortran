@@ -3145,6 +3145,14 @@ class Translator:
             if l.t.rank == 0 and l.t.base in ("int", "real", "complex", "bool"):
                 # a \ x with a scalar a is x / a
                 return self._expr_binop(A.BinOp("/", e.right, e.left, e.line))
+            if l.t.rank == 1 and l.t.orient == "col" and r.t.rank in (1, 2) \
+                    and l.t.base in ("int", "real", "bool") and r.t.base in ("int", "real", "bool"):
+                # a column v \ x: least squares with v as an n x 1 matrix
+                lm = f"col_mat({self.to_real(self.to_num(l)).code})"
+                rr = self.to_real(self.to_num(r))
+                if r.t.rank == 1:
+                    return Ex(f"scalar_of(solve({lm}, {rr.code}))", REAL)
+                return Ex(f"solve({lm}, {rr.code})", mat("real"))
             if l.t.rank == 1:
                 # v \ x with a vector v ('text'\n): Octave fails when this is reached
                 return Ex('error_value("operator \\: nonconformant arguments")', REAL)
