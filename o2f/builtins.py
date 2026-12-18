@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 
 from . import ast as A
-from .types import BOOL, CHAR, COMPLEX, INT, REAL, UNKNOWN, T, mat, normalize_arg, vec
+from .types import BOOL, CHAR, COMPLEX, INT, REAL, SPARSE, UNKNOWN, T, mat, normalize_arg, vec
 
 # public names of the Fortran runtime module (user variables are renamed
 # when they collide with these)
@@ -29,7 +29,7 @@ RUNTIME_NAMES = {
     "svd", "matrix_rank", "cond", "isequal", "quantile", "prctile", "corr", "corrcoef",
     "dec2bin", "reverse_str", "fzero_sub", "fminsearch_sub", "fminbnd_sub", "sort_index",
     "fun_s_s", "fun_v_s", "octave_rt", "assert_true", "norm_mat", "cov", "dp", "cummax", "cummin",
-    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "interp1_extrap", "interp1_value", "factor_v", "cumtrapz_v", "pchip_v", "cell_query", "regexprep_s", "regexp_pos", "regexp_match", "regexp_match1", "regexp_split", "dec2hex_s", "base2dec_s", "char_class_v", "postpad_v", "prepad_v", "ostrsplit_c", "spconvert_m", "regexp_tokens1", "regexp_group1", "expm_z", "eig_zvec", "hilb_m", "regexp_tokens", "cbox", "textscan_words", "cell2mat_col", "cell_flat2", "cross_m", "narrow_real", "sqdist_m", "histc_sub1", "bc_op", "first_dim", "first_dim_back", "cwd_path", "cwd_enter", "weekday_name", "ftell", "fseek", "scalar_product_z", "maxmin_zi", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
+    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "interp1_extrap", "interp1_value", "factor_v", "cumtrapz_v", "pchip_v", "cell_query", "regexprep_s", "regexp_pos", "regexp_match", "regexp_match1", "regexp_split", "dec2hex_s", "base2dec_s", "char_class_v", "postpad_v", "prepad_v", "ostrsplit_c", "spconvert_m", "regexp_tokens1", "regexp_group1", "expm_z", "eig_zvec", "hilb_m", "regexp_tokens", "cbox", "textscan_words", "cell2mat_col", "cell_flat2", "cross_m", "narrow_real", "sqdist_m", "sp_zeros", "sp_build", "sp_from_full", "sp_eye", "sp_full", "sp_get", "sp_set", "sp_add_to", "sp_nnz", "sp_size", "sp_matvec", "sp_matmat", "sp_transpose", "sp_scale", "sp_plus", "sp_solve", "histc_sub1", "bc_op", "first_dim", "first_dim_back", "cwd_path", "cwd_enter", "weekday_name", "ftell", "fseek", "scalar_product_z", "maxmin_zi", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
 }
 
 
@@ -2510,18 +2510,34 @@ def _builtin(self, name: str, args: list):
         return _ex(f"interp1({x.code}, {y.code}, {xi.code})", T("real", xi.t.rank, xi.t.orient))
     if name == "meshgrid":
         raise TranslateError("meshgrid needs two outputs: [X, Y] = meshgrid(x, y)")
-    # sparse matrices are stored as ordinary (dense) matrices
+    # sparse matrices: a sparse value (stored by columns) where it is used as one,
+    # else the full matrix
     if name in ("sparse", "spalloc", "spzeros") and nargs in (2, 3) and name != "sparse" \
             or name == "sparse" and nargs == 2:
         m, n = (self.to_int(self.to_num(x)).code for x in exs[:2])
-        return _ex(f"zeros({m}, {n})", mat("real"))
+        return _ex(f"sp_zeros({m}, {n})", SPARSE)
     if name == "sparse" and nargs == 1 and exs[0].t.base == "complex":
         return exs[0]
     if name == "sparse" and nargs == 1:
         x = self.to_real(self.to_num(exs[0]))
-        return x if x.t.rank == 2 else _ex(f"{'col_mat' if x.t.orient == 'col' else 'row_mat'}"
-                                           f"({x.code})" if x.t.rank == 1
-                                           else f"reshape([{x.code}], [1, 1])", mat("real"))
+        full = x.code if x.t.rank == 2 else (f"{'col_mat' if x.t.orient == 'col' else 'row_mat'}"
+                                             f"({x.code})" if x.t.rank == 1
+                                             else f"reshape([{x.code}], [1, 1])")
+        return _ex(f"sp_from_full({full})", SPARSE)
+    if name == "sparse" and nargs in (3, 5, 6) and exs[2].t.base != "complex":
+        def rvec(x):
+            if x.t.base == "empty":
+                return "[real(dp) ::]"
+            x = self.to_real(self.to_num(x))
+            if x.t.rank == 2:
+                return f"reshape({x.code}, [size({x.code})])"
+            return x.code if x.t.rank == 1 else f"[{x.code}]"
+        ic, jc, vc = (rvec(x) for x in exs[:3])
+        if nargs >= 5:
+            m, n = (self.to_int(self.to_num(x)).code for x in exs[3:5])
+        else:
+            m, n = f"nint(maxval({ic}))", f"nint(maxval({jc}))"
+        return _ex(f"sp_build({ic}, {jc}, {vc}, {m}, {n})", SPARSE)
     if name == "sparse" and nargs in (3, 5, 6):
         iv, jv, vv = (self.to_num(x) for x in exs[:3])
         def vecof(x, conv):
@@ -2544,10 +2560,10 @@ def _builtin(self, name: str, args: list):
     if name == "speye":
         rank, orient, dims = _dims_from_args(self, args)
         if rank == 0:
-            return _ex("eye(1, 1)", mat("real"))
+            return _ex("sp_eye(1, 1)", SPARSE)
         if len(dims) == 1:
             dims = dims * 2
-        return _ex(f"eye({', '.join(dims)})", mat("real"))
+        return _ex(f"sp_eye({', '.join(dims)})", SPARSE)
     if name == "spdiags" and nargs == 4:
         b = self.to_real(self.to_num(exs[0]))
         d = self.to_int(self.to_num(exs[1]))

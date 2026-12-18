@@ -360,7 +360,7 @@ def test_persistent_is_a_module_variable():
 
 def test_sparse_and_sortrows():
     code = tr("A = sparse([1 2], [1 2], [3 4], 2, 2);\nB = sortrows(full(A), -1);\ndisp(B)")
-    assert "sparse_build(" in code and "sortrows_sub(" in code
+    assert "sp_build(" in code and "sortrows_sub(" in code
 
 
 @pytest.mark.parametrize("src, msg", [

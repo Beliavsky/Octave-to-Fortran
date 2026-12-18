@@ -69,6 +69,20 @@ type, public :: cell_t
    integer :: box = 0        ! kind 5: the cell array is cell_boxes(box)%c
 end type cell_t
 
+! ------------------------------------------------------------------ sparse matrices
+! one column of a sparse matrix: its nonzero entries, rows ascending
+type, public :: sp_col_t
+   integer :: k = 0
+   integer, allocatable :: r(:)
+   real(dp), allocatable :: v(:)
+end type sp_col_t
+
+! a real sparse matrix, m x n, stored by columns
+type, public :: sparse_t
+   integer :: m = 0, n = 0
+   type(sp_col_t), allocatable :: c(:)
+end type sparse_t
+
 ! cell arrays held in cell arrays: a table of entries that never change once
 ! written (a type holding its own type would be recursive, which older gfortran
 ! miscompiles)
@@ -212,6 +226,9 @@ public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
+public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
+   sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
+   sp_scale, sp_plus, sp_solve
 public :: load_matrix, dlmread, csvread, dlmwrite, csvwrite, save_ascii, exist_file
 public :: delete_file, fileread, show_line, fill_matrix
 
@@ -2281,6 +2298,467 @@ function cell2mat_vrows(c) result(r)
       r(i, :) = c(i)%v
    end do
 end function cell2mat_vrows
+
+! ---------------------------------------------------------------- sparse matrices
+! A real sparse matrix stored by columns: each column holds its nonzero entries,
+! rows ascending.  Zeros are never stored (as Octave, which drops them).
+
+function sp_zeros(m, n) result(a)
+   integer, intent(in) :: m, n
+   type(sparse_t) :: a
+   a%m = max(m, 0)
+   a%n = max(n, 0)
+   allocate(a%c(a%n))
+end function sp_zeros
+
+function sp_zeros_r(m, n) result(a)
+   real(dp), intent(in) :: m, n
+   type(sparse_t) :: a
+   a = sp_zeros(int(m), int(n))
+end function sp_zeros_r
+
+subroutine sp_col_put(c, i, x, add)
+   ! c(i) = x (or c(i) + x when add); a zero result is removed
+   type(sp_col_t), intent(inout) :: c
+   integer, intent(in) :: i
+   real(dp), intent(in) :: x
+   logical, intent(in) :: add
+   integer :: lo, hi, mid, p, cap
+   integer, allocatable :: r2(:)
+   real(dp), allocatable :: v2(:)
+   real(dp) :: y
+   ! binary search for row i
+   lo = 1
+   hi = c%k
+   p = c%k + 1
+   do while (lo <= hi)
+      mid = (lo + hi) / 2
+      if (c%r(mid) == i) then
+         y = x
+         if (add) y = c%v(mid) + x
+         if (y /= 0.0_dp) then
+            c%v(mid) = y
+         else
+            c%r(mid:c%k - 1) = c%r(mid + 1:c%k)
+            c%v(mid:c%k - 1) = c%v(mid + 1:c%k)
+            c%k = c%k - 1
+         end if
+         return
+      else if (c%r(mid) < i) then
+         lo = mid + 1
+      else
+         p = mid
+         hi = mid - 1
+      end if
+   end do
+   p = lo
+   if (x == 0.0_dp) return
+   if (.not. allocated(c%r)) then
+      allocate(c%r(4), c%v(4))
+   else if (c%k == size(c%r)) then
+      cap = 2 * size(c%r)
+      allocate(r2(cap), v2(cap))
+      r2(1:c%k) = c%r(1:c%k)
+      v2(1:c%k) = c%v(1:c%k)
+      call move_alloc(r2, c%r)
+      call move_alloc(v2, c%v)
+   end if
+   if (p <= c%k) then
+      c%r(p + 1:c%k + 1) = c%r(p:c%k)
+      c%v(p + 1:c%k + 1) = c%v(p:c%k)
+   end if
+   c%r(p) = i
+   c%v(p) = x
+   c%k = c%k + 1
+end subroutine sp_col_put
+
+subroutine sp_check(a, i, j)
+   type(sparse_t), intent(in) :: a
+   integer, intent(in) :: i, j
+   if (i < 1 .or. j < 1) call error_stop("index (" // trim(i2s(i)) // "," // trim(i2s(j)) // &
+      "): out of bound; value " // trim(i2s(min(i, j))) // " out of bound " // trim(i2s(max(a%m, a%n))))
+end subroutine sp_check
+
+subroutine sp_grow(a, i, j)
+   ! a(i, j) = x beyond the size: the matrix grows (as Octave)
+   type(sparse_t), intent(inout) :: a
+   integer, intent(in) :: i, j
+   type(sp_col_t), allocatable :: c2(:)
+   integer :: k
+   if (i > a%m) a%m = i
+   if (j > a%n) then
+      allocate(c2(j))
+      do k = 1, a%n
+         call move_alloc(a%c(k)%r, c2(k)%r)
+         call move_alloc(a%c(k)%v, c2(k)%v)
+         c2(k)%k = a%c(k)%k
+      end do
+      call move_alloc(c2, a%c)
+      a%n = j
+   end if
+end subroutine sp_grow
+
+subroutine sp_set(a, i, j, x)
+   type(sparse_t), intent(inout) :: a
+   integer, intent(in) :: i, j
+   real(dp), intent(in) :: x
+   call sp_check(a, i, j)
+   if (i > a%m .or. j > a%n) call sp_grow(a, i, j)
+   call sp_col_put(a%c(j), i, x, .false.)
+end subroutine sp_set
+
+subroutine sp_add_to(a, i, j, x)
+   ! a(i, j) = a(i, j) + x
+   type(sparse_t), intent(inout) :: a
+   integer, intent(in) :: i, j
+   real(dp), intent(in) :: x
+   call sp_check(a, i, j)
+   if (i > a%m .or. j > a%n) call sp_grow(a, i, j)
+   call sp_col_put(a%c(j), i, x, .true.)
+end subroutine sp_add_to
+
+real(dp) function sp_get(a, i, j)
+   type(sparse_t), intent(in) :: a
+   integer, intent(in) :: i, j
+   integer :: lo, hi, mid
+   if (i < 1 .or. j < 1 .or. i > a%m .or. j > a%n) call error_stop("index (" // trim(i2s(i)) // &
+      "," // trim(i2s(j)) // "): out of bound " // trim(i2s(a%m)) // "x" // trim(i2s(a%n)))
+   sp_get = 0.0_dp
+   lo = 1
+   hi = a%c(j)%k
+   do while (lo <= hi)
+      mid = (lo + hi) / 2
+      if (a%c(j)%r(mid) == i) then
+         sp_get = a%c(j)%v(mid)
+         return
+      else if (a%c(j)%r(mid) < i) then
+         lo = mid + 1
+      else
+         hi = mid - 1
+      end if
+   end do
+end function sp_get
+
+function sp_build(i, j, v, m, n) result(a)
+   ! sparse(i, j, v, m, n): repeated (i, j) pairs are summed (in the order given);
+   ! zeros, also sums that are zero, are not stored
+   real(dp), intent(in) :: i(:), j(:), v(:)
+   integer, intent(in) :: m, n
+   type(sparse_t) :: a
+   integer :: k, nk, ii, jj
+   real(dp) :: vk
+   nk = max(size(i), size(j), size(v))
+   a = sp_zeros(m, n)
+   do k = 1, nk
+      ii = nint(i(min(k, size(i))))
+      jj = nint(j(min(k, size(j))))
+      vk = v(min(k, size(v)))
+      if (ii < 1 .or. jj < 1 .or. ii > m .or. jj > n) call error_stop( &
+         "sparse: row index " // trim(i2s(ii)) // "out of bound " // trim(i2s(m)))
+      call sp_col_put_keep(a%c(jj), ii, vk)
+   end do
+   do k = 1, a%n
+      call sp_col_drop_zeros(a%c(k))
+   end do
+end function sp_build
+
+function sp_build_r(i, j, v, m, n) result(a)
+   real(dp), intent(in) :: i(:), j(:), v(:)
+   real(dp), intent(in) :: m, n
+   type(sparse_t) :: a
+   a = sp_build(i, j, v, int(m), int(n))
+end function sp_build_r
+
+subroutine sp_col_put_keep(c, i, x)
+   ! c(i) = c(i) + x, keeping a zero sum for now (removed at the end of the build)
+   type(sp_col_t), intent(inout) :: c
+   integer, intent(in) :: i
+   real(dp), intent(in) :: x
+   integer :: k
+   do k = 1, c%k
+      if (c%r(k) == i) then
+         c%v(k) = c%v(k) + x
+         return
+      end if
+   end do
+   if (x == 0.0_dp) then
+      ! a stored zero is needed only so that a later sum lands in place: summing
+      ! into nothing gives the same value, so nothing is stored
+      return
+   end if
+   call sp_col_insert(c, i, x)
+end subroutine sp_col_put_keep
+
+subroutine sp_col_insert(c, i, x)
+   type(sp_col_t), intent(inout) :: c
+   integer, intent(in) :: i
+   real(dp), intent(in) :: x
+   integer :: p, cap
+   integer, allocatable :: r2(:)
+   real(dp), allocatable :: v2(:)
+   if (.not. allocated(c%r)) then
+      allocate(c%r(4), c%v(4))
+   else if (c%k == size(c%r)) then
+      cap = 2 * size(c%r)
+      allocate(r2(cap), v2(cap))
+      r2(1:c%k) = c%r(1:c%k)
+      v2(1:c%k) = c%v(1:c%k)
+      call move_alloc(r2, c%r)
+      call move_alloc(v2, c%v)
+   end if
+   p = c%k + 1
+   do while (p > 1)
+      if (c%r(p - 1) < i) exit
+      p = p - 1
+   end do
+   if (p <= c%k) then
+      c%r(p + 1:c%k + 1) = c%r(p:c%k)
+      c%v(p + 1:c%k + 1) = c%v(p:c%k)
+   end if
+   c%r(p) = i
+   c%v(p) = x
+   c%k = c%k + 1
+end subroutine sp_col_insert
+
+subroutine sp_col_drop_zeros(c)
+   type(sp_col_t), intent(inout) :: c
+   integer :: k, q
+   q = 0
+   do k = 1, c%k
+      if (c%v(k) /= 0.0_dp) then
+         q = q + 1
+         c%r(q) = c%r(k)
+         c%v(q) = c%v(k)
+      end if
+   end do
+   c%k = q
+end subroutine sp_col_drop_zeros
+
+function sp_from_full(x) result(a)
+   real(dp), intent(in) :: x(:,:)
+   type(sparse_t) :: a
+   integer :: i, j
+   a = sp_zeros(size(x, 1), size(x, 2))
+   do j = 1, a%n
+      do i = 1, a%m
+         if (x(i, j) /= 0.0_dp) call sp_col_insert(a%c(j), i, x(i, j))
+      end do
+   end do
+end function sp_from_full
+
+function sp_eye(m, n) result(a)
+   integer, intent(in) :: m, n
+   type(sparse_t) :: a
+   integer :: k
+   a = sp_zeros(m, n)
+   do k = 1, min(m, n)
+      call sp_col_insert(a%c(k), k, 1.0_dp)
+   end do
+end function sp_eye
+
+function sp_full(a) result(x)
+   type(sparse_t), intent(in) :: a
+   real(dp), allocatable :: x(:,:)
+   integer :: j, k, ierr
+   allocate(x(a%m, a%n), stat=ierr)
+   if (ierr /= 0) call error_stop("out of memory: a " // trim(i2s(a%m)) // "x" // &
+      trim(i2s(a%n)) // " sparse matrix made full")
+   x = 0.0_dp
+   do j = 1, a%n
+      do k = 1, a%c(j)%k
+         x(a%c(j)%r(k), j) = a%c(j)%v(k)
+      end do
+   end do
+end function sp_full
+
+integer function sp_nnz(a)
+   type(sparse_t), intent(in) :: a
+   integer :: j
+   sp_nnz = 0
+   do j = 1, a%n
+      sp_nnz = sp_nnz + a%c(j)%k
+   end do
+end function sp_nnz
+
+function sp_size(a) result(s)
+   type(sparse_t), intent(in) :: a
+   integer :: s(2)
+   s = [a%m, a%n]
+end function sp_size
+
+function sp_matvec(a, x) result(y)
+   ! a * x, the products added column by column (as Octave's sparse times full)
+   type(sparse_t), intent(in) :: a
+   real(dp), intent(in) :: x(:)
+   real(dp), allocatable :: y(:)
+   integer :: j, k
+   real(dp) :: t
+   if (size(x) /= a%n) call error_stop("operator *: nonconformant arguments (op1 is " // &
+      trim(i2s(a%m)) // "x" // trim(i2s(a%n)) // ", op2 is " // trim(i2s(size(x))) // "x1)")
+   allocate(y(a%m), source=0.0_dp)
+   do j = 1, a%n
+      t = x(j)
+      do k = 1, a%c(j)%k
+         y(a%c(j)%r(k)) = y(a%c(j)%r(k)) + a%c(j)%v(k) * t
+      end do
+   end do
+end function sp_matvec
+
+function sp_matmat(a, x) result(y)
+   type(sparse_t), intent(in) :: a
+   real(dp), intent(in) :: x(:,:)
+   real(dp), allocatable :: y(:,:)
+   integer :: c
+   if (size(x, 1) /= a%n) call error_stop("operator *: nonconformant arguments")
+   allocate(y(a%m, size(x, 2)))
+   do c = 1, size(x, 2)
+      y(:, c) = sp_matvec(a, x(:, c))
+   end do
+end function sp_matmat
+
+function sp_transpose(a) result(b)
+   type(sparse_t), intent(in) :: a
+   type(sparse_t) :: b
+   integer :: j, k
+   b = sp_zeros(a%n, a%m)
+   do j = 1, a%n
+      do k = 1, a%c(j)%k
+         call sp_col_insert(b%c(a%c(j)%r(k)), j, a%c(j)%v(k))
+      end do
+   end do
+end function sp_transpose
+
+function sp_scale(a, s, divide) result(b)
+   ! a * s, or a / s when divide (each stored element; zeros that result are dropped)
+   type(sparse_t), intent(in) :: a
+   real(dp), intent(in) :: s
+   logical, intent(in) :: divide
+   type(sparse_t) :: b
+   integer :: j
+   b = a
+   do j = 1, b%n
+      if (b%c(j)%k > 0) then
+         if (divide) then
+            b%c(j)%v(1:b%c(j)%k) = b%c(j)%v(1:b%c(j)%k) / s
+         else
+            b%c(j)%v(1:b%c(j)%k) = b%c(j)%v(1:b%c(j)%k) * s
+         end if
+      end if
+      call sp_col_drop_zeros(b%c(j))
+   end do
+end function sp_scale
+
+function sp_plus(a, b, sgn) result(c)
+   ! a + sgn * b
+   type(sparse_t), intent(in) :: a, b
+   real(dp), intent(in) :: sgn
+   type(sparse_t) :: c
+   integer :: j, k
+   if (a%m /= b%m .or. a%n /= b%n) call error_stop("operator +: nonconformant arguments (op1 is " &
+      // trim(i2s(a%m)) // "x" // trim(i2s(a%n)) // ", op2 is " // trim(i2s(b%m)) // "x" // &
+      trim(i2s(b%n)) // ")")
+   c = a
+   do j = 1, b%n
+      do k = 1, b%c(j)%k
+         call sp_col_put(c%c(j), b%c(j)%r(k), sgn * b%c(j)%v(k), .true.)
+      end do
+   end do
+end function sp_plus
+
+function sp_solve(a, b) result(x)
+   ! a \ b: as a full matrix when that is of moderate size (the results are those of
+   ! the full solve); else Gaussian elimination within the band (as banded_solve)
+   type(sparse_t), intent(in) :: a
+   real(dp), intent(in) :: b(:)
+   real(dp), allocatable :: x(:)
+   if (a%m /= size(b)) call error_stop("operator \: nonconformant arguments (op1 is " // &
+      trim(i2s(a%m)) // "x" // trim(i2s(a%n)) // ", op2 is " // trim(i2s(size(b))) // "x1)")
+   if (real(a%m, dp) * real(a%n, dp) <= 2.5e7_dp) then
+      x = solve(sp_full(a), b)
+      return
+   end if
+   if (a%m /= a%n) call error_stop("operator \: a large non-square sparse system is not supported")
+   if (.not. sp_banded_solve(a, b, x)) call error_stop( &
+      "operator \: a large sparse system that is not banded is not supported")
+end function sp_solve
+
+logical function sp_banded_solve(a, b, x) result(ok)
+   ! banded_solve's elimination with the band stored by diagonals: w(i, j) of the full
+   ! matrix is ab(kl + ku + 1 + i - j, j), for j - (kl + ku) <= i <= j + kl
+   type(sparse_t), intent(in) :: a
+   real(dp), intent(in) :: b(:)
+   real(dp), allocatable, intent(out) :: x(:)
+   real(dp), allocatable :: ab(:,:), mult(:)
+   integer, allocatable :: rows(:)
+   integer :: n, kl, ku, i, j, k, p, jmax, ldab, d, ierr, nm, q
+   real(dp) :: m, t
+   n = a%m
+   ok = .false.
+   kl = 0; ku = 0
+   do j = 1, n
+      do k = 1, a%c(j)%k
+         kl = max(kl, a%c(j)%r(k) - j)
+         ku = max(ku, j - a%c(j)%r(k))
+      end do
+   end do
+   if (kl + ku + 1 > n / 8) return
+   d = kl + ku + 1           ! the row of the diagonal
+   ldab = 2 * kl + ku + 1
+   allocate(ab(ldab, n), stat=ierr)
+   if (ierr /= 0) call error_stop("out of memory: the band of a sparse matrix")
+   ab = 0.0_dp
+   do j = 1, n
+      do k = 1, a%c(j)%k
+         ab(d + a%c(j)%r(k) - j, j) = a%c(j)%v(k)
+      end do
+   end do
+   allocate(rows(max(kl, 1)), mult(max(kl, 1)))
+   x = b
+   do k = 1, n
+      p = k
+      do i = k + 1, min(n, k + kl)
+         if (abs(ab(d + i - k, k)) > abs(ab(d + p - k, k))) p = i
+      end do
+      if (ab(d + p - k, k) == 0.0_dp) return
+      jmax = min(n, k + ku + kl)
+      if (p /= k) then
+         do j = k, jmax
+            t = ab(d + k - j, j); ab(d + k - j, j) = ab(d + p - j, j); ab(d + p - j, j) = t
+         end do
+         t = x(k); x(k) = x(p); x(p) = t
+      end if
+      ! the multipliers, then the update column by column (each element gets the
+      ! same operations as row by row; the band is stored by columns)
+      nm = 0
+      do i = k + 1, min(n, k + kl)
+         ab(d + i - k, k) = ab(d + i - k, k) / ab(d, k)
+         if (ab(d + i - k, k) /= 0.0_dp) then
+            nm = nm + 1
+            rows(nm) = i
+            mult(nm) = ab(d + i - k, k)
+         end if
+      end do
+      if (nm > 0) then
+         do j = k + 1, jmax
+            t = ab(d + k - j, j)
+            do q = 1, nm
+               ab(d + rows(q) - j, j) = ab(d + rows(q) - j, j) - mult(q) * t
+            end do
+         end do
+         do q = 1, nm
+            x(rows(q)) = x(rows(q)) - mult(q) * x(k)
+         end do
+      end if
+   end do
+   do k = n, 1, -1
+      t = x(k)
+      do j = k + 1, min(n, k + ku + kl)
+         t = t - ab(d + k - j, j) * x(j)
+      end do
+      x(k) = t / ab(d, k)
+   end do
+   ok = .true.
+end function sp_banded_solve
 
 integer function colon_count(a, s, b)
    ! the number of elements of a:s:b (as colon_r3), for a loop that does not build it
@@ -10521,16 +10999,33 @@ subroutine save_ascii_2(name, a)
    ! save -ascii: " %.8e" for each value, one row per line
    character(len=*), intent(in) :: name
    real(dp), intent(in) :: a(:,:)
-   character(len=:), allocatable :: text
-   integer :: i, j
-   text = ""
+   character(len=:), allocatable :: text, buf, piece
+   integer :: i, j, n
+   ! the text grows in a buffer that doubles (appending to a string would copy it
+   ! each time, too slow for large matrices)
+   allocate(character(len=4096) :: buf)
+   n = 0
    do i = 1, size(a, 1)
       do j = 1, size(a, 2)
-         text = text // " " // fmt_exp(a(i, j), 8)
+         piece = " " // fmt_exp(a(i, j), 8)
+         call buf_add(piece)
       end do
-      text = text // achar(10)
+      call buf_add(achar(10))
    end do
+   text = buf(1:n)
    call write_text_file(name, text)
+contains
+   subroutine buf_add(t)
+      character(len=*), intent(in) :: t
+      character(len=:), allocatable :: b2
+      if (n + len(t) > len(buf)) then
+         allocate(character(len=max(2 * len(buf), n + len(t))) :: b2)
+         b2(1:n) = buf(1:n)
+         call move_alloc(b2, buf)
+      end if
+      buf(n + 1:n + len(t)) = t
+      n = n + len(t)
+   end subroutine buf_add
 end subroutine save_ascii_2
 
 subroutine save_ascii_1(name, a)

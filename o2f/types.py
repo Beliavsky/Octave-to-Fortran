@@ -19,6 +19,7 @@ from typing import Optional
 
 NUMERIC = ("bool", "int", "real", "complex")
 _BASE_ORDER = {"unknown": -1, "empty": 0, "bool": 1, "int": 2, "real": 3, "complex": 4}
+SPARSE = None   # set below
 
 
 @dataclass(frozen=True)
@@ -129,6 +130,13 @@ def join(a: T, b: T) -> T:
         return b if b.rank else T(b.base, 1, "row") if b.base != "char" else b
     if b.base == "empty":
         return a if a.rank or a.base == "char" else T(a.base, 1, "row")
+    if a.base == "sparse" or b.base == "sparse":
+        if a.base == b.base:
+            return a
+        # a sparse matrix and anything else: a full matrix
+        a = T("real", 2) if a.base == "sparse" else a
+        b = T("real", 2) if b.base == "sparse" else b
+        return join(a, b)
     if a.base == "func" or b.base == "func":
         if a.base == b.base == "func":
             if a.target != b.target:
@@ -196,3 +204,6 @@ def cell_item(t: T) -> T:
 
 
 MIXED = T("mixed")
+
+
+SPARSE = T("sparse", 2)     # a real sparse matrix (a variable stored by columns)

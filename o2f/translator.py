@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from . import ast as A
-from .types import (BOOL, CHAR, CHAR1, CHARMAT, FORMULA, COMPLEX, EMPTY, INT, REAL, UNKNOWN, T, TypeConflict,
+from .types import (BOOL, CHAR, CHAR1, CHARMAT, FORMULA, COMPLEX, EMPTY, INT, REAL, SPARSE, UNKNOWN, T, TypeConflict,
                     join, mat, normalize_arg, normalize_result, vec)
 
 MAX_PASSES = 40
@@ -150,6 +150,7 @@ class Scope:
         self.line_vars: dict[str, str] = {}   # fgetl/fgets variable -> its "line was read" flag
         self.nargin: int = 0
         self.nargout: int = 0
+        self.sparse_denied: set[str] = set()   # sparse values used as full matrices
         self.uses_ans = False
         self.loop_counters: set[str] = set()
         self.needs_end_label = False
@@ -661,6 +662,8 @@ class Translator:
             d = self.sdef(t.target)
             if d.hint == "struct":
                 d.hint = name
+        if t.base == "sparse" and name in scope.sparse_denied:
+            t = T("real", 2)        # a sparse matrix used in ways only full ones support
         if t.base == "int" and name in getattr(scope, "doubling_vars", ()):
             t = T("real", t.rank, t.orient)
         if t.base == "int" and scope.kind == "func" and name in scope.outputs:
@@ -1322,6 +1325,7 @@ class Translator:
         if cur.known and cur.rank == 1:
             # x is a vector: row op column there is element-wise (1-element vectors)
             self._vector_ctx = arith_chain(rhs)
+        self.sparse_ok(rhs)
         try:
             ex = self.expr(rhs)
         finally:
@@ -1410,6 +1414,12 @@ class Translator:
     # ------------------------------------------------------------ conversions
     def convert(self, ex: Ex, target: T) -> str:
         """Code for ``ex`` converted so it can be assigned to a ``target`` variable."""
+        if target.base == "sparse":
+            if ex.t.base == "sparse":
+                return ex.code
+            return f"sp_from_full({self.as_matrix(self.to_real(self.to_num(ex)))})"
+        if ex.t.base == "sparse" and target.base != "sparse":
+            ex = Ex(f"sp_full({ex.code})", T("real", 2))
         t = ex.t
         code = ex.code
         if target.base == "char" and target.rank == 2 and t.base == "char" and t.rank == 0:
@@ -1577,6 +1587,27 @@ class Translator:
         if nargs > 2:
             raise TranslateError("arrays with more than two dimensions are not supported", line)
         old = scope.vars.get(name, UNKNOWN)
+        if self.canon(old).base == "sparse":
+            # a(i, j) = x of a sparse matrix; any other form: a full matrix
+            if nargs == 2 and not any(isinstance(n, (A.Colon, A.Range, A.End))
+                                      for n in walk_nodes(tgt.args)) \
+                    and not (isinstance(rhs, A.Matrix) and not rhs.rows):
+                i, j = (self.expr(a) for a in tgt.args)
+                num = ("int", "real", "bool")
+                add = isinstance(rhs, A.BinOp) and rhs.op == "+" and isinstance(rhs.left, A.Index) \
+                    and rhs.left.base == tgt.base and rhs.left.args == tgt.args
+                x = self.expr(rhs.right if add else rhs)
+                if all(v.t.known and v.t.rank == 0 and v.t.base in num for v in (i, j, x)):
+                    if self.mode == "emit":
+                        self.flush_pre()
+                        fn = "sp_add_to" if add else "sp_set"
+                        self.emit(f"call {fn}({scope.fname(name)}, {self.to_int(i).code}, "
+                                  f"{self.to_int(j).code}, {self.to_real(self.to_num(x)).code})")
+                    return
+                if not all(v.t.known for v in (i, j, x)):
+                    return
+            self.deny_sparse(scope, name)
+            return
         # a(:) = [] or a(idx) = [] deletes elements
         if isinstance(rhs, A.Matrix) and not rhs.rows:
             self.delete_elements(name, tgt, line)
@@ -2662,7 +2693,107 @@ class Translator:
             self.emit("end if")
 
     # ================================================================ expressions
+    SPARSE_MAKERS = ("sparse", "spalloc", "spzeros", "speye")
+
+    def is_sparse_node(self, n) -> bool:
+        """n may give a sparse matrix (checked again on its value)."""
+        if isinstance(n, A.Id):
+            sc, t = self.lookup_var(n.name)
+            return sc is not None and self.canon(t).base == "sparse"
+        if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name in self.SPARSE_MAKERS:
+            return self.lookup_var(n.base.name)[0] is None and n.base.name not in self.functions
+        if isinstance(n, A.Postfix) and n.op in ("'", ".'"):
+            return self.is_sparse_node(n.operand)
+        if isinstance(n, A.UnOp) and n.op == "-":
+            return self.is_sparse_node(n.operand)
+        if isinstance(n, A.BinOp) and n.op in ("+", "-", "*", "/"):
+            return self.is_sparse_node(n.left) or self.is_sparse_node(n.right)
+        return False
+
+    def deny_sparse(self, scope, name: str):
+        """name is used in ways only full matrices support: it becomes one."""
+        if self.mode == "emit":
+            raise TranslateError(f"internal: '{name}' found to be used as a full matrix too late")
+        if name not in scope.sparse_denied:
+            scope.sparse_denied.add(name)
+            if name in scope.params:
+                scope.modified_params.add(name)
+            scope.vars[name] = T("real", 2)
+            self.mark_changed()
+
+    def sparse_binop(self, e):
+        """A binary operation with a sparse operand: native where possible."""
+        self.sparse_ok(e.left, e.right)
+        lx, rx = self.expr(e.left), self.expr(e.right)
+        if not lx.t.known or not rx.t.known:
+            return unknown()
+        ls, rs = lx.t.base == "sparse", rx.t.base == "sparse"
+        num = ("int", "real", "bool")
+        def real(x):
+            return self.to_real(self.to_num(x))
+        op = e.op
+        if op == "*" and ls and not rs and rx.t.base in num:
+            if rx.t.rank == 0:
+                return Ex(f"sp_scale({lx.code}, {real(rx).code}, .false.)", SPARSE)
+            if rx.t.rank == 1 and rx.t.orient == "col":
+                return Ex(f"sp_matvec({lx.code}, {real(rx).code})", vec("real", "col"))
+            if rx.t.rank == 2:
+                return Ex(f"sp_matmat({lx.code}, {real(rx).code})", mat("real"))
+        if op == "*" and rs and not ls and lx.t.base in num and lx.t.rank == 0:
+            return Ex(f"sp_scale({rx.code}, {real(lx).code}, .false.)", SPARSE)
+        if op == "/" and ls and not rs and rx.t.base in num and rx.t.rank == 0:
+            return Ex(f"sp_scale({lx.code}, {real(rx).code}, .true.)", SPARSE)
+        if op == "\\" and ls and not rs and rx.t.base in num and rx.t.rank == 1 and rx.t.orient == "col":
+            return Ex(f"sp_solve({lx.code}, {real(rx).code})", vec("real", "col"))
+        if op in ("+", "-") and ls and rs:
+            return Ex(f"sp_plus({lx.code}, {rx.code}, {'1' if op == '+' else '-1'}.0_dp)", SPARSE)
+        # anything else: with the full matrices
+        def full(x):
+            return Ex(f"sp_full({x.code})", T("real", 2)) if x.t.base == "sparse" else x
+        return self._expr_binop(A.BinOp(op, A.Pre(full(lx), e.line), A.Pre(full(rx), e.line), e.line))
+
+    SPARSE_QUERIES = ("size", "numel", "rows", "columns", "length", "isempty", "nnz", "issparse",
+                      "full", "nzmax")
+
+    def sparse_query(self, name: str, args: list):
+        """size(a), nnz(a) ... of a sparse matrix, without making it full; None if the
+        value turns out not to be sparse."""
+        self.sparse_ok(args[0])
+        x = self.expr(args[0])
+        if x.t.base != "sparse":
+            return None, x
+        a = x.code
+        if name == "size" and len(args) == 1:
+            return Ex(f"sp_size({a})", vec("int", "row")), x
+        if name == "size" and len(args) == 2:
+            d = self.to_int(self.expr(args[1])).code
+            return Ex(f"merge({a}%m, merge({a}%n, 1, {d} == 2), {d} == 1)", INT), x
+        if len(args) != 1:
+            return None, x
+        code = {"numel": f"({a}%m * {a}%n)", "rows": f"{a}%m", "columns": f"{a}%n",
+                "length": f"merge(0, max({a}%m, {a}%n), {a}%m == 0 .or. {a}%n == 0)",
+                "isempty": f"({a}%m == 0 .or. {a}%n == 0)", "nnz": f"sp_nnz({a})",
+                "nzmax": f"max(1, sp_nnz({a}))",
+                "issparse": ".true.", "full": f"sp_full({a})"}[name]
+        t = {"isempty": BOOL, "issparse": BOOL, "full": T("real", 2)}.get(name, INT)
+        return Ex(code, t), x
+
+    def sparse_ok(self, *nodes):
+        """The caller accepts a sparse value for these expressions."""
+        ok = getattr(self, "_sparse_ok", None)
+        if ok is None:
+            ok = self._sparse_ok = set()
+        for n in nodes:
+            ok.add(id(n))
+
     def expr(self, e) -> Ex:
+        ex = self.expr_any(e)
+        if ex.t.base == "sparse" and id(e) not in getattr(self, "_sparse_ok", ()):
+            # anything that does not handle sparse matrices gets the full matrix
+            return Ex(f"sp_full({ex.code})", T("real", 2))
+        return ex
+
+    def expr_any(self, e) -> Ex:
         if isinstance(e, A.Pre):
             return e.ex
         if isinstance(e, A.Num):
@@ -2683,6 +2814,12 @@ class Translator:
         if isinstance(e, A.UnOp):
             return self.expr_unop(e)
         if isinstance(e, A.Postfix):
+            if e.op in ("'", ".'") and self.is_sparse_node(e.operand):
+                self.sparse_ok(e.operand)
+                x = self.expr(e.operand)
+                if x.t.base == "sparse":
+                    return Ex(f"sp_transpose({x.code})", SPARSE)
+                return self.expr_any(A.Postfix(op=e.op, operand=A.Pre(x, e.line), line=e.line))
             x = self.expr(e.operand)
             if not x.t.known:
                 return x
@@ -2839,6 +2976,9 @@ class Translator:
     def expr_binop(self, e: A.BinOp) -> Ex:
         prev = self._cur_binop
         try:
+            if e.op in ("*", "/", "\\", "+", "-") and (self.is_sparse_node(e.left)
+                                                       or self.is_sparse_node(e.right)):
+                return self.sparse_binop(e)
             return self._expr_binop(e)
         finally:
             self._cur_binop = prev
@@ -3170,6 +3310,12 @@ class Translator:
         return b
 
     def expr_unop(self, e: A.UnOp) -> Ex:
+        if e.op == "-" and self.is_sparse_node(e.operand):
+            self.sparse_ok(e.operand)
+            x = self.expr(e.operand)
+            if x.t.base == "sparse":
+                return Ex(f"sp_scale({x.code}, -1.0_dp, .false.)", SPARSE)
+            return self.expr_unop(A.UnOp(e.op, A.Pre(x, e.line), e.line))
         x = self.expr(e.operand)
         if not x.t.known:
             return x
@@ -3345,6 +3491,17 @@ class Translator:
                     return self.call_formula(Ex(sc.fname(name), t), e.args)
                 if len(e.args) > 2:
                     e = A.Index(base=e.base, args=trailing_ones_dropped(e.args), line=e.line)
+                if self.canon(t).base == "sparse":
+                    # a(i, j) of a sparse matrix; any other subscript: a full matrix
+                    if len(e.args) == 2 and not any(isinstance(n, (A.Colon, A.Range, A.End))
+                                                    for n in walk_nodes(e.args)):
+                        i, j = (self.expr(a) for a in e.args)
+                        if i.t.known and j.t.known and i.t.rank == 0 and j.t.rank == 0 \
+                                and i.t.base in ("int", "real", "bool") and j.t.base in ("int", "real", "bool"):
+                            return Ex(f"sp_get({sc.fname(name)}, {self.to_int(i).code}, "
+                                      f"{self.to_int(j).code})", REAL)
+                    self.deny_sparse(sc, name)
+                    return unknown()
                 if not t.known:
                     for a in e.args:
                         if not isinstance(a, (A.Colon, A.End)):
@@ -3357,6 +3514,12 @@ class Translator:
                                 self.end_ctx.pop()
                     return unknown()
                 return self.index_value(Ex(sc.fname(name), t), e.args)
+            if name in self.SPARSE_QUERIES and e.args and name not in self.functions \
+                    and self.is_sparse_node(e.args[0]):
+                q, x = self.sparse_query(name, e.args)
+                if q is not None:
+                    return q
+                e = A.Index(base=e.base, args=[A.Pre(x, e.line)] + list(e.args[1:]), line=e.line)
             self._call_node = e
             return self.call_function(name, e.args, e)
         if isinstance(base, A.CellIndex):
@@ -4235,6 +4398,7 @@ class Translator:
                 exs.append(Ex(f"<handle {uid}>", T("func", target=uid), lit=None))
                 exs[-1].node = a
             else:
+                self.sparse_ok(a)
                 exs.append(self.expr(a))
                 exs[-1].node = a
         return exs
@@ -4637,6 +4801,8 @@ class Translator:
 
     def decl(self, t: T, name: str, intent: str = "", result: bool = False) -> str:
         t = self.canon(t)
+        if t.base == "sparse":
+            return f"type(sparse_t){', intent(' + intent + ')' if intent else ''} :: {name}"
         if t.base in ("struct", "cell"):
             tn = self.type_name(t.target) if t.base == "struct" else "cell_t"
             dims = "(:,:)" if t.base == "cell" and t.rank == 2 else \
