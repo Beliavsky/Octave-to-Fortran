@@ -29,7 +29,7 @@ RUNTIME_NAMES = {
     "svd", "matrix_rank", "cond", "isequal", "quantile", "prctile", "corr", "corrcoef",
     "dec2bin", "reverse_str", "fzero_sub", "fminsearch_sub", "fminbnd_sub", "sort_index",
     "fun_s_s", "fun_v_s", "octave_rt", "assert_true", "norm_mat", "cov", "dp", "cummax", "cummin",
-    "meshgrid_x", "meshgrid_y", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "interp1_extrap", "interp1_value", "factor_v", "cumtrapz_v", "pchip_v", "cell_query", "regexprep_s", "regexp_pos", "regexp_match", "regexp_match1", "regexp_split", "dec2hex_s", "base2dec_s", "char_class_v", "postpad_v", "prepad_v", "ostrsplit_c", "spconvert_m", "regexp_tokens1", "regexp_group1", "expm_z", "eig_zvec", "hilb_m", "regexp_tokens", "cbox", "textscan_words", "cell2mat_col", "cell_flat2", "cross_m", "narrow_real", "sqdist_m", "sp_zeros", "sp_build", "sp_from_full", "sp_eye", "sp_full", "sp_get", "sp_set", "sp_add_to", "sp_nnz", "sp_size", "sp_matvec", "sp_matmat", "sp_transpose", "sp_scale", "sp_plus", "sp_solve", "gmres_sp", "gmres_d", "histc_sub1", "bc_op", "first_dim", "first_dim_back", "cwd_path", "cwd_enter", "weekday_name", "ftell", "fseek", "scalar_product_z", "maxmin_zi", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
+    "meshgrid_x", "meshgrid_y", "char_eq_v", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "interp1_extrap", "interp1_value", "factor_v", "cumtrapz_v", "pchip_v", "cell_query", "regexprep_s", "regexp_pos", "regexp_match", "regexp_match1", "regexp_split", "dec2hex_s", "base2dec_s", "char_class_v", "postpad_v", "prepad_v", "ostrsplit_c", "spconvert_m", "regexp_tokens1", "regexp_group1", "expm_z", "eig_zvec", "hilb_m", "regexp_tokens", "cbox", "textscan_words", "cell2mat_col", "cell_flat2", "cross_m", "narrow_real", "sqdist_m", "sp_zeros", "sp_build", "sp_from_full", "sp_eye", "sp_full", "sp_get", "sp_set", "sp_add_to", "sp_nnz", "sp_size", "sp_matvec", "sp_matmat", "sp_transpose", "sp_scale", "sp_plus", "sp_solve", "gmres_sp", "gmres_d", "histc_sub1", "bc_op", "first_dim", "first_dim_back", "cwd_path", "cwd_enter", "weekday_name", "ftell", "fseek", "scalar_product_z", "maxmin_zi", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
 }
 
 
@@ -1723,6 +1723,33 @@ def _builtin(self, name: str, args: list):
         if x.t.rank == 1:
             return _ex(f"sqrt(sum({x.code}**2))", REAL)
         return _ex(f"sqrt(sum({x.code}**2, dim=1))", vec("real", "row"))
+    if name == "vecnorm" and nargs in (2, 3):
+        # vecnorm(X, p, dim) with p 1, 2 or Inf and a literal dim
+        pa = args[1]
+        if isinstance(pa, A.Num) and pa.text in ("1", "2"):
+            p = pa.text
+        elif isinstance(pa, A.Id) and pa.name in ("Inf", "inf"):
+            p = "inf"
+        else:
+            raise TranslateError("vecnorm is supported with p = 1, 2 or Inf")
+        x = self.to_real(self.to_num(exs[0]))
+        if nargs == 3:
+            if not (isinstance(args[2], A.Num) and args[2].text in ("1", "2")):
+                raise TranslateError("vecnorm needs a literal dimension 1 or 2")
+            dim = int(args[2].text)
+        else:
+            dim = 2 if x.t.rank == 1 and x.t.orient == "row" else 1
+        def red(c, d=None):
+            ds = f", dim={d}" if d else ""
+            return {"1": f"sum(abs({c}){ds})", "2": f"sqrt(sum(({c})**2{ds}))",
+                    "inf": f"maxval(abs({c}){ds})"}[p]
+        if x.t.rank == 0:
+            return _ex(f"abs({x.code})", REAL)
+        if x.t.rank == 1:
+            # along the vector's length: one value; across it: the absolute values
+            along = (dim == 1) == (x.t.orient != "row")
+            return _ex(red(x.code), REAL) if along else _ex(f"abs({x.code})", x.t)
+        return _ex(red(x.code, dim), vec("real", "row" if dim == 1 else "col"))
     if name == "idivide" and nargs in (2, 3):
         op = "fix"
         if nargs == 3:
@@ -2645,6 +2672,9 @@ def _builtin(self, name: str, args: list):
         return _ex("3" if exs[0].t.rank == 3 else "2", T("int", 0))
     if name == "isstring" and nargs == 1:
         return _ex(".false.", T("bool", 0))      # Octave 6: no string class
+    if name == "string" and nargs == 1 and exs[0].t.base == "char":
+        # only reached after isstring(), which is false: the text unchanged
+        return exs[0]
     if name == "toeplitz" and nargs in (1, 2):
         c = self.to_real(self.to_num(exs[0]))
         c = _ex(f"[{c.code}]", vec("real")) if c.t.rank == 0 else c

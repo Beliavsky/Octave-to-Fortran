@@ -226,6 +226,7 @@ public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
+public :: char_eq_v
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
    sp_scale, sp_plus, sp_solve, gmres_sp, gmres_d, mgorth_sub
@@ -15324,6 +15325,26 @@ function poly_v(r) result(p)
       p(2:k+1) = p(2:k+1) - r(k) * p(1:k)
    end do
 end function poly_v
+
+function char_eq_v(a, b, ne) result(r)
+   ! a == b (a ~= b when ne) of two strings, character by character as Octave
+   ! compares them: a string of one character is compared with each of the other
+   character(len=*), intent(in) :: a, b
+   logical, intent(in) :: ne
+   logical, allocatable :: r(:)
+   integer :: i, n
+   if (len(a) /= len(b) .and. len(a) /= 1 .and. len(b) /= 1) then
+      call error_stop("nonconformant arguments (op1 is 1x" // trim(i2s(len(a))) // &
+         ", op2 is 1x" // trim(i2s(len(b))) // ")")
+   end if
+   n = max(len(a), len(b))
+   if (len(a) == 0 .or. len(b) == 0) n = 0
+   allocate(r(n))
+   do i = 1, n
+      r(i) = a(min(i, len(a)):min(i, len(a))) == b(min(i, len(b)):min(i, len(b)))
+   end do
+   if (ne) r = .not. r
+end function char_eq_v
 
 logical function is_true_1(b)
    ! the condition of if/while on an array: not empty and all true

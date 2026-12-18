@@ -257,6 +257,50 @@ def output_never_set(f) -> bool:
                    for n in walk_nodes(f.body))
 
 
+def unset_at_returns(f) -> dict:
+    """id(Return) -> the outputs of f that may be unset when that return is reached
+    (only returns that leave some output unset are listed)."""
+    outs = [o for o in f.outputs if o != "varargout"]
+    res: dict = {}
+    if not outs:
+        return res
+    everything = set(outs)
+
+    def walk(body, done):
+        """the outputs surely set after body (everything if it cannot fall through)"""
+        done = set(done)
+        for st in body:
+            if isinstance(st, A.Assign):
+                for tg in st.targets:
+                    r = _root_name(tg)
+                    if r in everything:
+                        done.add(r)
+            elif isinstance(st, A.Return):
+                left = everything - done
+                if left:
+                    res[id(st)] = left
+                return set(everything)
+            elif isinstance(st, A.If):
+                ends = [walk(b, done) for _, b in st.clauses]
+                ends.append(walk(st.else_body, done) if st.else_body is not None else done)
+                done = set.intersection(*ends)
+            elif isinstance(st, A.Switch):
+                ends = [walk(b, done) for _, b in st.cases]
+                ends.append(walk(st.otherwise, done) if st.otherwise is not None else done)
+                done = set.intersection(*ends)
+            elif isinstance(st, (A.For, A.While)):
+                walk(st.body, done)
+            elif isinstance(st, A.DoUntil):
+                done = walk(st.body, done)
+            elif isinstance(st, A.TryCatch):
+                walk(st.body, done)
+                walk(st.catch_body, done)
+        return done
+
+    walk(f.body, set(f.params) & everything)
+    return res
+
+
 def _root_name(t):
     while isinstance(t, (A.Index, A.CellIndex, A.Field)):
         t = t.base
@@ -897,6 +941,7 @@ class Translator:
             elif isinstance(st, A.Continue):
                 self.emit("cycle")
             elif isinstance(st, A.Return):
+                self.unset_output_check(st)
                 for o, rn in getattr(self.scope, "global_outputs", {}).items():
                     self.emit(f"{rn} = {self.scope.fname(o)}")
                 self.emit("stop" if self.scope.kind == "main" else "return")
@@ -922,6 +967,24 @@ class Translator:
             if exc2 is exc:
                 raise
             raise exc2 from None
+
+    def unset_output_check(self, st: A.Return):
+        """Octave fails when a function returns with an output the caller asked for unset."""
+        sc = self.scope
+        spec = getattr(sc, "spec", None)
+        if sc.kind != "func" or spec is None or spec.nargout is None:
+            return
+        cache = getattr(self, "_unset_cache", None)
+        if cache is None:
+            cache = self._unset_cache = {}
+        f = spec.func
+        if id(f) not in cache:
+            cache[id(f)] = (f, unset_at_returns(f))
+        left = cache[id(f)][1].get(id(st), set())
+        for o in f.outputs[:spec.nargout]:
+            if o in left:
+                self.emit(f'call error_stop("\'{o}\' undefined")')
+                return
 
     def stmt_global(self, st: A.Global):
         sc = self.scope
@@ -3290,8 +3353,11 @@ class Translator:
                 and (l.t == CHAR1) != (r.t == CHAR1):
             # one character against a string: element by element
             return self.compare(op, self.to_num(l), self.to_num(r))
+        if l.t.base == "char" and r.t.base == "char" and l.t.rank == 0 and r.t.rank == 0:
+            # Octave compares character by character: a logical row (if/while take all of it)
+            ne = ".true." if op == "~=" else ".false."
+            return Ex(f"char_eq_v({l.code}, {r.code}, {ne})", vec("bool", "row"))
         if l.t.base == "char" and r.t.base == "char":
-            # Octave compares element-wise; for whole strings this is the common intent
             return Ex(f"{paren(l, P_CAT)} {fop} {paren(r, P_CAT)}", BOOL, P_REL)
         if l.t.base == "bool" and r.t.base == "bool" and op in ("==", "~="):
             l2, r2, st = self.broadcast(l, r, op)
@@ -4134,7 +4200,8 @@ class Translator:
 
     def get_spec(self, name: str, argtypes: tuple, nargout: int, lits=None) -> FuncSpec:
         f = self.functions[name]
-        uses_nargout = any(isinstance(n, A.Id) and n.name == "nargout" for n in walk_nodes(f.body))
+        uses_nargout = any(isinstance(n, A.Id) and n.name == "nargout" for n in walk_nodes(f.body)) \
+            or bool(unset_at_returns(f))      # a return before an output is set fails for its caller
         key = (name, argtypes, nargout if uses_nargout else None)
         if lits:
             key = key + (lits,)
