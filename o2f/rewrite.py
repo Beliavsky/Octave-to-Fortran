@@ -14,6 +14,8 @@ Renamed variables keep their Octave names for display (``ALIASES``).
 
 from __future__ import annotations
 
+import re
+
 from . import ast as A
 
 _COMPOUND = (A.If, A.For, A.While, A.DoUntil, A.Switch, A.TryCatch)
@@ -1901,6 +1903,24 @@ def _transform_reads(stmts, pname, lit):
                 setattr(node, k, fix(v))
         return node
     return fix(stmts)
+
+
+def string_function_node(text: str, line: int = 0):
+    """A function given by a string: a name, or an expression of its variables (as
+    Octave's inline: the variables in alphabetical order, x when there are none)."""
+    text = text.strip()
+    if re.fullmatch(r"[A-Za-z]\w*", text):
+        return A.FuncHandle(name=text, line=line)
+    from .parser import parse
+    if text.startswith("@"):
+        return parse(f"__h = {text};").body[0].expr
+    consts = {"pi", "e", "Inf", "inf", "NaN", "nan", "i", "j", "eps", "I", "J", "NA"}
+    names = set()
+    for m in re.finditer(r"(?<![\w.])([A-Za-z]\w*)(\s*\()?", re.sub(r"'[^']*'", "", text)):
+        if not m.group(2) and m.group(1) not in consts:
+            names.add(m.group(1))
+    params = ", ".join(sorted(names)) or "x"
+    return parse(f"__h = @({params}) {text};").body[0].expr
 
 
 def _str2func_node(n):

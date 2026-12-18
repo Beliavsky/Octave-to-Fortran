@@ -226,7 +226,7 @@ public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
-public :: char_eq_v
+public :: char_eq_v, tic_id, toc_id
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
    sp_scale, sp_plus, sp_solve, gmres_sp, gmres_d, mgorth_sub
@@ -11308,6 +11308,18 @@ real(dp) function toc()
       toc = real(now - tic_count, dp) / real(rate, dp)
    end if
 end function toc
+
+real(dp) function tic_id()
+   ! id = tic: the time in microseconds, for toc(id)
+   integer(int64) :: now, rate
+   call system_clock(now, rate)
+   tic_id = real(now, dp) * 1.0e6_dp / real(rate, dp)
+end function tic_id
+
+real(dp) function toc_id(id)
+   real(dp), intent(in) :: id
+   toc_id = (tic_id() - id) / 1.0e6_dp
+end function toc_id
 
 subroutine toc_print()
    write(output_unit, '(a)') "Elapsed time is " // trim(fmt_g(toc(), 6, .false.)) // " seconds."

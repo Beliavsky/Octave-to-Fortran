@@ -258,46 +258,51 @@ def output_never_set(f) -> bool:
 
 
 def unset_at_returns(f) -> dict:
-    """id(Return) -> the outputs of f that may be unset when that return is reached
-    (only returns that leave some output unset are listed)."""
+    """id(Return) -> (outputs of f that may be unset when that return is reached,
+    those of them surely unset); only returns that may leave an output unset are listed."""
     outs = [o for o in f.outputs if o != "varargout"]
     res: dict = {}
     if not outs:
         return res
     everything = set(outs)
 
-    def walk(body, done):
-        """the outputs surely set after body (everything if it cannot fall through)"""
-        done = set(done)
+    def walk(body, done, maybe):
+        """(outputs surely set, outputs perhaps set) after body; surely set is
+        everything when body cannot fall through"""
+        done, maybe = set(done), set(maybe)
         for st in body:
             if isinstance(st, A.Assign):
                 for tg in st.targets:
                     r = _root_name(tg)
                     if r in everything:
                         done.add(r)
+                        maybe.add(r)
             elif isinstance(st, A.Return):
                 left = everything - done
                 if left:
-                    res[id(st)] = left
-                return set(everything)
-            elif isinstance(st, A.If):
-                ends = [walk(b, done) for _, b in st.clauses]
-                ends.append(walk(st.else_body, done) if st.else_body is not None else done)
-                done = set.intersection(*ends)
-            elif isinstance(st, A.Switch):
-                ends = [walk(b, done) for _, b in st.cases]
-                ends.append(walk(st.otherwise, done) if st.otherwise is not None else done)
-                done = set.intersection(*ends)
+                    res[id(st)] = (left, everything - maybe)
+                return set(everything), maybe
+            elif isinstance(st, (A.If, A.Switch)):
+                if isinstance(st, A.If):
+                    bodies, last = [b for _, b in st.clauses], st.else_body
+                else:
+                    bodies, last = [b for _, b in st.cases], st.otherwise
+                ends = [walk(b, done, maybe) for b in bodies]
+                ends.append(walk(last, done, maybe) if last is not None else (done, maybe))
+                done = set.intersection(*(e[0] for e in ends))
+                maybe = set.union(*(e[1] for e in ends))
             elif isinstance(st, (A.For, A.While)):
-                walk(st.body, done)
+                maybe = maybe | walk(st.body, done, maybe)[1]
             elif isinstance(st, A.DoUntil):
-                done = walk(st.body, done)
+                done, maybe = walk(st.body, done, maybe)
             elif isinstance(st, A.TryCatch):
-                walk(st.body, done)
-                walk(st.catch_body, done)
-        return done
+                m1 = walk(st.body, done, maybe)[1]
+                m2 = walk(st.catch_body, done, maybe)[1]
+                maybe = maybe | m1 | m2
+        return done, maybe
 
-    walk(f.body, set(f.params) & everything)
+    start = set(f.params) & everything
+    walk(f.body, start, start)
     return res
 
 
@@ -980,11 +985,16 @@ class Translator:
         f = spec.func
         if id(f) not in cache:
             cache[id(f)] = (f, unset_at_returns(f))
-        left = cache[id(f)][1].get(id(st), set())
+        left, never = cache[id(f)][1].get(id(st), (set(), set()))
         for o in f.outputs[:spec.nargout]:
-            if o in left:
+            if o in never:
                 self.emit(f'call error_stop("\'{o}\' undefined")')
                 return
+            t = sc.vars.get(o)
+            if o in left and t is not None and t.known and (t.rank > 0 or t.base == "char" and t != CHAR1) \
+                    and o not in sc.params:
+                self.emit(f'if (.not. allocated({sc.fname(o)})) '
+                          f'call error_stop("\'{o}\' undefined")')
 
     def stmt_global(self, st: A.Global):
         sc = self.scope
@@ -4100,7 +4110,14 @@ class Translator:
                     raise TranslateError(f"'{e.name}' is not a function handle")
                 uid, name = t.target, e.name
         elif isinstance(e, A.Str):
-            uid = self.register_handle(A.FuncHandle(name=e.value, line=getattr(e, "line", 0)))
+            from .rewrite import string_function_node
+            key = ("strfn", e.value, id(self.scope))
+            fnode = self.handle_cache.get(key)
+            if fnode is None:
+                fnode = self.handle_cache[key] = string_function_node(e.value, getattr(e, "line", 0))
+            if isinstance(fnode, A.AnonFunc):
+                return self.handle_arg(fnode, argtypes, result_rank)
+            uid = self.register_handle(fnode)
             name, sc = None, None
         else:
             raise TranslateError("expected a function handle")
