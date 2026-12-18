@@ -26,6 +26,7 @@ Each library gets one line:
   MATCH        the same output
   ERROR-MATCH  the same output up to an error that stops both programs
   RANDOM       Octave's two runs differ (random numbers, timings)
+  OCTAVE-UNDEF Octave stops at a function it lacks; the translation agrees up to there
   DIFF         the first differing line
   OCTAVE-TIMEOUT, COMPILE, TRANSLATE, NO-TEST
 """
@@ -181,6 +182,10 @@ def run_one(d: Path, name: str, octave: str, obj: Path, fc: str = "gfortran",
     b, eb = clean(fo)
     if a == b and ea == eb:
         return "ERROR-MATCH" if ea else "MATCH"
+    m = re.search(r"^error: '(\w+)' undefined", oo.replace("\r", ""), re.M)
+    if ea and not eb and m and a == b[:len(a)]:
+        # Octave lacks a function (rng, ...) that the translation provides
+        return f"OCTAVE-UNDEF {m.group(1)}"
     cache2 = d / "octave2.out"
     if cache2.exists():
         o2 = cache2.read_text(errors="replace")

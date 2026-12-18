@@ -3244,8 +3244,9 @@ def builtin_multi(self, name: str, args: list, nout: int):
         # [V, D] = eig(A) of a complex matrix: LAPACK's zgeev
         return ("call", "eig_zvec", [exs[0].code], [mat("complex"), mat("complex")])
     if name == "eig":
-        x = self.to_real(exs[0])
-        return ("call", "eig_sym", [x.code], [mat("real"), mat("real")])
+        x = self.to_real(self.to_num(exs[0]))
+        xc = x.code if x.t.rank == 2 else self.as_matrix(x)
+        return ("call", "eig_sym", [xc], [mat("real"), mat("real")])
     if name == "svd" and len(exs) >= 1:
         x = self.to_real(self.to_num(exs[0]))
         econ = "1" if len(args) > 1 else "0"

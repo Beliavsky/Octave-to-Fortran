@@ -958,6 +958,105 @@ def eye_display_rewrite(body: list) -> None:
     visit(body)
 
 
+def empty_column_growth_rewrite(body: list) -> None:
+    """x = zeros(0, 1) grown only by x(i) = ...: Octave makes it a row (an empty
+    array grown by a linear index becomes a row), so start it as zeros(1, 0)."""
+    inits, others = {}, {}
+    for n in _walk(body):
+        if not isinstance(n, A.Assign):
+            continue
+        for t in n.targets:
+            r = _root_of(t)
+            if r is None:
+                continue
+            if len(n.targets) == 1 and isinstance(t, A.Id) and _is_call(n.expr, "zeros", 2) \
+                    and all(isinstance(a, A.Num) for a in n.expr.args) \
+                    and [float(a.text) for a in n.expr.args] == [0.0, 1.0]:
+                inits.setdefault(r, []).append(n)
+            elif isinstance(t, A.Index) and isinstance(t.base, A.Id) and len(t.args) == 1 \
+                    and not isinstance(t.args[0], A.Colon):
+                others.setdefault(r, set()).add("linear")
+            else:
+                others.setdefault(r, set()).add("other")
+    for name, nodes in inits.items():
+        if others.get(name) != {"linear"}:
+            continue
+        # x must not be stacked under or over other values ([x; y])
+        if any(isinstance(m, A.Matrix) and len(m.rows) > 1
+               and any(isinstance(x, A.Id) and x.name == name for row in m.rows for x in row)
+               for m in _walk(body)):
+            continue
+        for n in nodes:
+            n.expr.args = [A.Num("1"), A.Num("0")]
+
+
+def _root_of(t):
+    while isinstance(t, (A.Index, A.CellIndex, A.Field)):
+        t = t.base
+    return t.name if isinstance(t, A.Id) else None
+
+
+def eig_display_rewrite(body: list) -> None:
+    """[V, D] = eig(A): Octave's D is a diagonal matrix, shown by disp(D) or D with a
+    'Diagonal Matrix' header (until D is assigned again)."""
+    from .parser import parse
+
+    def assigns(st, nm):
+        return any(isinstance(n, A.Assign) and any(_root_of(t) == nm for t in n.targets)
+                   for n in _walk(st))
+
+    def visit(stmts):
+        k = 0
+        while k < len(stmts):
+            st = stmts[k]
+            if isinstance(st, A.Assign) and len(st.targets) == 2 and isinstance(st.targets[1], A.Id) \
+                    and _is_call(st.expr, "eig", 1):
+                nm = st.targets[1].name
+                j = k + 1
+                while j < len(stmts):
+                    s2 = stmts[j]
+                    if isinstance(s2, A.ExprStmt) and _is_call(s2.expr, "disp", 1) \
+                            and isinstance(s2.expr.args[0], A.Id) and s2.expr.args[0].name == nm:
+                        new = parse(f"if (numel({nm}) > 1)\n fprintf('Diagonal Matrix\\n\\n');\nend\n"
+                                    f"disp({nm});\n").body
+                    elif isinstance(s2, A.ExprStmt) and isinstance(s2.expr, A.Id) \
+                            and s2.expr.name == nm and getattr(s2, "printed", False):
+                        new = parse(f"if (numel({nm}) > 1)\n fprintf('{nm} =\\n\\nDiagonal Matrix\\n\\n'); "
+                                    f"disp({nm}); fprintf('\\n');\nelse\n {nm}\nend\n").body
+                    else:
+                        e2 = s2.expr if isinstance(s2, A.Assign) else None
+                        if isinstance(s2, A.Assign) and len(s2.targets) == 1 \
+                                and isinstance(s2.targets[0], A.Id) and s2.targets[0].name == nm \
+                                and isinstance(e2, A.BinOp) and e2.op in ("*", ".*", "/", "./") \
+                                and (isinstance(e2.left, A.Id) and e2.left.name == nm
+                                     and isinstance(e2.right, A.Num)
+                                     or e2.op in ("*", ".*") and isinstance(e2.left, A.Num)
+                                     and isinstance(e2.right, A.Id) and e2.right.name == nm):
+                            if s2.printed:
+                                break
+                            j += 1          # a multiple of a diagonal matrix is one
+                            continue
+                        if assigns(s2, nm):
+                            break
+                        j += 1
+                        continue
+                    for x in new:
+                        for n in _walk(x):
+                            if hasattr(n, "line"):
+                                n.line = s2.line
+                    stmts[j:j + 1] = new
+                    j += len(new)
+            for v in vars(st).values():
+                if isinstance(v, list) and v and all(isinstance(x, A.Node) for x in v):
+                    visit(v)
+                elif isinstance(v, list):
+                    for x in v:
+                        if isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], list):
+                            visit(x[1])
+            k += 1
+    visit(body)
+
+
 def _is_call(e, name, nargs=None):
     return isinstance(e, A.Index) and isinstance(e.base, A.Id) and e.base.name == name \
         and (nargs is None or len(e.args) == nargs)
@@ -1121,11 +1220,15 @@ def split_program(prog) -> None:
     for f in prog.functions.values():
         inline_struct_query_rewrite(f.body)
     eye_display_rewrite(prog.body)
+    eig_display_rewrite(prog.body)
+    empty_column_growth_rewrite(prog.body)
     sqdist_rewrite(prog.body)
     mat2cell_rows_rewrite(prog.body)
     literal_cell_rewrite(prog.body)
     for f in prog.functions.values():
         eye_display_rewrite(f.body)
+        eig_display_rewrite(f.body)
+        empty_column_growth_rewrite(f.body)
         sqdist_rewrite(f.body)
         mat2cell_rows_rewrite(f.body)
         literal_cell_rewrite(f.body)

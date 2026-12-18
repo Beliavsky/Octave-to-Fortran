@@ -927,7 +927,12 @@ class Translator:
                 self.emit(f"exit {ctx['label']}")
                 return
         try:
-            if isinstance(st, A.Assign):
+            if isinstance(st, A.Assign) and isinstance(st.expr, A.Index) \
+                    and isinstance(st.expr.base, A.Id) and st.expr.base.name in ("getframe", "im2frame") \
+                    and st.expr.base.name not in self.functions:
+                # a movie frame: only used for drawing and video, which are not translated
+                self.emit(f"! {st.expr.base.name}(...) omitted")
+            elif isinstance(st, A.Assign):
                 self.stmt_assign(st)
             elif isinstance(st, A.ExprStmt):
                 self.stmt_expr(st)
