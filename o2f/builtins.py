@@ -852,6 +852,10 @@ def _builtin(self, name: str, args: list):
         return _ex(f"cell_isempty({x.code.rsplit('%', 1)[0]})", BOOL)
 
     # ---- functions taking handles
+    if name == "quad" and nargs > 5:
+        # Octave's quad takes no extra arguments for the function
+        self.warn("quad with more than 5 arguments: the program stops if the call is made")
+        return _ex('invalid_call("quad")', REAL)
     if name in ("fzero", "fminbnd", "integral", "quad", "quadgk", "quadl", "quadv", "fminsearch",
                 "fminunc", "arrayfun", "feval", "fsolve"):
         return _handle_builtin(self, name, args)
