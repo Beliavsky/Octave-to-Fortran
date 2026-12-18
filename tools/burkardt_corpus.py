@@ -7,7 +7,7 @@
     python tools/burkardt_corpus.py --dir DIR --no-fetch --jobs 8
 
 For each library NAME, the files of
-https://people.sc.fsu.edu/~jburkardt/octave_src/NAME/ and of NAME_test/ are
+https://people.sc.fsu.edu/~jburkardt/m_src/NAME/ and of NAME_test/ are
 downloaded into DIR/NAME (default build/burkardt).  NAME_test.m is translated
 (in a subprocess, with a time limit), compiled, run, and its output compared
 with Octave's.  Octave's output is cached in DIR/NAME/octave.out; when the
@@ -47,7 +47,9 @@ sys.path.insert(0, str(ROOT))
 
 from xo2f import compile_runtime, find_octave, octave_command  # noqa: E402
 
-BASE = "https://people.sc.fsu.edu/~jburkardt/octave_src/"
+SITE = "https://people.sc.fsu.edu/~jburkardt/"
+COLLECTION = "m_src"       # octave_src was taken off the site in 2026; m_src has the same layout
+BASE = SITE + COLLECTION + "/"
 DEFAULT = """
 asa005 asa032 asa091 asa103 asa109 asa241 atbash bellman_ford bisection change_dynamic
 chebyshev_series collatz collatz_recursive continued_fraction cycle_brent cycle_floyd dijkstra
@@ -76,9 +78,9 @@ print("RESULT ok")
 
 
 def library_names() -> list[str]:
-    with urllib.request.urlopen(BASE + "octave_src.html", timeout=60) as r:
+    with urllib.request.urlopen(f"{BASE}{COLLECTION}.html", timeout=60) as r:
         html = r.read().decode("latin-1")
-    return sorted(set(re.findall(r'href = "([^"/]+)_test/', html)))
+    return sorted(set(re.findall(r'href\s*=\s*"([^"/]+)_test/', html)))
 
 
 def fetch(name: str, out: Path) -> None:
@@ -201,6 +203,8 @@ def main() -> int:
     ap.add_argument("--no-fetch", action="store_true")
     ap.add_argument("--octave")
     ap.add_argument("--fc", default="gfortran")
+    ap.add_argument("--collection", default="m_src",
+                    help="the site's directory of codes (m_src; octave_src while it existed)")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--plots", action="store_true",
                     help="run Octave with its real plotting functions (windows may open)")
@@ -209,7 +213,8 @@ def main() -> int:
     ap.add_argument("--results", help="save each library's status in this JSON file")
     ap.add_argument("--compare-with", help="print only changes from this earlier results file")
     a = ap.parse_args()
-    global OCTAVE_ENV
+    global OCTAVE_ENV, COLLECTION, BASE
+    COLLECTION, BASE = a.collection, SITE + a.collection + "/"
     if not a.plots:
         import os
         OCTAVE_ENV = dict(os.environ, OCTAVE_PATH=str(NOPLOT))
