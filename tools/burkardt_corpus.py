@@ -226,7 +226,7 @@ def main() -> int:
     counts = collections.Counter()
 
     def one(name):
-        d = Path(a.dir) / name
+        d = Path(a.dir).resolve() / name
         if not a.no_fetch:
             fetch(name, d)
         return name, run_one(d, name, octave, obj, a.fc, a.octave_timeout, a.run_timeout)
