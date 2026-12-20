@@ -2897,6 +2897,18 @@ subroutine gmres_core(asp, ad, b, restart_in, tol_in, maxit_in, x0, x_min, flag,
       allocate(x(n), source=0.0_dp)
    end if
    x_old = x; x_pr = x; x_min = x
+   block
+      ! gmres.m makes V = zeros(n, restart) and H = zeros(restart + 1, restart): Octave
+      ! fails when they cannot be allocated (only the columns used are kept here)
+      real(dp), allocatable :: probe(:,:)
+      integer :: ierr
+      allocate(probe(n, restart), stat=ierr)
+      if (ierr == 0) then
+         deallocate(probe)
+         allocate(probe(restart + 1, restart), stat=ierr)
+      end if
+      if (ierr /= 0) call error_stop("out of memory or dimension too large for Octave's index type")
+   end block
    kcap = min(restart, int(max_iter)) + 1   ! the columns of V ever used
    allocate(bb(restart + 1), source=0.0_dp)
    allocate(v(n, kcap), source=0.0_dp)
