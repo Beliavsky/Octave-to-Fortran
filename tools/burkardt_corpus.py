@@ -162,7 +162,7 @@ def run_one(d: Path, name: str, octave: str, obj: Path, fc: str = "gfortran",
     if line != "RESULT ok":
         return "TRANSLATE " + line[7:157]
     exe = d / f"{name}_test.exe"
-    r = subprocess.run([fc, "-O0", f"-I{obj.parent}", f"-J{d}", str(f90), str(obj), "-o",
+    r = subprocess.run([fc, "-O0", "-fcheck=bounds", f"-I{obj.parent}", f"-J{d}", str(f90), str(obj), "-o",
                         str(exe)], capture_output=True, text=True, cwd=d)
     if r.returncode:
         first = next((ln for ln in r.stderr.splitlines() if "Error" in ln), "")

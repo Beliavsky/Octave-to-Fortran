@@ -265,6 +265,12 @@ def unset_at_returns(f) -> dict:
     if not outs:
         return res
     everything = set(outs)
+    for n in walk_nodes(f.body):
+        # values set out of sight: eval('x = ...'), load, global
+        if isinstance(n, A.Id) and n.name in ("eval", "evalin", "assignin", "load", "evalc") \
+                or isinstance(n, A.Global) \
+                or isinstance(n, A.Command) and n.words and n.words[0] in ("load", "eval", "global"):
+            return res
 
     def walk(body, done, maybe):
         """(outputs surely set, outputs perhaps set) after body; surely set is
@@ -291,7 +297,10 @@ def unset_at_returns(f) -> dict:
                 ends.append(walk(last, done, maybe) if last is not None else (done, maybe))
                 done = set.intersection(*(e[0] for e in ends))
                 maybe = set.union(*(e[1] for e in ends))
-            elif isinstance(st, (A.For, A.While)):
+            elif isinstance(st, A.For):
+                v = {st.var} & everything      # the loop variable is set in the body
+                maybe = maybe | v | walk(st.body, done | v, maybe | v)[1]
+            elif isinstance(st, A.While):
                 maybe = maybe | walk(st.body, done, maybe)[1]
             elif isinstance(st, A.DoUntil):
                 done, maybe = walk(st.body, done, maybe)
