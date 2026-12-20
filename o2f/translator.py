@@ -2204,6 +2204,7 @@ class Translator:
         if ex.t.base == "bool":
             if ex.t.rank == 0:
                 return f"merge(1, 0, {ex.code})", "scalar"
+            self.last_mask_type = ex.t
             return ex.code, "mask"
         if ex.t.base == "empty":
             return "[integer ::]", "vector"
@@ -3917,6 +3918,12 @@ class Translator:
             if k == "colon":
                 return Ex(f"reshape({v}, [size({v})])", T(t.base, 1, "col"))
             if k == "mask":
+                mt = getattr(self, "last_mask_type", None)
+                if mt is not None and mt.rank == 1 and t.base in ("int", "real", "bool", "complex"):
+                    # a logical vector picks among the first elements in column order
+                    tmp = self.temp_for(T(t.base, 1, "col"))
+                    self.pre.append(f"{tmp} = reshape({v}, [size({v})])")
+                    return Ex(f"pack({tmp}(1:size({subs[0]})), {subs[0]})", T(t.base, 1, "col"))
                 return Ex(f"pack({v}, {subs[0]})", T(t.base, 1, "col"))
             if k == "scalar":
                 return Ex(f"get_linear({v}, {subs[0]})", t.elem())

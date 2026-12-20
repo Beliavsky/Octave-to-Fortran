@@ -202,6 +202,20 @@ def _feval_name_rewrite(prog: A.Program, search_dirs: list) -> None:
             for k, a in enumerate(n.args):
                 if isinstance(a, (A.FuncHandle, A.AnonFunc)):
                     handle_params.add((n.base.name, k))
+    changed = True
+    while changed:
+        # a handle parameter passed on to another function makes that one's too
+        changed = False
+        for f in prog.functions.values():
+            hp = {f.params[j] for (nm, j) in handle_params if nm == f.name and j < len(f.params)}
+            if not hp:
+                continue
+            for n in walk_nodes(f.body):
+                if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name in prog.functions:
+                    for k, a in enumerate(n.args):
+                        if isinstance(a, A.Id) and a.name in hp and (n.base.name, k) not in handle_params:
+                            handle_params.add((n.base.name, k))
+                            changed = True
 
     counter = []
 

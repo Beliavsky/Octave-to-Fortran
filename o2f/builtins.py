@@ -2190,6 +2190,8 @@ def _builtin(self, name: str, args: list):
     if name == "norm":
         x = self.to_real(self.to_num(exs[0]))
         p = args[1] if nargs > 1 else None
+        if x.t.rank == 0 and (p is None or isinstance(p, (A.Num, A.Id)) or _is_str(p)):
+            return _ex(f"abs({x.code})", REAL)        # every norm of a scalar
         if x.t.rank <= 1:
             if p is None or (isinstance(p, A.Num) and p.text == "2"):
                 return _ex(f"norm_oct({x.code})" if x.t.rank else f"abs({x.code})", REAL)
