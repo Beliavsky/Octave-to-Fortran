@@ -2543,6 +2543,12 @@ def _builtin(self, name: str, args: list):
         if nargs > 3 and not (_is_str(args[3]) and args[3].value == "linear"):
             raise TranslateError("only linear and spline interp1 are supported")
         x, y, xi = (self.to_real(e) for e in exs[:3])
+        if x.t.rank == 2:
+            # x a one-row or one-column matrix (a variable that is a row and a column):
+            # its values, and y taken as a vector of values too
+            x = _ex(f"reshape({x.code}, [size({x.code})])", vec("real", "col"))
+            if y.t.rank == 2:
+                y = _ex(f"reshape({y.code}, [size({y.code})])", vec("real", "col"))
         if y.t.rank == 2:
             # each column of y
             if xi.t.rank == 0:
@@ -2931,6 +2937,9 @@ def _ode_solver(self, name, args, nout):
     if not _need([ts, y0]):
         return ("exprs", [unknown()] * nout)
     ts, y0 = self.to_real(self.to_num(ts)), self.to_real(self.to_num(y0))
+    if ts.t.rank == 2:
+        # a one-row or one-column matrix (a variable that is a row and a column)
+        ts = _ex(f"reshape({ts.code}, [size({ts.code})])", vec("real", "row"))
     if ts.t.rank != 1:
         raise TranslateError(f"{name}: the time span must be a vector")
     if y0.t.rank == 2:
@@ -3327,6 +3336,10 @@ def builtin_multi(self, name: str, args: list, nout: int):
                                                       vec("real", "col")])
     if name == "unique" and len(exs) == 1:
         x = self.to_real(self.to_num(exs[0]))
+        if x.t.rank == 2:
+            # a matrix: its elements in column order, the results as columns
+            return ("call", "unique_sub", [f"reshape({x.code}, [size({x.code})])"],
+                    [vec("real", "col"), T("int", 1, "col"), T("int", 1, "col")])
         if x.t.rank != 1:
             raise TranslateError("[u, i, j] = unique(x) is supported for vectors only")
         return ("call", "unique_sub", [x.code], [x.t, T("int", 1, "col"), T("int", 1, "col")])

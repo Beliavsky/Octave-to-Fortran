@@ -119,7 +119,11 @@ def run_tree(cmd, cwd, timeout, env=None):
             subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
         else:
             p.kill()
-        p.communicate()
+        try:
+            # a child that outlived the kill may hold the pipe open: do not wait for it
+            p.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            p.kill()
         return None
 
 

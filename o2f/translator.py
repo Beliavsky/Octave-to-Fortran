@@ -618,7 +618,7 @@ def paren(ex: Ex, min_prec: int, right: bool = False) -> str:
 # calls with a value that also move a file's position (kept as statements)
 FILE_POSITION_CALLS = {"fseek", "fgetl", "fgets", "fscanf", "fread", "fskipl"}
 
-NOOP_FUNCS = {"tetramesh", "treeplot", "polarplot", "plotmatrix", "xline", "yline", "hggroup", "quiverc", "stackedplot", "lightangle", "campos", "camtarget", "camup", "camzoom", "camva", "rotate", "bar3h", "scatterbar", 
+NOOP_FUNCS = {"gca", "gcf", "tetramesh", "treeplot", "polarplot", "plotmatrix", "xline", "yline", "hggroup", "quiverc", "stackedplot", "lightangle", "campos", "camtarget", "camup", "camzoom", "camva", "rotate", "bar3h", "scatterbar", 
     "figure", "plot", "hold", "xlabel", "ylabel", "zlabel", "title", "legend", "grid", "axis",
     "subplot", "close", "clf", "drawnow", "print", "semilogx", "semilogy", "loglog", "bar",
     "hist", "histogram", "scatter", "surf", "mesh", "contour", "colorbar", "colormap", "text",
@@ -3738,6 +3738,33 @@ class Translator:
                     subs[2] = tmp
                 lines.append(f"if (allocated({v})) call ensure_size({v}, size({v}, 1), "
                              f"size({v}, 2), {kk})")
+        if all(k in ("colon", "scalar", "range") for k in kinds) and t.base == "real" \
+                and ex.t.rank <= 2:
+            # a(i, j, :) = B (any mix of indices, ranges and ':') when a does not exist
+            # yet: its extent from the subscripts, and from B for each ':'
+            if ex.t.rank >= 1 and not re.fullmatch(r"\w+", ex.code):
+                tmp = self.temp_for(ex.t)
+                self.flush_pre()
+                self.emit(f"{tmp} = {ex.code}")
+                ex = Ex(tmp, ex.t)
+            free = [d for d, k in enumerate(kinds) if k != "scalar"]
+            dims = []
+            for d, (a, code, k) in enumerate(zip(tgt.args, subs, kinds)):
+                if k == "scalar":
+                    dims.append(code)
+                elif k == "range":
+                    dims.append(split_top(code)[1] if a.step is None else None)
+                elif ex.t.rank == 0:
+                    dims.append("1")
+                elif ex.t.rank == 1:
+                    dims.append(f"size({ex.code})")
+                else:
+                    dims.append(f"size({ex.code}, {min(free.index(d), 1) + 1})")
+            if None not in dims:
+                lines.append(f"if (.not. allocated({v})) allocate({v}({', '.join(dims)}), "
+                             f"source=0.0_dp)")
+            if name in scope.grow_vars and kinds == ["colon", "colon", "scalar"]:
+                lines.append(f"call ensure_size({v}, size({v}, 1), size({v}, 2), {subs[2]})")
         if name in scope.grow_vars:
             bounds = []
             for a, code, k in zip(tgt.args, subs, kinds):
