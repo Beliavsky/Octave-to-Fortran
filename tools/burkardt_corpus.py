@@ -136,8 +136,12 @@ def clean(text: str):
     text = text.replace("\r\n", "\n")
     # a warning written (to stderr) in the middle of an output line: the line's
     # pieces are joined again
-    text = re.sub(r"(?<=[^\n])warning: [^\n]*\n(?:warning: called from\n"
-                  r"(?:[ \t]+\S+ at line \d+ column \d+\n)*\n?)?", "", text)
+    while True:
+        t2 = re.sub(r"(?<=[^\n])warning: [^\n]*\n(?:warning: called from\n"
+                    r"(?:[ \t]+\S+ at line \d+ column \d+\n)*\n?)?", "", text)
+        if t2 == text:
+            break
+        text = t2
     for ln in text.splitlines():
         ln = ln.rstrip()
         if ln.startswith("warning: called from"):
