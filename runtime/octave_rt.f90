@@ -206,7 +206,7 @@ public :: cell_query, regexprep_s, regexp_pos, regexp_match, regexp_match1, rege
 public :: base2dec_s, char_class_v, postpad_v, prepad_v, ostrsplit_c, textread_words, spconvert_m
 public :: qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode_options, row2col_m
 public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m
-public :: accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, blas_dot, gemv_n, gemv_t
+public :: accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, rpow, blas_dot, gemv_n, gemv_t
 public :: gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn
 public :: invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows
 public :: log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
@@ -13324,7 +13324,7 @@ contains
       case (F_SUB); c = x - y
       case (F_MUL); c = x * y
       case (F_DIV); c = x / y
-      case (F_POW); c = x ** y
+      case (F_POW); c = rpow(x, y)
       case (F_LT); c = merge(1.0_dp, 0.0_dp, x < y)
       case (F_LE); c = merge(1.0_dp, 0.0_dp, x <= y)
       case (F_GT); c = merge(1.0_dp, 0.0_dp, x > y)
@@ -13338,8 +13338,8 @@ contains
       real(dp), intent(in) :: a(:)
       real(dp), allocatable :: c(:)
       select case (k)
-      case (1); c = sin(a)
-      case (2); c = cos(a)
+      case (1); c = sin_x87(a)
+      case (2); c = cos_x87(a)
       case (3); c = tan(a)
       case (4); c = asin(a)
       case (5); c = acos(a)
@@ -16011,16 +16011,41 @@ subroutine fread_sub(fid, n, v, count)
 end subroutine fread_sub
 
 elemental real(dp) function ipow(x, n)
-   ! x^n for an integer n known at run time: repeated products for n >= 0 (as
-   ! x**n), pow() for n < 0 (as Octave)
+   ! x^n for an integer n as Octave computes it (std::pow(double, int) of its C++
+   ! library): squares and products from the low bits up; 1/x^|n| for n < 0
    real(dp), intent(in) :: x
    integer, intent(in) :: n
-   if (n < 0) then
-      ipow = x**real(n, dp)
+   real(dp) :: b, y
+   integer :: k
+   k = abs(n)
+   b = x
+   if (mod(k, 2) == 1) then
+      y = x
    else
-      ipow = x**n
+      y = 1.0_dp
+   end if
+   k = k / 2
+   do while (k > 0)
+      b = b * b
+      if (mod(k, 2) == 1) y = y * b
+      k = k / 2
+   end do
+   if (n < 0) then
+      ipow = 1.0_dp / y
+   else
+      ipow = y
    end if
 end function ipow
+
+elemental real(dp) function rpow(x, y)
+   ! x^y with a real exponent: Octave takes an integer value of y as an int
+   real(dp), intent(in) :: x, y
+   if (y == aint(y) .and. abs(y) < 2.0e9_dp) then
+      rpow = ipow(x, int(y))
+   else
+      rpow = x**y
+   end if
+end function rpow
 
 real(dp) function blas_dot(x, y)
    ! x . y summed in the order of OpenBLAS's ddot kernel (which Octave uses for a

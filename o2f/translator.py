@@ -3279,6 +3279,15 @@ class Translator:
                 return Ex(str(v), INT, P_ATOM, lit=str(v))
             if abs(v) < 10**300:
                 return Ex(real_literal(repr(float(v))), REAL)
+        if r.t.base == "int" and r.lit is not None and r.lit.lstrip("-").isdigit() \
+                and "complex" not in (l.t.base,) and (l.t.base == "real" or int(r.lit) < 0
+                                                      or l.t.base in ("bool",)) \
+                and int(r.lit) not in (0, 1, 2):
+            # x^k is Octave's pow(): rounded once (x**k rounds at each product)
+            k = -int(r.lit) if r.neg and not r.lit.startswith("-") else int(r.lit)
+            if k not in (0, 1, 2):
+                lr = self.to_real(l)
+                return Ex(f"ipow({lr.code}, {k})", T("real", lr.t.rank, lr.t.orient))
         int_exp_ok = r.t.base == "int" and r.lit is not None
         neg_lit = False
         if r.t.base == "int" and r.lit is not None:
@@ -3305,8 +3314,11 @@ class Translator:
         if r.t.base == "real" and r.code == "0.5_dp":
             return Ex(f"sqrt({l2.code})", self.shape_of(st, "real"))
         if base == "real" and r.t.base == "int" and r.lit is None:
-            # an integer exponent known at run time: pow() when it is negative
+            # an integer exponent known at run time
             return Ex(f"ipow({l2.code}, {r2.code})", self.shape_of(st, "real"))
+        if base == "real" and r.t.base == "real" and l.t.base == "real":
+            # Octave computes x^y by std::pow(double, int) when y has an integer value
+            return Ex(f"rpow({l2.code}, {r2.code})", self.shape_of(st, "real"))
         code = f"{paren(l2, P_POW + 1)}**{paren(r2, P_POW + 1, right=True)}"
         return Ex(code, self.shape_of(st, base), P_POW)
 
