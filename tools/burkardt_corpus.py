@@ -29,6 +29,7 @@ Each library gets one line:
   OCTAVE-UNDEF Octave stops at a function it lacks; the translation agrees up to there
   DIFF         the first differing line
   OCTAVE-TIMEOUT, COMPILE, TRANSLATE, NO-TEST
+  FETCH-FAILED nothing could be downloaded (run again)
 """
 
 from __future__ import annotations
@@ -160,7 +161,8 @@ def run_one(d: Path, name: str, octave: str, obj: Path, fc: str = "gfortran",
             octave_timeout: int = 240, run_timeout: int = 120) -> str:
     src = d / f"{name}_test.m"
     if not src.exists():
-        return "NO-TEST"
+        # nothing downloaded at all: the site did not answer (try again later)
+        return "NO-TEST" if any(d.glob("*.m")) else "FETCH-FAILED"
     f90 = d / f"{name}_test.f90"
     try:
         r = subprocess.run([sys.executable, "-c", TRANSLATE_ONE, str(src), str(f90), str(ROOT)],
