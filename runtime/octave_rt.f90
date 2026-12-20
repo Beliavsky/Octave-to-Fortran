@@ -2674,6 +2674,7 @@ function sp_solve(a, b) result(x)
    real(dp), allocatable :: x(:)
    if (a%m /= size(b)) call error_stop("operator \: nonconformant arguments (op1 is " // &
       trim(i2s(a%m)) // "x" // trim(i2s(a%n)) // ", op2 is " // trim(i2s(size(b))) // "x1)")
+   if (sp_tridiag_solve(a, b, x)) return
    if (real(a%m, dp) * real(a%n, dp) <= 2.5e7_dp) then
       x = solve(sp_full(a), b)
       return
@@ -2682,6 +2683,69 @@ function sp_solve(a, b) result(x)
    if (.not. sp_banded_solve(a, b, x)) call error_stop( &
       "operator \: a large sparse system that is not banded is not supported")
 end function sp_solve
+
+logical function sp_tridiag_solve(a, b, x) result(ok)
+   ! Octave's a \ b for a sparse tridiagonal a that is not symmetric: LAPACK's dgtsv
+   ! (elimination with row interchanges); .false. when a is not such a matrix or a
+   ! pivot is zero (the general solve is used)
+   type(sparse_t), intent(in) :: a
+   real(dp), intent(in) :: b(:)
+   real(dp), allocatable, intent(out) :: x(:)
+   real(dp), allocatable :: dl(:), d(:), du(:)
+   real(dp) :: fact, temp
+   integer :: n, i, j, k, r
+   logical :: sym
+   ok = .false.
+   n = a%m
+   if (n < 3 .or. a%n /= n) return
+   allocate(dl(n), d(n), du(n), source=0.0_dp)
+   do j = 1, n
+      do k = 1, a%c(j)%k
+         r = a%c(j)%r(k)
+         if (r == j) then
+            d(j) = d(j) + a%c(j)%v(k)
+         else if (r == j + 1) then
+            dl(j) = dl(j) + a%c(j)%v(k)
+         else if (r == j - 1) then
+            du(r) = du(r) + a%c(j)%v(k)
+         else if (a%c(j)%v(k) /= 0.0_dp) then
+            return
+         end if
+      end do
+   end do
+   sym = all(dl(1:n-1) == du(1:n-1))
+   if (sym) return              ! Octave's symmetric tridiagonal solver: the full solve
+   x = b
+   do i = 1, n - 1
+      if (abs(d(i)) >= abs(dl(i))) then
+         if (d(i) == 0.0_dp) return
+         fact = dl(i) / d(i)
+         d(i+1) = d(i+1) - fact * du(i)
+         x(i+1) = x(i+1) - fact * x(i)
+         dl(i) = 0.0_dp
+      else
+         fact = d(i) / dl(i)
+         d(i) = dl(i)
+         temp = d(i+1)
+         d(i+1) = du(i) - fact * temp
+         if (i < n - 1) then
+            dl(i) = du(i+1)
+            du(i+1) = -fact * dl(i)
+         end if
+         du(i) = temp
+         temp = x(i)
+         x(i) = x(i+1)
+         x(i+1) = temp - fact * x(i+1)
+      end if
+   end do
+   if (d(n) == 0.0_dp) return
+   x(n) = x(n) / d(n)
+   x(n-1) = (x(n-1) - du(n-1) * x(n)) / d(n-1)
+   do i = n - 2, 1, -1
+      x(i) = (x(i) - du(i) * x(i+1) - dl(i) * x(i+2)) / d(i)
+   end do
+   ok = .true.
+end function sp_tridiag_solve
 
 logical function sp_banded_solve(a, b, x) result(ok)
    ! banded_solve's elimination with the band stored by diagonals: w(i, j) of the full

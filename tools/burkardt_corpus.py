@@ -132,7 +132,12 @@ def clean(text: str):
     the program stopped with an error (the text after the error is left out)."""
     lines = []
     in_stack = False
-    for ln in text.replace("\r\n", "\n").splitlines():
+    text = text.replace("\r\n", "\n")
+    # a warning written (to stderr) in the middle of an output line: the line's
+    # pieces are joined again
+    text = re.sub(r"(?<=[^\n])warning: [^\n]*\n(?:warning: called from\n"
+                  r"(?:[ \t]+\S+ at line \d+ column \d+\n)*\n?)?", "", text)
+    for ln in text.splitlines():
         ln = ln.rstrip()
         if ln.startswith("warning: called from"):
             in_stack = True
