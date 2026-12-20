@@ -139,9 +139,13 @@ def clean(text: str):
     while True:
         t2 = re.sub(r"(?<=[^\n])warning: [^\n]*\n(?:warning: called from\n"
                     r"(?:[ \t]+\S+ at line \d+ column \d+\n)*\n?)?", "", text)
+        # makeinfo's complaints (print_usage) written in the middle of a line
+        t2 = re.sub(r"(?<=[^\n])(?:Can't locate Texinfo|BEGIN failed--compilation aborted)[^\n]*\n",
+                    "", t2)
         if t2 == text:
             break
         text = t2
+    text = re.sub(r"(?<=[^\n])(?=error: )", "\n", text)   # an error ends a partial line
     for ln in text.splitlines():
         ln = ln.rstrip()
         if ln.startswith("warning: called from"):
@@ -197,7 +201,7 @@ def run_one(d: Path, name: str, octave: str, obj: Path, fc: str = "gfortran",
     b, eb = clean(fo)
     if a == b and ea == eb:
         return "ERROR-MATCH" if ea else "MATCH"
-    m = re.search(r"^error: '(\w+)' undefined", oo.replace("\r", ""), re.M)
+    m = re.search(r"error: '(\w+)' undefined", oo.replace("\r", ""))
     if ea and not eb and m and a == b[:len(a)]:
         # Octave lacks a function (rng, ...) that the translation provides
         return f"OCTAVE-UNDEF {m.group(1)}"
