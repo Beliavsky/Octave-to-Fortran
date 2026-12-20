@@ -226,7 +226,7 @@ public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
-public :: char_eq_v, tic_id, toc_id
+public :: char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
    sp_scale, sp_plus, sp_solve, gmres_sp, gmres_d, mgorth_sub
@@ -15413,6 +15413,45 @@ function poly_v(r) result(p)
       p(2:k+1) = p(2:k+1) - r(k) * p(1:k)
    end do
 end function poly_v
+
+elemental real(dp) function sin_x87(x)
+   ! sin as Octave's (MinGW's) math library computes it: the x87 fsin instruction,
+   ! which reduces its argument with pi rounded to 66 bits; this is sin(x + k*d), k
+   ! the multiple of pi/2 nearest x and d = (pi - pi66)/2
+   real(dp), intent(in) :: x
+   real(dp), parameter :: hpi = 1.5707963267948966_dp, d = 2.0222662487959507e-21_dp
+   real(dp) :: k
+   sin_x87 = sin(x)
+   if (abs(x) < 9.0e18_dp) then
+      k = anint(x / hpi)
+      if (k /= 0.0_dp) sin_x87 = sin_x87 + cos(x) * (k * d)
+   end if
+end function sin_x87
+
+elemental real(dp) function cos_x87(x)
+   ! cos as the x87 fcos instruction computes it (see sin_x87)
+   real(dp), intent(in) :: x
+   real(dp), parameter :: hpi = 1.5707963267948966_dp, d = 2.0222662487959507e-21_dp
+   real(dp) :: k
+   cos_x87 = cos(x)
+   if (abs(x) < 9.0e18_dp) then
+      k = anint(x / hpi)
+      if (k /= 0.0_dp) cos_x87 = cos_x87 - sin(x) * (k * d)
+   end if
+end function cos_x87
+
+elemental real(dp) function tan_x87(x)
+   ! tan as the x87 fptan instruction computes it (see sin_x87)
+   real(dp), intent(in) :: x
+   real(dp), parameter :: hpi = 1.5707963267948966_dp, d = 2.0222662487959507e-21_dp
+   real(dp) :: k, t
+   t = tan(x)
+   tan_x87 = t
+   if (abs(x) < 9.0e18_dp) then
+      k = anint(x / hpi)
+      if (k /= 0.0_dp) tan_x87 = t + (1.0_dp + t * t) * (k * d)
+   end if
+end function tan_x87
 
 function char_eq_v(a, b, ne) result(r)
    ! a == b (a ~= b when ne) of two strings, character by character as Octave

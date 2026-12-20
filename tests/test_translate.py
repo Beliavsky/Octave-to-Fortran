@@ -290,7 +290,7 @@ def test_loop_variable_read_after_loop_keeps_last_value():
 
 def test_handle_variable_reassigned():
     code = tr("1;\nfunction y = g(f)\n  y = f(1);\nend\nf = @sin;\ndisp(g(f))\nf = @cos;\ndisp(g(f))")
-    assert code.count("end function g") == 2 and "sin(" in code and "cos(" in code
+    assert code.count("end function g") == 2 and "sin_x87(" in code and "cos_x87(" in code
 
 
 def test_character_arithmetic():

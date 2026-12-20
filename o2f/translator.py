@@ -3225,6 +3225,9 @@ class Translator:
             raise TranslateError("unsupported operand shapes for '/'")
         if op == "\\":
             l, r = self.lin_pair(l, r)
+            if l.t.rank == 2 and r.t.rank == 0:
+                # A \ s: a right-hand side of one value (A one row, or one by one)
+                return Ex(f"solve({l.code}, [{r.code}])", vec(l.t.base, "col"))
             if l.t.rank == 2:
                 b = l.t.base
                 t = vec(b, "col") if r.t.rank == 1 else mat(b)
