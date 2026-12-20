@@ -3169,7 +3169,9 @@ class Translator:
             l, r = self.arith_pair(l, r)
             l, r, st = self.broadcast(l, r, op)
             base = self.arith_base(l, r)
-            code = f"{paren(l, P_MUL)} * {paren(r, P_MUL, right=True)}"
+            # a * (b * c) and a * (b / c) keep their parentheses: Octave evaluates them
+            # as written, and Fortran would compute (a * b) * c
+            code = f"{paren(l, P_MUL)} * {paren(r, P_MUL + 1, right=True)}"
             return Ex(code, self.shape_of(st, base), P_MUL)
         if op == "/" and r.t.rank == 1 and r.t.base in ("int", "real", "bool") \
                 and l.t.base in ("int", "real", "bool") and l.t.rank <= 1:
