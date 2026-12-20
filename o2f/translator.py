@@ -4185,6 +4185,13 @@ class Translator:
         else:
             raise TranslateError("expected a function handle")
         code, spec = self.handle_code(uid, argtypes, name, sc)
+        if isinstance(e, A.Str) and re.fullmatch(r"[A-Za-z]\w*", e.value.strip()) \
+                and (result_rank == 0 and spec.result.known and spec.result.rank in (1, 2)
+                     or result_rank == 1 and spec.result.known and spec.result.rank == 2):
+            # a function named by a string: as its handle
+            fh = self.handle_cache.setdefault(("strname", e.value, id(self.scope)),
+                                              A.FuncHandle(name=e.value.strip(), line=getattr(e, "line", 0)))
+            return self.handle_arg(fh, argtypes, result_rank)
         if result_rank == 0 and spec.result.known and spec.result.rank in (1, 2) and argtypes \
                 and spec.result.base in ("real", "int") \
                 and isinstance(e, (A.FuncHandle, A.Id)):
@@ -4216,6 +4223,8 @@ class Translator:
                                                     uid=self.anon_uid)
             return self.handle_arg(self.handle_cache[key], argtypes, result_rank)
         if result_rank is not None and spec.result.known and spec.result.rank != result_rank:
+            if self.mode == "infer":
+                return code      # the result's type may still change in a later pass
             raise TranslateError("function handle returns a value of the wrong shape")
         return code
 

@@ -777,6 +777,9 @@ def _io_builtin(self, name, args):
             self.pre.append(f"{m} = csvread({exs[0].code})")
             r, c = self.to_int(exs[1]).code, self.to_int(exs[2]).code
             return Ex(f"{m}({r} + 1:, {c} + 1:)", mat("real"))
+        if name == "csvread" and len(exs) == 2 and exs[1].t.base != "char":
+            # csvread(file, r): Octave reads r as a range and fails
+            return Ex('error_value("dlmread: error parsing RANGE")', mat("real"))
         if name == "csvread" and len(exs) > 1:
             raise TranslateError("csvread with offsets is not supported")
         return Ex(f"{name}({exs[0].code}{extra})", mat("real"))
