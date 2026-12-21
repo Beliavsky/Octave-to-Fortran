@@ -29,7 +29,7 @@ RUNTIME_NAMES = {
     "svd", "matrix_rank", "cond", "isequal", "quantile", "prctile", "corr", "corrcoef",
     "dec2bin", "reverse_str", "fzero_sub", "fminsearch_sub", "fminbnd_sub", "sort_index",
     "fun_s_s", "fun_v_s", "octave_rt", "assert_true", "norm_mat", "cov", "dp", "cummax", "cummin",
-    "meshgrid_x", "meshgrid_y", "char_eq_v", "charmat_elem", "sp_sum", "tic_id", "toc_id", "rpow", "sin_x87", "cos_x87", "tan_x87", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "interp1_extrap", "interp1_value", "factor_v", "cumtrapz_v", "pchip_v", "cell_query", "regexprep_s", "regexp_pos", "regexp_match", "regexp_match1", "regexp_split", "dec2hex_s", "base2dec_s", "char_class_v", "postpad_v", "prepad_v", "ostrsplit_c", "spconvert_m", "regexp_tokens1", "regexp_group1", "expm_z", "eig_zvec", "hilb_m", "regexp_tokens", "cbox", "textscan_words", "cell2mat_col", "cell_flat2", "cross_m", "narrow_real", "sqdist_m", "sp_zeros", "sp_build", "sp_from_full", "sp_eye", "sp_full", "sp_get", "sp_set", "sp_add_to", "sp_nnz", "sp_size", "sp_matvec", "sp_matmat", "sp_transpose", "sp_scale", "sp_plus", "sp_solve", "gmres_sp", "gmres_d", "histc_sub1", "bc_op", "first_dim", "first_dim_back", "cwd_path", "cwd_enter", "weekday_name", "ftell", "fseek", "scalar_product_z", "maxmin_zi", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
+    "meshgrid_x", "meshgrid_y", "char_eq_v", "ellipke_sub", "ellipj_one", "ellipj_sn", "charmat_elem", "sp_sum", "tic_id", "toc_id", "rpow", "sin_x87", "cos_x87", "tan_x87", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "interp1_extrap", "interp1_value", "factor_v", "cumtrapz_v", "pchip_v", "cell_query", "regexprep_s", "regexp_pos", "regexp_match", "regexp_match1", "regexp_split", "dec2hex_s", "base2dec_s", "char_class_v", "postpad_v", "prepad_v", "ostrsplit_c", "spconvert_m", "regexp_tokens1", "regexp_group1", "expm_z", "eig_zvec", "hilb_m", "regexp_tokens", "cbox", "textscan_words", "cell2mat_col", "cell_flat2", "cross_m", "narrow_real", "sqdist_m", "sp_zeros", "sp_build", "sp_from_full", "sp_eye", "sp_full", "sp_get", "sp_set", "sp_add_to", "sp_nnz", "sp_size", "sp_matvec", "sp_matmat", "sp_transpose", "sp_scale", "sp_plus", "sp_solve", "gmres_sp", "gmres_d", "histc_sub1", "bc_op", "first_dim", "first_dim_back", "cwd_path", "cwd_enter", "weekday_name", "ftell", "fseek", "scalar_product_z", "maxmin_zi", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
 }
 
 
@@ -1303,6 +1303,24 @@ def _builtin(self, name: str, args: list):
         if x.t.rank == 0:
             return _ex(f"scalar_of({code})", REAL)
         return _ex(code, vec("real", o))
+    if name == "ellipj" and nargs == 2:
+        u, m = (self.to_real(self.to_num(self.expr(a))) for a in args)
+        if not (u.t.known and m.t.known):
+            return unknown()
+        rank = max(u.t.rank, m.t.rank)
+        if rank > 1 or (u.t.rank and m.t.rank and u.t.orient != m.t.orient):
+            raise TranslateError("ellipj is supported for scalars and vectors")
+        t = REAL if rank == 0 else (u.t if u.t.rank else m.t)
+        return _ex(f"ellipj_sn({u.code}, {m.code})", t)
+    if name == "ellipke" and nargs == 1:
+        x = self.to_real(self.to_num(self.expr(args[0])))
+        if not x.t.known:
+            return unknown()
+        tk = self.temp_for(vec("real", "row"))
+        te = self.temp_for(vec("real", "row"))
+        xc = f"[{x.code}]" if x.t.rank == 0 else x.code
+        self.pre.append(f"call ellipke_sub({xc}, {tk}, {te})")
+        return _ex(f"{tk}(1)", REAL) if x.t.rank == 0 else _ex(tk, x.t)
     if name == "gmres":
         # x = gmres(...): the other outputs go to temporaries
         outs = _gmres_call(self, args, 1)
@@ -3111,6 +3129,14 @@ def _gmres_call(self, args, nout):
             [vec("real", "col"), REAL, REAL, vec("real", "row"), vec("real", "col")])
 
 
+def _ellipke_scalar(self, x, nout):
+    """[k, e] = ellipke(m) of a scalar m: through the vector routine."""
+    tk = self.temp_for(vec("real", "row"))
+    te = self.temp_for(vec("real", "row"))
+    self.pre.append(f"call ellipke_sub([{x.code}], {tk}, {te})")
+    return ("exprs", [_ex(f"{tk}(1)", REAL), _ex(f"{te}(1)", REAL)][:max(nout, 1)])
+
+
 def builtin_multi(self, name: str, args: list, nout: int):
     from .translator import Ex, unknown
     if name == "gmres" and nout >= 2:
@@ -3291,6 +3317,23 @@ def builtin_multi(self, name: str, args: list, nout: int):
         x = self.to_real(self.to_num(exs[0]))
         econ = "1" if len(args) > 1 else "0"
         return ("call", "svd_sub", [x.code, econ], [mat("real")] * 3)
+    if name == "ellipj" and len(exs) == 2 and all(x.t.base != "complex" for x in exs):
+        u, m = (self.to_real(self.to_num(x)) for x in exs)
+        rank = max(u.t.rank, m.t.rank)
+        if rank <= 1 and not (u.t.rank and m.t.rank and u.t.orient != m.t.orient):
+            t = REAL if rank == 0 else (u.t if u.t.rank else m.t)
+            outs = [self.temp_for(t) for _ in range(3)]
+            if rank:
+                for o in outs:
+                    self.pre.append(f"{o} = 0.0_dp * ({u.code}) * ({m.code})")
+            self.pre.append(f"call ellipj_one({u.code}, {m.code}, {', '.join(outs)})")
+            return ("exprs", [_ex(o, t) for o in outs][:max(nout, 1)])
+    if name == "ellipke" and len(exs) == 1 and exs[0].t.base != "complex":
+        x = self.to_real(self.to_num(exs[0]))
+        if x.t.rank == 0:
+            return _ellipke_scalar(self, x, nout)
+        if x.t.rank == 1:
+            return ("call", "ellipke_sub", [x.code], [x.t, x.t])
     if name == "hess" and len(exs) == 1 and exs[0].t.base != "complex":
         x = self.to_real(self.to_num(exs[0]))
         return ("call", "hess_sub", [self.as_matrix(x)], [mat("real"), mat("real")])

@@ -226,7 +226,7 @@ public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
-public :: charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
+public :: ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -15529,6 +15529,125 @@ elemental real(dp) function tan_x87(x)
       if (k /= 0.0_dp) tan_x87 = t + (1.0_dp + t * t) * (k * d)
    end if
 end function tan_x87
+
+subroutine ellipke_sub(m_in, k, e)
+   ! [k, e] = ellipke(m) as Octave 6's ellipke.m: the arithmetic-geometric mean,
+   ! iterated until every element has converged
+   real(dp), intent(in) :: m_in(:)
+   real(dp), allocatable, intent(out) :: k(:), e(:)
+   real(dp), parameter :: pi_ = 3.14159265358979323846_dp
+   real(dp), allocatable :: m(:), a(:), b(:), c(:), t(:), sm(:), mult_k(:), mult_e(:)
+   logical, allocatable :: idx(:), neg(:)
+   real(dp) :: f
+   integer :: n, nmax
+   m = m_in
+   if (any(m > 1.0_dp)) call error_stop("ellipke: M must be <= 1")
+   allocate(k(size(m)), e(size(m)), source=0.0_dp)
+   where (m == 1.0_dp)
+      k = inf
+      e = 1.0_dp
+   end where
+   where (m < -huge(1.0_dp))
+      k = 0.0_dp
+      e = inf
+   end where
+   nmax = 16
+   idx = .not. (m == 1.0_dp) .and. .not. (m < -huge(1.0_dp))
+   if (.not. any(idx)) return
+   neg = m < 0.0_dp .and. .not. (m < -huge(1.0_dp))
+   allocate(mult_k(size(m)), mult_e(size(m)), source=1.0_dp)
+   where (neg)
+      mult_k = 1.0_dp / sqrt(1.0_dp - m)
+      mult_e = sqrt(1.0_dp - m)
+      m = -m / (1.0_dp - m)
+   end where
+   b = sqrt(1.0_dp - pack(m, idx))
+   allocate(a(size(b)), source=1.0_dp)
+   c = sqrt(pack(m, idx))
+   f = 0.5_dp
+   sm = f * c**2
+   n = 2
+   do
+      t = (a + b) / 2
+      c = (a - b) / 2
+      b = sqrt(a * b)
+      a = t
+      f = f * 2
+      sm = sm + f * c**2
+      if (all(c / a < epsilon(1.0_dp))) exit
+      n = n + 1
+      if (n > nmax) exit
+   end do
+   if (n >= nmax) call error_stop("ellipke: algorithm did not converge in 16 iterations")
+   k = unpack(0.5_dp * pi_ / a, idx, k)
+   e = unpack(0.5_dp * pi_ * (1.0_dp - sm) / a, idx, e)
+   where (neg)
+      k = mult_k * k
+      e = mult_e * e
+   end where
+end subroutine ellipke_sub
+
+elemental subroutine ellipj_one(u, m, sn, cn, dn)
+   ! Jacobi's elliptic functions as Octave computes them (liboctave's ellipj):
+   ! series for m near 0 or 1, otherwise the arithmetic-geometric mean and
+   ! descending Landen transformations
+   real(dp), intent(in) :: u, m
+   real(dp), intent(out) :: sn, cn, dn
+   integer, parameter :: nmax = 16
+   real(dp) :: a(0:nmax), c(0:nmax), b, t, si_u, co_u, ta_u, se_u, m1, phi, se
+   integer :: n, nn, ii
+   se = sqrt(epsilon(1.0_dp))
+   if (m < 0.0_dp .or. m > 1.0_dp) then
+      sn = nan; cn = nan; dn = nan
+      return
+   end if
+   if (m < se) then
+      si_u = sin_x87(u)
+      co_u = cos_x87(u)
+      t = 0.25_dp * m * (u - si_u * co_u)
+      sn = si_u - t * co_u
+      cn = co_u + t * si_u
+      dn = 1 - 0.5_dp * m * si_u * si_u
+   else if ((1 - m) < se) then
+      m1 = 1 - m
+      si_u = sinh(u)
+      co_u = cosh(u)
+      ta_u = tanh(u)
+      se_u = 1 / co_u
+      sn = ta_u + 0.25_dp * m1 * (si_u * co_u - u) * se_u * se_u
+      cn = se_u - 0.25_dp * m1 * (si_u * co_u - u) * ta_u * se_u
+      dn = se_u + 0.25_dp * m1 * (si_u * co_u + u) * ta_u * se_u
+   else
+      a(0) = 1
+      b = sqrt(1 - m)
+      c(0) = sqrt(m)
+      do n = 1, nmax - 1
+         a(n) = (a(n - 1) + b) / 2
+         c(n) = (a(n - 1) - b) / 2
+         b = sqrt(a(n - 1) * b)
+         if (c(n) / a(n) < epsilon(1.0_dp)) exit
+      end do
+      if (n >= nmax - 1) then
+         sn = nan; cn = nan; dn = nan
+         return
+      end if
+      nn = n
+      ii = 2**nn
+      phi = ii * a(nn) * u
+      do n = nn, 1, -1
+         phi = (asin((c(n) / a(n)) * sin_x87(phi)) + phi) / 2
+      end do
+      sn = sin_x87(phi)
+      cn = cos_x87(phi)
+      dn = sqrt(1 - m * sn * sn)
+   end if
+end subroutine ellipj_one
+
+elemental real(dp) function ellipj_sn(u, m)
+   real(dp), intent(in) :: u, m
+   real(dp) :: cn, dn
+   call ellipj_one(u, m, ellipj_sn, cn, dn)
+end function ellipj_sn
 
 function charmat_elem(m, k) result(c)
    ! m(k) of a character matrix: the characters taken column by column
