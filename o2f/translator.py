@@ -2809,6 +2809,9 @@ class Translator:
             return sc is not None and self.canon(t).base == "sparse"
         if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name in self.SPARSE_MAKERS:
             return self.lookup_var(n.base.name)[0] is None and n.base.name not in self.functions
+        if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name == "sum" \
+                and n.args and self.lookup_var("sum")[0] is None:
+            return self.is_sparse_node(n.args[0])
         if isinstance(n, A.Postfix) and n.op in ("'", ".'"):
             return self.is_sparse_node(n.operand)
         if isinstance(n, A.UnOp) and n.op == "-":

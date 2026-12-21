@@ -227,6 +227,7 @@ public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
 public :: char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
+public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
    sp_scale, sp_plus, sp_solve, gmres_sp, gmres_d, mgorth_sub
@@ -258,13 +259,13 @@ end interface cells
 interface show
    module procedure show_r0, show_r1, show_r2, show_i0, show_i1, show_i2, show_l0, show_l1, &
                     show_l2, show_c, show_cell, show_cell2, show_z0, show_z1, show_z2, show_cm
-   module procedure show_r3, show_i3, show_l3
+   module procedure show_r3, show_i3, show_l3, show_sp
 end interface show
 
 interface disp
    module procedure disp_r0, disp_r1, disp_r2, disp_i0, disp_i1, disp_i2, disp_l0, disp_l1, &
                     disp_l2, disp_c, disp_cell, disp_cell2, disp_z0, disp_z1, disp_z2, disp_cm
-   module procedure disp_r3, disp_i3, disp_l3
+   module procedure disp_r3, disp_i3, disp_l3, disp_sp
 end interface disp
 
 interface num2str
@@ -2312,6 +2313,38 @@ function sp_zeros(m, n) result(a)
    allocate(a%c(a%n))
 end function sp_zeros
 
+function sp_sum(a, dim) result(s)
+   ! sum(A, dim) of a sparse matrix: a sparse row (dim 1) or column (dim 2)
+   type(sparse_t), intent(in) :: a
+   integer, intent(in) :: dim
+   type(sparse_t) :: s
+   real(dp), allocatable :: t(:)
+   integer :: j, k
+   if (dim == 1) then
+      s = sp_zeros(1, a%n)
+      do j = 1, a%n
+         if (a%c(j)%k == 0) cycle
+         t = [sum(a%c(j)%v(1:a%c(j)%k))]
+         if (t(1) /= 0.0_dp) then
+            s%c(j)%k = 1
+            s%c(j)%r = [1]
+            s%c(j)%v = t
+         end if
+      end do
+   else
+      allocate(t(a%m), source=0.0_dp)
+      do j = 1, a%n
+         do k = 1, a%c(j)%k
+            t(a%c(j)%r(k)) = t(a%c(j)%r(k)) + a%c(j)%v(k)
+         end do
+      end do
+      s = sp_zeros(a%m, 1)
+      s%c(1)%r = pack([(k, k = 1, a%m)], t /= 0.0_dp)
+      s%c(1)%v = pack(t, t /= 0.0_dp)
+      s%c(1)%k = size(s%c(1)%r)
+   end if
+end function sp_sum
+
 function sp_zeros_r(m, n) result(a)
    real(dp), intent(in) :: m, n
    type(sparse_t) :: a
@@ -2556,6 +2589,50 @@ function sp_eye(m, n) result(a)
       call sp_col_insert(a%c(k), k, 1.0_dp)
    end do
 end function sp_eye
+
+subroutine disp_sp(a)
+   ! Octave's display of a sparse matrix: its size and fill, then each nonzero
+   ! entry, column by column, as a scalar is shown
+   type(sparse_t), intent(in) :: a
+   real(dp) :: pct
+   integer :: nz, j, k, prec
+   nz = 0
+   do j = 1, a%n
+      nz = nz + count(a%c(j)%v(1:a%c(j)%k) /= 0.0_dp)
+   end do
+   pct = 0.0_dp
+   if (a%m > 0 .and. a%n > 0) pct = real(nz, dp) / (real(a%m, dp) * real(a%n, dp)) * 100.0_dp
+   prec = 2
+   if (pct == 100.0_dp) then
+      prec = 3
+   else
+      if (pct > 99.9_dp) then
+         prec = 4
+      else if (pct > 99.0_dp) then
+         prec = 3
+      end if
+      if (pct > 99.99_dp) pct = 99.99_dp
+   end if
+   call put_line("Compressed Column Sparse (rows = " // trim(i2s(a%m)) // ", cols = " // &
+      trim(i2s(a%n)) // ", nnz = " // trim(i2s(nz)) // " [" // trim(fmt_g(pct, prec, .false.)) // "%])")
+   call put_line("")
+   do j = 1, a%n
+      do k = 1, a%c(j)%k
+         if (a%c(j)%v(k) == 0.0_dp) cycle
+         call put_line("  (" // trim(i2s(a%c(j)%r(k))) // ", " // trim(i2s(j)) // ") -> " // &
+            scalar_str(a%c(j)%v(k)))
+      end do
+   end do
+end subroutine disp_sp
+
+subroutine show_sp(name, a)
+   character(len=*), intent(in) :: name
+   type(sparse_t), intent(in) :: a
+   call put_line(name // " =")
+   call put_line("")
+   call disp_sp(a)
+   call put_line("")
+end subroutine show_sp
 
 function sp_full(a) result(x)
    type(sparse_t), intent(in) :: a
