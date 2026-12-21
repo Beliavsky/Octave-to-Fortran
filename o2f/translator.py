@@ -1639,7 +1639,26 @@ class Translator:
             return Ex(f"{paren(ex, P_ADD)} /= {zero}", T("bool", ex.t.rank, ex.t.orient), P_REL)
         raise TranslateError(f"expected a logical value, got {ex.t.base}")
 
+    def short_circuit_cond(self, e):
+        """In an if or while condition Octave short-circuits & and | whose left side
+        is a scalar: the same as && and ||."""
+        if isinstance(e, A.BinOp) and e.op in ("&", "|"):
+            left = self.short_circuit_cond(e.left)
+            saved = self.pre
+            self.pre = []
+            try:
+                lt = self.expr(left).t
+            except TranslateError:
+                lt = UNKNOWN
+            finally:
+                self.pre = saved
+            if lt.known and lt.rank == 0:
+                return A.BinOp("&&" if e.op == "&" else "||", left,
+                               self.short_circuit_cond(e.right), e.line)
+        return e
+
     def cond(self, e) -> str:
+        e = self.short_circuit_cond(e)
         ex = self.expr(e)
         if not ex.t.known:
             return ".true."
@@ -3071,6 +3090,15 @@ class Translator:
         finally:
             self._cur_binop = prev
 
+    def indexes_array(self, e) -> bool:
+        """e reads an element of an array variable (which may be out of bounds)."""
+        for n in walk_nodes([e]):
+            if isinstance(n, (A.Index, A.CellIndex)) and isinstance(n.base, A.Id):
+                sc, t = self.lookup_var(n.base.name)
+                if sc is not None and t.known and t.base != "func" and (t.rank > 0 or t.base == "char"):
+                    return True
+        return False
+
     def _expr_binop(self, e: A.BinOp) -> Ex:
         op = e.op
         if op in ("&&", "||", "&", "|"):
@@ -3086,6 +3114,24 @@ class Translator:
                 return Ex(".true.", BOOL)
         if op in ("&&", "||"):
             l = self.cond_ex(e.left)
+            if self.indexes_array(e.right):
+                # Octave evaluates the right side only when needed (it may index past
+                # an array's bounds, guarded by the left side): a logical temporary
+                saved, self.pre = self.pre, []
+                try:
+                    r = self.cond_ex(e.right)
+                    rpre = self.pre
+                finally:
+                    self.pre = saved
+                if not (l.t.known and r.t.known):
+                    return Ex("?", BOOL)
+                tmp = self.temp_for(BOOL)
+                self.pre.append(f"{tmp} = {l.code}")
+                self.pre.append(f"if ({tmp if op == '&&' else '.not. ' + tmp}) then")
+                self.pre.extend("   " + x for x in rpre)
+                self.pre.append(f"   {tmp} = {r.code}")
+                self.pre.append("end if")
+                return Ex(tmp, BOOL)
             r = self.cond_ex(e.right)
             if not (l.t.known and r.t.known):
                 return Ex("?", BOOL)
