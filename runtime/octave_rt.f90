@@ -226,7 +226,7 @@ public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
-public :: char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
+public :: charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -15529,6 +15529,20 @@ elemental real(dp) function tan_x87(x)
       if (k /= 0.0_dp) tan_x87 = t + (1.0_dp + t * t) * (k * d)
    end if
 end function tan_x87
+
+function charmat_elem(m, k) result(c)
+   ! m(k) of a character matrix: the characters taken column by column
+   character(len=*), intent(in) :: m(:)
+   integer, intent(in) :: k
+   character(len=1) :: c
+   integer :: nr, i, j
+   nr = size(m)
+   if (k < 1 .or. k > nr * len(m)) call error_stop("index (" // trim(i2s(k)) // &
+      "): out of bound " // trim(i2s(nr * len(m))))
+   i = mod(k - 1, nr) + 1
+   j = (k - 1) / nr + 1
+   c = m(i)(j:j)
+end function charmat_elem
 
 function char_eq_v(a, b, ne) result(r)
    ! a == b (a ~= b when ne) of two strings, character by character as Octave

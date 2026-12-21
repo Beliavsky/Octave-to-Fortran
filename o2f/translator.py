@@ -2122,6 +2122,15 @@ class Translator:
 
     def charmat_index(self, v: str, t: T, args: list) -> Ex:
         """m(i, :), m(i, j) and m(i, j1:j2) of a character matrix."""
+        if len(args) == 1 and not isinstance(args[0], (A.Colon, A.Range)):
+            self.end_ctx.append((v, T("real", 1, "col"), 0, 1))
+            try:
+                k = self.expr(args[0])
+            finally:
+                self.end_ctx.pop()
+            if k.t.rank == 0:
+                # m(k): the characters in column order
+                return Ex(f"charmat_elem({v}, {self.to_int(k).code})", CHAR1)
         if len(args) != 2:
             raise TranslateError("linear indexing of a character matrix is not supported")
         if isinstance(args[0], A.Colon):
