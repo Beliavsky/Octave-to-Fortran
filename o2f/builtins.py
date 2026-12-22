@@ -29,7 +29,7 @@ RUNTIME_NAMES = {
     "svd", "matrix_rank", "cond", "isequal", "quantile", "prctile", "corr", "corrcoef",
     "dec2bin", "reverse_str", "fzero_sub", "fminsearch_sub", "fminbnd_sub", "sort_index",
     "fun_s_s", "fun_v_s", "octave_rt", "assert_true", "norm_mat", "cov", "dp", "cummax", "cummin",
-    "meshgrid_x", "meshgrid_y", "char_eq_v", "ellipke_sub", "ellipj_one", "ellipj_sn", "charmat_elem", "sp_sum", "tic_id", "toc_id", "rpow", "sin_x87", "cos_x87", "tan_x87", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "interp1_extrap", "interp1_value", "factor_v", "cumtrapz_v", "pchip_v", "cell_query", "regexprep_s", "regexp_pos", "regexp_match", "regexp_match1", "regexp_split", "dec2hex_s", "base2dec_s", "char_class_v", "postpad_v", "prepad_v", "ostrsplit_c", "spconvert_m", "regexp_tokens1", "regexp_group1", "expm_z", "eig_zvec", "hilb_m", "regexp_tokens", "cbox", "textscan_words", "cell2mat_col", "cell_flat2", "cross_m", "narrow_real", "sqdist_m", "sp_zeros", "sp_build", "sp_from_full", "sp_eye", "sp_full", "sp_get", "sp_set", "sp_add_to", "sp_nnz", "sp_size", "sp_matvec", "sp_matmat", "sp_transpose", "sp_scale", "sp_plus", "sp_solve", "gmres_sp", "gmres_d", "histc_sub1", "bc_op", "first_dim", "first_dim_back", "cwd_path", "cwd_enter", "weekday_name", "ftell", "fseek", "scalar_product_z", "maxmin_zi", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
+    "meshgrid_x", "meshgrid_y", "char_eq_v", "optim_options", "invhilb_m", "ellipke_sub", "ellipj_one", "ellipj_sn", "charmat_elem", "sp_sum", "tic_id", "toc_id", "rpow", "sin_x87", "cos_x87", "tan_x87", "magic", "randperm", "order_int", "ode_solve", "sscanf_sub", "hist_sub", "sortrows_sub", "fileparts_sub", "vander", "toeplitz", "wilkinson", "rcond_m", "poly_v", "delaunay2", "delaunayn_m", "dsearchn_m", "accum_sum", "lu_sub", "qr_sub", "chol_sub", "unique_sub", "find_rc", "sparse_build", "sparse_build_z", "spdiags_build", "formula_s", "formula_v", "eps_of", "first_of", "undefined_function", "sum_columns", "prod_columns", "inpolygon_v", "inpolygon_sub", "num2str_mat", "num2str_zn", "besselj_nu", "besseli_nu", "besselk_nu", "expint_e1", "betainc_r", "hess_sub", "size3_oct", "diff_k", "poly_zr", "gcd_ext_v", "fit_length_z", "fft_cols", "pinv_m", "char_vcat", "set_charmat", "roots_c", "poly_zc", "fill_like", "fscan_word", "eig_herm", "norm2_z", "eig_c", "eig_zg", "eigs_small", "hsv2rgb_m", "mrdiv_rows", "interp2_pts", "interp2_grid", "null_m", "orth_m", "nchoosek_rows", "conv_v", "filter_v", "deconv_v", "filter_core", "interp1_extrap", "interp1_value", "factor_v", "cumtrapz_v", "pchip_v", "cell_query", "regexprep_s", "regexp_pos", "regexp_match", "regexp_match1", "regexp_split", "dec2hex_s", "base2dec_s", "char_class_v", "postpad_v", "prepad_v", "ostrsplit_c", "spconvert_m", "regexp_tokens1", "regexp_group1", "expm_z", "eig_zvec", "hilb_m", "regexp_tokens", "cbox", "textscan_words", "cell2mat_col", "cell_flat2", "cross_m", "narrow_real", "sqdist_m", "sp_zeros", "sp_build", "sp_from_full", "sp_eye", "sp_full", "sp_get", "sp_set", "sp_add_to", "sp_nnz", "sp_size", "sp_matvec", "sp_matmat", "sp_transpose", "sp_scale", "sp_plus", "sp_solve", "gmres_sp", "gmres_d", "histc_sub1", "bc_op", "first_dim", "first_dim_back", "cwd_path", "cwd_enter", "weekday_name", "ftell", "fseek", "scalar_product_z", "maxmin_zi", "qrp_sub", "datenum_ymd", "datenum_v", "fminbnd_sub3", "fminbnd_sub4", "ew_v", "ode_options", "is_true", "ipow", "blas_dot", "gemv_n", "gemv_t", "gemm_o", "norm_oct", "perms_m", "peaks_m", "nargchk_s", "etime_v", "bwlabel2", "bwlabel3", "addpath_warn", "invalid_call", "error_value", "save_text_begin", "save_text_mat", "save_text_str", "setdiff_rows", "ew_add", "ew_sub", "ew_mul", "ew_div", "vectorize_str", "set_char_row", "unique_rows_sub", "spline_eval", "mat2str_bool", "zeros3", "ones3", "get_linear3", "run_command", "svd_sub", "histc_sub", "rref_sub", "gcd_ext", "ismember_loc", "ismember_loc_s", "ismember_rows", "gradient2", "last_line_ok", "norm_p", "norm_s", "log2_sub", "imread_stub", "input_num", "input_str", "convhull2", "expm_m", "fread_sub", "fscanf_sub", "fscanf_sub_m", "strncmp_s", "strncmpi_s", "strtok_sub", "sphere_sub", "sort_columns", "max_z", "min_z", "floor_r", "ceil_r", "int2str", "skewness", "kurtosis", "circshift",
 }
 
 
@@ -1303,6 +1303,9 @@ def _builtin(self, name: str, args: list):
         if x.t.rank == 0:
             return _ex(f"scalar_of({code})", REAL)
         return _ex(code, vec("real", o))
+    if name == "invhilb" and nargs == 1:
+        n = self.to_real(self.to_num(self.expr(args[0])))
+        return _ex(f"invhilb_m({n.code})", mat("real"))
     if name == "ellipj" and nargs == 2:
         u, m = (self.to_real(self.to_num(self.expr(a))) for a in args)
         if not (u.t.known and m.t.known):
@@ -1471,6 +1474,32 @@ def _builtin(self, name: str, args: list):
         return _ex(f"[{', '.join(vals)}]", vec("real", "row"))
     if name == "optimset" and nargs == 0:
         return _ex("0", INT)        # default options
+    if name == "optimset":
+        # optimset([old,] 'TolX', t, 'TolFun', f, 'MaxIter', m, 'MaxFunEvals', n): those
+        # four as a vector (NaN where not given); other options are ignored
+        keys = {"tolx": 0, "tolfun": 1, "maxiter": 2, "maxfunevals": 3}
+        k0 = 0
+        base = None
+        if nargs % 2 == 1:
+            k0 = 1
+            if not _is_str(args[0]):
+                b = self.expr(args[0])
+                if b.t.known and b.t.rank == 1:
+                    base = self.to_real(b).code
+        vals = [f"{base}({i + 1})" if base else "nan" for i in range(4)]
+        ignored = []
+        for k in range(k0, nargs - 1, 2):
+            if not _is_str(args[k]):
+                ignored.append("?")
+                continue
+            key = args[k].value.lower()
+            if key in keys:
+                vals[keys[key]] = self.to_real(self.to_num(self.expr(args[k + 1]))).code
+            else:
+                ignored.append(args[k].value)
+        if ignored:
+            self.warn(f"optimset options ignored: {', '.join(ignored)}")
+        return _ex(f"[{', '.join(vals)}]", vec("real", "row"))
     if name in ODE_SOLVERS and nargs >= 3 and "deval" not in self.functions:
         # sol = ode45(...): a solution structure, which Octave 6 can only pass to deval,
         # a function it does not have (the program stops there)
@@ -3246,7 +3275,7 @@ def builtin_multi(self, name: str, args: list, nout: int):
         hy = sp[-1].code if sp else "1.0_dp"
         return ("call", "gradient2", [z.code, hx, hy], [mat("real"), mat("real")])
     if name == "fminbnd" and nout in (3, 4):
-        first = _handle_builtin(self, name, args[:3])
+        first = _handle_builtin(self, name, args[:4])
         if not first.t.known:
             return ("exprs", [unknown()] * nout)
         fcall = first.code.split("(", 1)
@@ -3592,6 +3621,11 @@ def _handle_builtin(self, name: str, args: list):
             return _ex(f"fzero({proc}, {x0.code})", REAL)
         a, b = self.to_real(exs[0]), self.to_real(exs[1])
         fn = "fminbnd" if name == "fminbnd" else "integral"
+        if name == "fminbnd":
+            # optimset's TolX, MaxIter, MaxFunEvals for this call (or the defaults)
+            o = exs[2] if len(exs) > 2 else None
+            oc = self.to_real(o).code if o is not None and o.t.rank == 1 else "[real(dp) ::]"
+            self.pre.append(f"call optim_options({oc})")
         return _ex(f"{fn}({proc}, {a.code}, {b.code})", REAL)
     if name in ("fminsearch", "fminunc"):
         x0 = self.expr(rest[0])

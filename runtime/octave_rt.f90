@@ -36,6 +36,7 @@ character(len=:), allocatable, save :: rx_pat
 ! exact zeros in displayed matrices left-aligned until a %s without '-'
 logical, save, public :: oct_left_zero = .false.
 real(dp), save :: ode_opt(4) = [1.0e-3_dp, 1.0e-6_dp, -1.0_dp, -1.0_dp]  ! RelTol AbsTol MaxStep InitialStep
+real(dp), save :: optim_opt(4) = -1.0_dp      ! optimset's TolX TolFun MaxIter MaxFunEvals (< 0: default)
 integer, parameter :: term_width = 80
 integer(int64), save :: tic_count = -1
 
@@ -226,7 +227,7 @@ public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
-public :: ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
+public :: optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -6106,7 +6107,7 @@ subroutine fminbnd_sub3(f, a, b, x, fval, flag)
    real(dp), intent(out) :: x, fval, flag
    integer :: niter
    call fminbnd_oct(f, a, b, x, fval, niter)
-   flag = merge(0.0_dp, 1.0_dp, niter >= 500)
+   flag = merge(0.0_dp, 1.0_dp, niter >= merge(int(optim_opt(3)), 500, optim_opt(3) >= 0.0_dp))
 end subroutine fminbnd_sub3
 
 subroutine fminbnd_sub4(f, a, b, x, fval, flag, iters)
@@ -6116,7 +6117,7 @@ subroutine fminbnd_sub4(f, a, b, x, fval, flag, iters)
    real(dp), intent(out) :: x, fval, flag, iters
    integer :: niter
    call fminbnd_oct(f, a, b, x, fval, niter)
-   flag = merge(0.0_dp, 1.0_dp, niter >= 500)
+   flag = merge(0.0_dp, 1.0_dp, niter >= merge(int(optim_opt(3)), 500, optim_opt(3) >= 0.0_dp))
    iters = niter
 end subroutine fminbnd_sub4
 
@@ -6127,10 +6128,13 @@ subroutine fminbnd_oct(f, a_in, b_in, x, fval, niter)
    real(dp), intent(in) :: a_in, b_in
    real(dp), intent(out) :: x, fval
    integer, intent(out) :: niter
-   real(dp), parameter :: tolx = 1.0e-4_dp
+   real(dp) :: tolx
    real(dp) :: a, b, c, v, w, e, d, fv, fw, xm, tol, r, q, p, u, fu
-   integer :: nfev
+   integer :: nfev, maxit, maxfev
    logical :: dogs
+   tolx = merge(optim_opt(1), 1.0e-4_dp, optim_opt(1) >= 0.0_dp)
+   maxit = merge(int(optim_opt(3)), 500, optim_opt(3) >= 0.0_dp)
+   maxfev = merge(int(optim_opt(4)), 500, optim_opt(4) >= 0.0_dp)
    a = a_in
    b = b_in
    niter = 0
@@ -12336,6 +12340,17 @@ integer function maxmin_zi(x, big)
    maxmin_zi = p(1)
 end function maxmin_zi
 
+subroutine optim_options(v)
+   ! the options of optimset for the next minimization: TolX, TolFun, MaxIter,
+   ! MaxFunEvals (NaN or left out: the solver's default)
+   real(dp), intent(in) :: v(:)
+   integer :: i
+   optim_opt = -1.0_dp
+   do i = 1, min(4, size(v))
+      if (.not. isnan_e(v(i))) optim_opt(i) = v(i)
+   end do
+end subroutine optim_options
+
 subroutine ode_options(v)
    ! the options of odeset: RelTol, AbsTol, MaxStep, InitialStep (NaN: the default)
    real(dp), intent(in) :: v(:)
@@ -15648,6 +15663,34 @@ elemental real(dp) function ellipj_sn(u, m)
    real(dp) :: cn, dn
    call ellipj_one(u, m, ellipj_sn, cn, dn)
 end function ellipj_sn
+
+function invhilb_m(n_in) result(h)
+   ! invhilb(n) as Octave 6's invhilb.m: p(k) = k * C(k+n-1, k-1) * C(n, k) with
+   ! alternating signs (the binomials as bincoeff rounds them), h(l,:) = p(l)*p ./ (l:l+n-1)
+   real(dp), intent(in) :: n_in
+   real(dp), allocatable :: h(:,:)
+   real(dp), allocatable :: p(:)
+   integer :: n, k, l
+   n = int(n_in)
+   allocate(h(n, n), p(n))
+   do k = 1, n
+      p(k) = (real(k, dp) * bincoef(real(k + n - 1, dp), real(k - 1, dp))) &
+             * bincoef(real(n, dp), real(k, dp))
+      if (mod(k, 2) == 0) p(k) = -p(k)
+   end do
+   do l = 1, n
+      if (n < 203) then
+         h(l, :) = (p(l) * p) / [(real(k, dp), k = l, l + n - 1)]
+      else
+         h(l, :) = p(l) * (p / [(real(k, dp), k = l, l + n - 1)])
+      end if
+   end do
+contains
+   real(dp) function bincoef(a, b)
+      real(dp), intent(in) :: a, b
+      bincoef = anint(exp(log_gamma(a + 1) - log_gamma(b + 1) - log_gamma(a - b + 1)))
+   end function bincoef
+end function invhilb_m
 
 function charmat_elem(m, k) result(c)
    ! m(k) of a character matrix: the characters taken column by column
