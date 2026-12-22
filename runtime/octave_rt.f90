@@ -227,7 +227,7 @@ public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
-public :: optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
+public :: givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -15663,6 +15663,35 @@ elemental real(dp) function ellipj_sn(u, m)
    real(dp) :: cn, dn
    call ellipj_one(u, m, ellipj_sn, cn, dn)
 end function ellipj_sn
+
+function givens_m(f, g) result(gm)
+   ! givens(x, y) as Octave computes it: LAPACK's dlartg (before 3.10) gives c, s
+   ! and the matrix [c s; -s c]
+   real(dp), intent(in) :: f, g
+   real(dp) :: gm(2, 2), cs, sn, r
+   if (g == 0.0_dp) then
+      cs = 1.0_dp; sn = 0.0_dp
+   else if (f == 0.0_dp) then
+      cs = 0.0_dp; sn = 1.0_dp
+   else
+      r = sqrt(f**2 + g**2)
+      cs = f / r
+      sn = g / r
+      if (abs(f) > abs(g) .and. cs < 0.0_dp) then
+         cs = -cs; sn = -sn
+      end if
+   end if
+   gm = reshape([cs, -sn, sn, cs], [2, 2])
+end function givens_m
+
+subroutine planerot_sub(x, gm, y)
+   ! [G, y] = planerot(x): G = givens(x(1), x(2)), y = G * x
+   real(dp), intent(in) :: x(:)
+   real(dp), allocatable, intent(out) :: gm(:,:), y(:)
+   if (size(x) /= 2) call error_stop("planerot: X must be a 2-element vector")
+   gm = givens_m(x(1), x(2))
+   y = gemv_n(gm, x)
+end subroutine planerot_sub
 
 function invhilb_m(n_in) result(h)
    ! invhilb(n) as Octave 6's invhilb.m: p(k) = k * C(k+n-1, k-1) * C(n, k) with
