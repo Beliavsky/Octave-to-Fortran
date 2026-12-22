@@ -958,6 +958,45 @@ def eye_display_rewrite(body: list) -> None:
     visit(body)
 
 
+def functions_name_rewrite(body: list) -> None:
+    """p = functions(h) with h always @name, read only as p.function: the name."""
+    assigns: dict = {}
+    for n in _walk(body):
+        if isinstance(n, A.Assign):
+            for t in n.targets:
+                r = _root_of(t)
+                if r is not None:
+                    assigns.setdefault(r, []).append(n)
+    for name, nodes in list(assigns.items()):
+        if len(nodes) != 1:
+            continue
+        st = nodes[0]
+        if not (len(st.targets) == 1 and isinstance(st.targets[0], A.Id)
+                and _is_call(st.expr, "functions", 1) and isinstance(st.expr.args[0], A.Id)):
+            continue
+        h = st.expr.args[0].name
+        hs = assigns.get(h, [])
+        if not hs or not all(len(x.targets) == 1 and isinstance(x.targets[0], A.Id)
+                             and isinstance(x.expr, A.FuncHandle) for x in hs):
+            continue
+        fnames = {x.expr.name for x in hs}
+        if len(fnames) != 1:
+            continue
+        fname = fnames.pop()
+        uses = [n for n in _walk(body) if isinstance(n, A.Id) and n.name == name]
+        fields = [n for n in _walk(body) if isinstance(n, A.Field) and isinstance(n.base, A.Id)
+                  and n.base.name == name]
+        if len(uses) != len(fields) + 1 or any(f.name != "function" for f in fields):
+            continue        # p is used otherwise
+        def put(n):
+            if isinstance(n, A.Field) and isinstance(n.base, A.Id) and n.base.name == name:
+                return A.Str(fname, n.line)
+            return None
+        for i, x in enumerate(body):
+            body[i] = _transform(x, put)
+        st.expr = A.Str(fname, st.line)      # p itself is no longer read
+
+
 def empty_column_growth_rewrite(body: list) -> None:
     """x = zeros(0, 1) grown only by x(i) = ...: Octave makes it a row (an empty
     array grown by a linear index becomes a row), so start it as zeros(1, 0)."""
@@ -1222,6 +1261,7 @@ def split_program(prog) -> None:
     eye_display_rewrite(prog.body)
     eig_display_rewrite(prog.body)
     empty_column_growth_rewrite(prog.body)
+    functions_name_rewrite(prog.body)
     sqdist_rewrite(prog.body)
     mat2cell_rows_rewrite(prog.body)
     literal_cell_rewrite(prog.body)
@@ -1229,6 +1269,7 @@ def split_program(prog) -> None:
         eye_display_rewrite(f.body)
         eig_display_rewrite(f.body)
         empty_column_growth_rewrite(f.body)
+        functions_name_rewrite(f.body)
         sqdist_rewrite(f.body)
         mat2cell_rows_rewrite(f.body)
         literal_cell_rewrite(f.body)
