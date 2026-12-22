@@ -36,6 +36,7 @@ character(len=:), allocatable, save :: rx_pat
 ! exact zeros in displayed matrices left-aligned until a %s without '-'
 logical, save, public :: oct_left_zero = .false.
 real(dp), save :: ode_opt(4) = [1.0e-3_dp, 1.0e-6_dp, -1.0_dp, -1.0_dp]  ! RelTol AbsTol MaxStep InitialStep
+integer, save :: fsolve_info = 0                ! the exit flag of the last fsolve
 real(dp), save :: optim_opt(4) = -1.0_dp      ! optimset's TolX TolFun MaxIter MaxFunEvals (< 0: default)
 integer, parameter :: term_width = 80
 integer(int64), save :: tic_count = -1
@@ -233,7 +234,7 @@ public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
-public :: givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
+public :: fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -11825,7 +11826,19 @@ function fsolve_v(f, x0) result(x)
          exit          ! Updating is off: a new Jacobian at each iteration
       end do
    end do
+   fsolve_info = info
 end function fsolve_v
+
+subroutine fsolve_sub_v(f, x0, x, fv, info)
+   ! [x, fval, info] = fsolve(f, x0)
+   procedure(fun_v_v) :: f
+   real(dp), intent(in) :: x0(:)
+   real(dp), allocatable, intent(out) :: x(:), fv(:)
+   real(dp), intent(out) :: info
+   x = fsolve_v(f, x0)
+   info = fsolve_info
+   fv = f(x)
+end subroutine fsolve_sub_v
 
 function fsolve_fdjac(f, x, fvec) result(fjac)
    ! Octave's __fdjac__ (forward differences, TypicalX = 1)
