@@ -32,8 +32,30 @@ Library
 * `gmres` without preconditioners, of dense and sparse matrices, as Octave 6's
   `gmres.m` (all five outputs, and its messages when called with one); `v \ w` of
   a column `v` as least squares.
+* `ellipke` and `ellipj`, `givens` and `planerot`, `invhilb`, `vecnorm(X, p, dim)`;
+  `optimset` with `TolX`, `TolFun`, `MaxIter`, `MaxFunEvals`, used by `fminbnd`;
+  `quad('expr', ...)` of an expression string; `t = tic` and `toc(t)`; `[u, i, j] =
+  unique` of a matrix; `m(k)` of a character matrix.
+* Sparse matrices shown as Octave shows them (by name or `disp`); `sum` of a sparse
+  matrix is sparse; a sparse nonsymmetric tridiagonal system is solved as LAPACK's
+  `dgtsv`, as Octave does.
 
 Agreement with Octave
+
+* `sin` and `cos` as Octave's MinGW library computes them (the x87 instructions, which
+  reduce the argument with a 66-bit pi): `cos(pi/2)` is 6.12303e-17. `x^k` for an
+  integer `k` as `std::pow(double, int)` (squares and products from the low bits).
+  `a * (b * c)` keeps its parentheses.
+* Strings compared with `==` character by character; `&&` and `||` evaluate their right
+  side only when needed (where it reads an array), and `&` and `|` short-circuit in
+  `if` and `while` conditions as in Octave.
+* A function that returns before setting an output its caller asked for stops with
+  Octave's error; `[V, D] = eig(A)` shows `D` as a diagonal matrix; `zeros(0, 1)` grown
+  by a linear index is a row; 3-D arrays made by assigning a page are allocated to fit.
+* Calls Octave 6 rejects stop as Octave does: `round(x, n)`, `bitcmp(x, 'uint8')`,
+  `csvread(file, r)`, `quad` with extra arguments, `gallery('house')` with three
+  outputs; `sol = ode45(...)` is a placeholder (only `deval`, which Octave 6 lacks,
+  uses it).
 
 * Reductions of a matrix (`sum`, `max`, `mean`, `cumsum`, `sort`, `diff`, ...) work along
   its first dimension that is not 1; a vector and a matrix broadcast by their shapes at
