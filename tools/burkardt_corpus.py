@@ -117,7 +117,12 @@ def run_tree(cmd, cwd, timeout, env=None):
         return p.communicate(timeout=timeout)[0]
     except subprocess.TimeoutExpired:
         if sys.platform == "win32":
-            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+            try:
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True,
+                               timeout=60)
+            except subprocess.TimeoutExpired:
+                pass                # taskkill itself can hang on a process
+            p.kill()
         else:
             p.kill()
         try:
