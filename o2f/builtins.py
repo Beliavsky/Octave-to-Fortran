@@ -3020,7 +3020,27 @@ def _ode_solver(self, name, args, nout):
     y0 = self.expr(args[2])
     if not _need([ts, y0]):
         return ("exprs", [unknown()] * nout)
-    ts, y0 = self.to_real(self.to_num(ts)), self.to_real(self.to_num(y0))
+    ts = self.to_real(self.to_num(ts))
+    y0 = self.to_num(y0)
+    if y0.t.base == "complex":
+        # a complex initial value: the complex solver (a scalar as a one-element vector)
+        if ts.t.rank == 2:
+            ts = _ex(f"reshape({ts.code}, [size({ts.code})])", vec("real", "row"))
+        yc = y0.code if y0.t.rank == 1 else f"[{y0.code}]" if y0.t.rank == 0 \
+            else f"reshape({y0.code}, [size({y0.code})])"
+        proc = self.handle_arg(args[0], (REAL, vec("complex", "col")), result_rank=1)
+        if proc == "?":
+            return ("exprs", [unknown()] * nout)
+        method = "ode45" if name in ("ode45", "ode113") else "ode23"
+        opts = "[real(dp) ::]"
+        if len(args) >= 4:
+            o = self.expr(args[3])
+            if o.t.known and o.t.base == "real" and o.t.rank == 1:
+                opts = o.code
+        self.pre.append(f"call ode_options({opts})")
+        return ("call", "ode_solve", [proc, ts.code, yc, f'"{method}"'],
+                [vec("real", "col"), mat("complex")])
+    y0 = self.to_real(y0)
     if ts.t.rank == 2:
         # a one-row or one-column matrix (a variable that is a row and a column)
         ts = _ex(f"reshape({ts.code}, [size({ts.code})])", vec("real", "row"))

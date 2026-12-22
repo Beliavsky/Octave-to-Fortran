@@ -147,6 +147,12 @@ abstract interface
       real(dp), intent(in) :: y(:)
       real(dp), allocatable :: dy(:)
    end function fun_sv_v
+   function fun_sv_z(t, y) result(dy)
+      import :: dp
+      real(dp), intent(in) :: t
+      complex(dp), intent(in) :: y(:)
+      complex(dp), allocatable :: dy(:)
+   end function fun_sv_z
    function fun_ss_s(t, y) result(dy)
       import :: dp
       real(dp), intent(in) :: t
@@ -564,7 +570,7 @@ interface fsolve
 end interface fsolve
 
 interface ode_solve
-   module procedure ode_solve_v, ode_solve_s
+   module procedure ode_solve_v, ode_solve_s, ode_solve_z
 end interface ode_solve
 
 interface is_true
@@ -12557,6 +12563,210 @@ contains
       ybuf(:, n) = yy
    end subroutine ode_add
 end subroutine ode_solve_v
+
+subroutine ode_solve_z(f, tspan, y0, method, tout, yout)
+   ! ode_solve_v for complex values (Octave's ode45 and ode23 accept them: the
+   ! error test takes the modulus of each component)
+   ! ode45 (Dormand-Prince 5(4)) or ode23 (Bogacki-Shampine 3(2)) with the
+   ! defaults of Octave 6: RelTol 1e-3, AbsTol 1e-6, MaxStep |tf - t0|/10, the
+   ! starting step of Hairer, Norsett and Wanner (II.4), the maximum-norm error
+   ! test and the step factor min(1.5, max(0.8, 0.38^(1/(p+1)) err^(-1/(p+1)))).
+   ! The output holds the accepted steps, or the times of tspan when it has
+   ! more than two (by cubic Hermite interpolation).
+   procedure(fun_sv_z) :: f
+   real(dp), intent(in) :: tspan(:)
+   complex(dp), intent(in) :: y0(:)
+   character(len=*), intent(in) :: method
+   real(dp), allocatable, intent(out) :: tout(:)
+   complex(dp), allocatable, intent(out) :: yout(:,:)
+   real(dp) :: rtol, atol
+   real(dp), allocatable :: a(:,:), b(:), bh(:), c(:), tbuf(:)
+   complex(dp), allocatable :: k(:,:), y(:), ynew(:), yest(:), ybuf(:,:), f0(:), f1(:), &
+      incr(:), klast(:)
+   real(dp) :: t, h, t0, tf, dir, err, hmax, tnew, comp, fac, d0, d1, d2, h0, h1, theta, tq
+   integer :: s, m, i, j, n, order, nq, ireject
+   logical :: fixed, have_k
+   m = size(y0)
+   t0 = tspan(1)
+   tf = tspan(size(tspan))
+   dir = sign(1.0_dp, tf - t0)
+   fixed = size(tspan) > 2
+   if (method == "ode45") then
+      s = 7
+      order = 5
+      allocate(a(7, 7), source=0.0_dp)
+      c = [0.0_dp, 1.0_dp/5, 3.0_dp/10, 4.0_dp/5, 8.0_dp/9, 1.0_dp, 1.0_dp]
+      a(2, 1) = 1.0_dp/5
+      a(3, 1:2) = [3.0_dp/40, 9.0_dp/40]
+      a(4, 1:3) = [44.0_dp/45, -56.0_dp/15, 32.0_dp/9]
+      a(5, 1:4) = [19372.0_dp/6561, -25360.0_dp/2187, 64448.0_dp/6561, -212.0_dp/729]
+      a(6, 1:5) = [9017.0_dp/3168, -355.0_dp/33, 46732.0_dp/5247, 49.0_dp/176, &
+                   -5103.0_dp/18656]
+      b = [35.0_dp/384, 0.0_dp, 500.0_dp/1113, 125.0_dp/192, -2187.0_dp/6784, 11.0_dp/84, &
+           0.0_dp]
+      bh = [5179.0_dp/57600, 0.0_dp, 7571.0_dp/16695, 393.0_dp/640, -92097.0_dp/339200, &
+            187.0_dp/2100, 1.0_dp/40]
+   else
+      s = 4
+      order = 3
+      allocate(a(4, 4), source=0.0_dp)
+      c = [0.0_dp, 0.5_dp, 0.75_dp, 1.0_dp]
+      a(2, 1) = 0.5_dp
+      a(3, 2) = 0.75_dp
+      b = [2.0_dp/9, 1.0_dp/3, 4.0_dp/9, 0.0_dp]
+      bh = [7.0_dp/24, 0.25_dp, 1.0_dp/3, 0.125_dp]
+   end if
+   allocate(k(m, s), tbuf(256), ybuf(m, 256))
+   t = t0
+   y = y0
+   n = 1
+   tbuf(1) = t
+   ybuf(:, 1) = y
+   nq = 2
+   rtol = ode_opt(1)
+   atol = ode_opt(2)
+   hmax = 0.1_dp * abs(tf - t0)
+   if (ode_opt(3) > 0.0_dp) hmax = ode_opt(3)
+   ! starting step size
+   f0 = f(t, y)
+   d0 = maxval(abs(y) / max(atol, rtol * abs(y)))
+   d1 = maxval(abs(f0) / max(atol, rtol * abs(f0)))
+   if (d0 < 1.0e-5_dp .or. d1 < 1.0e-5_dp) then
+      h0 = 1.0e-6_dp
+   else
+      h0 = 0.01_dp * (d0 / d1)
+   end if
+   f1 = f(t + h0, y + h0 * f0)
+   d2 = maxval(abs(f1 - f0) / max(atol, rtol * abs(f1 - f0))) / h0
+   if (max(d1, d2) <= 1.0e-15_dp) then
+      h1 = max(1.0e-6_dp, h0 * 1.0e-3_dp)
+   else
+      h1 = (1.0e-2_dp / max(d1, d2)) ** (1.0_dp / (order + 1))
+   end if
+   h = dir * min(abs(min(100.0_dp * h0, h1)), hmax)
+   if (ode_opt(4) > 0.0_dp) h = dir * ode_opt(4)
+   fac = 0.38_dp ** (1.0_dp / (order + 1))
+   comp = 0.0_dp
+   have_k = .false.
+   ireject = 0
+   do while (dir * t < dir * tf)
+      ! t + h with compensated summation
+      block
+         real(dp) :: yk, tk
+         yk = h - comp
+         tk = t + yk
+         comp = (tk - t) - yk
+         tnew = tk
+      end block
+      if (have_k) then
+         k(:, 1) = klast            ! the last stage of the last accepted step
+      else
+         k(:, 1) = f(t, y)
+      end if
+      do i = 2, s - 1
+         if (s == 7) then
+            ! Octave: x + k(:,1:i-1) * (dt*a(i,1:i-1)).' (a BLAS product)
+            incr = rk_mv(k(:, 1:i-1), h * a(i, 1:i-1))
+         else
+            incr = (0.0_dp, 0.0_dp) * y
+            do j = 1, i - 1
+               incr = incr + k(:, j) * (h * a(i, j))
+            end do
+         end if
+         k(:, i) = f(t + h * c(i), y + incr)
+      end do
+      if (s == 7) then
+         incr = rk_mv(k(:, 1:s-1), h * b(1:s-1))
+      else
+         incr = (0.0_dp, 0.0_dp) * y
+         do j = 1, s - 1
+            incr = incr + k(:, j) * (h * b(j))
+         end do
+      end if
+      ynew = y + incr
+      k(:, s) = f(tnew, ynew)
+      if (s == 7) then
+         incr = rk_mv(k(:, 1:s), h * bh(1:s))
+      else
+         incr = (0.0_dp, 0.0_dp) * y
+         do j = 1, s
+            incr = incr + k(:, j) * (h * bh(j))
+         end do
+      end if
+      yest = y + incr
+      err = maxval(abs(ynew - yest) / max(atol, rtol * max(abs(ynew), abs(y))))
+      if (err <= 1.0_dp) then
+         ireject = 0
+         if (fixed) then
+            f0 = k(:, 1)
+            f1 = k(:, s)
+            do while (nq <= size(tspan))
+               tq = tspan(nq)
+               if (dir * (tq - tnew) > 0.0_dp) exit
+               theta = (tq - t) / (tnew - t)
+               call ode_add(tq, hermite(theta, tnew - t))
+               nq = nq + 1
+            end do
+         else
+            call ode_add(tnew, ynew)
+         end if
+         t = tnew
+         y = ynew
+         klast = k(:, s)
+         have_k = .true.
+      else
+         ireject = ireject + 1
+         if (ireject >= 5000) call error_stop("integrate_adaptive: Solving was not successful.")
+      end if
+      err = err + epsilon(1.0_dp)
+      h = h * min(1.5_dp, max(0.8_dp, fac * (1.0_dp / err) ** (1.0_dp / (order + 1))))
+      h = dir * min(abs(h), hmax)
+      if (.not. abs(h) > spacing(tbuf(n))) exit
+      h = dir * min(abs(h), abs(tf - t))
+   end do
+   tout = tbuf(1:n)
+   yout = transpose(ybuf(:, 1:n))
+contains
+   function rk_mv(kk, cf) result(r)
+      ! kk * cf: the real and imaginary parts as the real products
+      complex(dp), intent(in) :: kk(:,:)
+      real(dp), intent(in) :: cf(:)
+      complex(dp), allocatable :: r(:)
+      if (size(kk, 1) == 1) then
+         r = [cmplx(blas_dot(real(kk(1, :)), cf), blas_dot(aimag(kk(1, :)), cf), dp)]
+      else if (size(kk, 2) == 1) then
+         r = kk(:, 1) * cf(1)
+      else
+         r = cmplx(gemv_n(real(kk), cf), gemv_n(aimag(kk), cf), dp)
+      end if
+   end function rk_mv
+   function hermite(th, hh) result(yy)
+      real(dp), intent(in) :: th, hh
+      complex(dp), allocatable :: yy(:)
+      real(dp) :: h00, h10, h01, h11
+      h00 = 2*th**3 - 3*th**2 + 1
+      h10 = th**3 - 2*th**2 + th
+      h01 = -2*th**3 + 3*th**2
+      h11 = th**3 - th**2
+      yy = h00 * y + h10 * hh * f0 + h01 * ynew + h11 * hh * f1
+   end function hermite
+   subroutine ode_add(tt, yy)
+      real(dp), intent(in) :: tt
+      complex(dp), intent(in) :: yy(:)
+      real(dp), allocatable :: tb(:)
+      complex(dp), allocatable :: yb(:,:)
+      if (n == size(tbuf)) then
+         allocate(tb(2 * n), yb(m, 2 * n))
+         tb(1:n) = tbuf(1:n)
+         yb(:, 1:n) = ybuf(:, 1:n)
+         call move_alloc(tb, tbuf)
+         call move_alloc(yb, ybuf)
+      end if
+      n = n + 1
+      tbuf(n) = tt
+      ybuf(:, n) = yy
+   end subroutine ode_add
+end subroutine ode_solve_z
 
 subroutine ode_solve_s(f, tspan, y0, method, tout, yout)
    ! a scalar ODE: yout is a column
