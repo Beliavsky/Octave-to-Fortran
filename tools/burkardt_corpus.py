@@ -150,7 +150,8 @@ def clean(text: str):
         if t2 == text:
             break
         text = t2
-    text = re.sub(r"(?<=[^\n])(?=error: )", "\n", text)   # an error ends a partial line
+    # an error (Octave's, or the Fortran run time's) ends a partial line
+    text = re.sub(r"(?<=[^\n])(?=error: |At line \d+ of file |Fortran runtime error)", "\n", text)
     for ln in text.splitlines():
         ln = ln.rstrip()
         if ln.startswith("warning: called from"):
@@ -165,7 +166,8 @@ def clean(text: str):
         if not IGNORE.search(ln):
             lines.append(ln)
     for i, ln in enumerate(lines):
-        if ln.startswith("error:") or ln.startswith("ERROR STOP") or "Fortran runtime error" in ln:
+        if ln.startswith("error:") or ln.startswith("ERROR STOP") or "Fortran runtime error" in ln \
+                or re.match(r"At line \d+ of file ", ln):
             return lines[:i], True
     return lines, False
 
@@ -207,7 +209,8 @@ def run_one(d: Path, name: str, octave: str, obj: Path, fc: str = "gfortran",
     if a == b and ea == eb:
         return "ERROR-MATCH" if ea else "MATCH"
     m = re.search(r"error: '(\w+)' undefined", oo.replace("\r", ""))
-    if ea and not eb and m and a == b[:len(a)]:
+    if ea and not eb and m and (a == b[:len(a)] or a and a[:-1] == b[:len(a) - 1]
+                                and len(b) >= len(a) and b[len(a) - 1].startswith(a[-1])):
         # Octave lacks a function (rng, ...) that the translation provides
         return f"OCTAVE-UNDEF {m.group(1)}"
     cache2 = d / "octave2.out"
