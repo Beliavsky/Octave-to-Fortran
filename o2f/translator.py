@@ -2258,6 +2258,16 @@ class Translator:
             if isinstance(b, A.Id):
                 self.note_bool(self.owner_scope(b.name), b.name, None)
         rhs = st.expr
+        pkg = self.undefined_package(rhs) if isinstance(rhs, (A.Field, A.Index)) else None
+        if pkg is not None:
+            # [a, b] = pkg.f(...) of an undefined package: Octave fails here
+            self.warn(f"'{pkg}' is undefined: the program stops if it is used")
+            self.flush_pre()
+            self.emit(f'call error_stop("\'{pkg}\' undefined")')
+            for tg in st.targets:
+                if isinstance(tg, A.Id) and self.lookup_var(tg.name)[0] is None:
+                    self.set_var(self.owner_scope(tg.name), tg.name, REAL, st.line)
+            return
         if isinstance(rhs, A.Id):
             name, args = rhs.name, []
         elif isinstance(rhs, A.Index) and isinstance(rhs.base, A.Id):
@@ -2912,9 +2922,31 @@ class Translator:
             return Ex(f"sp_full({ex.code})", T("real", 2))
         return ex
 
+    def undefined_package(self, e):
+        """The name of an undefined package or object read as name.f(...) or name.f
+        (netcdf.create(...) in Octave 6), else None."""
+        n = e.base if isinstance(e, A.Index) else e
+        if not isinstance(n, A.Field):
+            return None
+        while isinstance(n, (A.Field, A.Index)):
+            n = n.base
+        if not isinstance(n, A.Id):
+            return None
+        from .builtins import knows_function
+        if self.lookup_var(n.name)[0] is not None or n.name in self.functions \
+                or knows_function(n.name):
+            return None
+        return n.name
+
     def expr_any(self, e) -> Ex:
         if isinstance(e, A.Pre):
             return e.ex
+        if isinstance(e, (A.Field, A.Index)):
+            pkg = self.undefined_package(e)
+            if pkg is not None:
+                # Octave fails when this is reached
+                self.warn(f"'{pkg}' is undefined: the program stops if it is used")
+                return Ex(f'undefined_function("{pkg}")', REAL)
         if isinstance(e, A.Num):
             if e.is_imag:
                 return Ex(complex_literal("0", e.text[:-1]), COMPLEX)
