@@ -167,6 +167,8 @@ def clean(text: str):
         in_stack = False
         if not IGNORE.search(ln):
             lines.append(ln)
+    while lines and not lines[0]:
+        del lines[0]            # leading blank lines (Octave 11 prints one more)
     for i, ln in enumerate(lines):
         if ln.startswith("error:") or ln.startswith("ERROR STOP") or "Fortran runtime error" in ln \
                 or re.match(r"At line \d+ of file ", ln):
@@ -227,6 +229,11 @@ def run_one(d: Path, name: str, octave: str, obj: Path, fc: str = "gfortran",
                 a2, ea2 = clean(ao)
                 if a2 == b and ea2 == eb:
                     return "ERROR-MATCH-ALT" if ea2 else "MATCH-ALT"
+                m2 = re.search(r"error: '(\w+)' undefined", ao.replace("\r", ""))
+                if ea2 and not eb and m2 and (a2 == b[:len(a2)] or a2 and a2[:-1] == b[:len(a2) - 1]
+                                              and len(b) >= len(a2)
+                                              and b[len(a2) - 1].startswith(a2[-1])):
+                    return f"OCTAVE-UNDEF {m2.group(1)}"     # the newer Octave lacks one too
                 alt2 = d / "octave_alt2.out"
                 if alt2.exists():
                     ao2 = alt2.read_text(errors="replace")
