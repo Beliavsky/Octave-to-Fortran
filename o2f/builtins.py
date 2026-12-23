@@ -1322,6 +1322,14 @@ def _builtin(self, name: str, args: list):
         if x.t.rank == 0:
             return _ex(f"scalar_of({code})", REAL)
         return _ex(code, vec("real", o))
+    if name == "license":
+        # Octave 6: license() names its license; license('test', toolbox) is false
+        # except for 'octave'
+        if nargs == 0:
+            return _ex('"GNU General Public License"', CHAR)
+        if nargs == 2 and _is_str(args[0]) and args[0].value == "test":
+            yes = _is_str(args[1]) and args[1].value.lower() == "octave"
+            return _ex(".true." if yes else ".false.", BOOL)
     if name == "quad2d" and nargs >= 5:
         # quad2d(f, xa, xb, ya, yb): limits for y that are numbers become functions of x
         def limit_fn(k):
