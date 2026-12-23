@@ -4918,10 +4918,403 @@ function eig_c(a) result(w)
    w = cmplx(wr, wi, kind=dp)
 end function eig_c
 
+subroutine dsyev_vec(a_in, w, z)
+   ! [V, D] = eig(A) of a symmetric matrix as Octave computes it: LAPACK's dsyev
+   ! ('V', 'U'): dsytd2 to tridiagonal form, dorgtr (dorg2l), then dsteqr
+   real(dp), intent(in) :: a_in(:,:)
+   real(dp), allocatable, intent(out) :: w(:), z(:,:)
+   real(dp), allocatable :: a(:,:), d(:), e(:), tau(:), y(:)
+   real(dp) :: taui, alpha, temp1, temp2, anrm, rmin, rmax, sigma, safmin, eps
+   integer :: n, i, j, k, info
+   logical :: iscale
+   n = size(a_in, 1)
+   a = a_in
+   allocate(d(n), e(max(n - 1, 1)), tau(max(n - 1, 1)), source=0.0_dp)
+   if (n == 0) then
+      allocate(w(0), z(0, 0))
+      return
+   end if
+   if (n == 1) then
+      w = [a(1, 1)]
+      z = reshape([1.0_dp], [1, 1])
+      return
+   end if
+   ! dsyev's scaling of a matrix with very small or large entries
+   safmin = tiny(1.0_dp)
+   eps = epsilon(1.0_dp) * 0.5_dp
+   rmin = sqrt(safmin / eps)
+   rmax = sqrt(1.0_dp / (safmin / eps))
+   anrm = 0.0_dp
+   do j = 1, n
+      do i = 1, j
+         anrm = max(anrm, abs(a(i, j)))
+      end do
+   end do
+   iscale = .false.
+   if (anrm > 0.0_dp .and. anrm < rmin) then
+      iscale = .true.; sigma = rmin / anrm
+   else if (anrm > rmax) then
+      iscale = .true.; sigma = rmax / anrm
+   end if
+   if (iscale) a = a * sigma
+   ! dsytd2, upper triangle
+   do i = n - 1, 1, -1
+      alpha = a(i, i + 1)
+      if (i > 1) then
+         call dlarfg_(i, alpha, a(1:i-1, i + 1), taui)
+      else
+         taui = 0.0_dp
+      end if
+      a(i, i + 1) = alpha
+      e(i) = a(i, i + 1)
+      if (taui /= 0.0_dp) then
+         a(i, i + 1) = 1.0_dp
+         ! tau(1:i) = taui * A(1:i, 1:i) * v (dsymv, upper)
+         allocate(y(i), source=0.0_dp)
+         do j = 1, i
+            temp1 = taui * a(j, i + 1)
+            temp2 = 0.0_dp
+            do k = 1, j - 1
+               y(k) = y(k) + temp1 * a(k, j)
+               temp2 = temp2 + a(k, j) * a(k, i + 1)
+            end do
+            y(j) = y(j) + temp1 * a(j, j) + taui * temp2
+         end do
+         tau(1:i) = y
+         deallocate(y)
+         alpha = -0.5_dp * taui * blas_dot(tau(1:i), a(1:i, i + 1))
+         tau(1:i) = tau(1:i) + alpha * a(1:i, i + 1)
+         ! A = A - v w' - w v' (dsyr2, upper)
+         do j = 1, i
+            if (a(j, i + 1) /= 0.0_dp .or. tau(j) /= 0.0_dp) then
+               temp1 = -tau(j)
+               temp2 = -a(j, i + 1)
+               do k = 1, j
+                  a(k, j) = a(k, j) + a(k, i + 1) * temp1 + tau(k) * temp2
+               end do
+            end if
+         end do
+         a(i, i + 1) = e(i)
+      end if
+      d(i + 1) = a(i + 1, i + 1)
+      tau(i) = taui
+   end do
+   d(1) = a(1, 1)
+   ! dorgtr, upper: the reflectors moved one column left, then dorg2l
+   do j = 1, n - 1
+      a(1:j-1, j) = a(1:j-1, j + 1)
+      a(n, j) = 0.0_dp
+   end do
+   a(1:n-1, n) = 0.0_dp
+   a(n, n) = 1.0_dp
+   do i = 1, n - 1
+      ! dorg2l with m = n = k = n - 1: column ii = i
+      a(i, i) = 1.0_dp
+      if (i > 1) call dlarf_left(a(1:i, i), tau(i), a(1:i, 1:i-1))
+      a(1:i-1, i) = -tau(i) * a(1:i-1, i)
+      a(i, i) = 1.0_dp - tau(i)
+      a(i+1:n-1, i) = 0.0_dp
+   end do
+   call dsteqr_v(d, e, a, info)
+   if (iscale) d = d / sigma
+   w = d
+   z = a
+end subroutine dsyev_vec
+
+subroutine dsteqr_v(d, e, z, info)
+   ! LAPACK 3.9's dsteqr with compz = 'V': implicit QL or QR on the tridiagonal
+   ! matrix (d, e), the rotations applied to the columns of z
+   real(dp), intent(inout) :: d(:), e(:), z(:,:)
+   integer, intent(out) :: info
+   integer, parameter :: maxit = 30
+   real(dp), allocatable :: work(:)
+   real(dp) :: anorm, b, c, eps, eps2, f, g, p, r, rt1, rt2, s, safmax, safmin, ssfmax, &
+               ssfmin, tst, col(size(z, 1))
+   integer :: i, ii, iscale, j, jtot, k, l, l1, lend, lendm1, lendp1, lendsv, lm1, lsv, &
+              m, mm, mm1, n, nm1, nmaxit
+   info = 0
+   n = size(d)
+   if (n <= 1) return
+   allocate(work(2 * n), source=0.0_dp)
+   eps = epsilon(1.0_dp) * 0.5_dp
+   eps2 = eps**2
+   safmin = tiny(1.0_dp)
+   safmax = 1.0_dp / safmin
+   ssfmax = sqrt(safmax) / 3.0_dp
+   ssfmin = sqrt(safmin) / eps2
+   nmaxit = n * maxit
+   jtot = 0
+   l1 = 1
+   nm1 = n - 1
+10 continue
+   if (l1 > n) go to 160
+   if (l1 > 1) e(l1 - 1) = 0.0_dp
+   if (l1 <= nm1) then
+      do m = l1, nm1
+         tst = abs(e(m))
+         if (tst == 0.0_dp) go to 30
+         if (tst <= (sqrt(abs(d(m))) * sqrt(abs(d(m + 1)))) * eps) then
+            e(m) = 0.0_dp
+            go to 30
+         end if
+      end do
+   end if
+   m = n
+30 continue
+   l = l1
+   lsv = l
+   lend = m
+   lendsv = lend
+   l1 = m + 1
+   if (lend == l) go to 10
+   anorm = max(maxval(abs(d(l:lend))), maxval(abs(e(l:lend-1))))
+   iscale = 0
+   if (anorm == 0.0_dp) go to 10
+   if (anorm > ssfmax) then
+      iscale = 1
+      d(l:lend) = d(l:lend) / anorm * ssfmax
+      e(l:lend-1) = e(l:lend-1) / anorm * ssfmax
+   else if (anorm < ssfmin) then
+      iscale = 2
+      d(l:lend) = d(l:lend) / anorm * ssfmin
+      e(l:lend-1) = e(l:lend-1) / anorm * ssfmin
+   end if
+   if (abs(d(lend)) < abs(d(l))) then
+      lend = lsv
+      l = lendsv
+   end if
+   if (lend > l) then
+      ! QL iteration
+40    continue
+      if (l /= lend) then
+         lendm1 = lend - 1
+         do m = l, lendm1
+            tst = abs(e(m))**2
+            if (tst <= (eps2 * abs(d(m))) * abs(d(m + 1)) + safmin) go to 60
+         end do
+      end if
+      m = lend
+60    continue
+      if (m < lend) e(m) = 0.0_dp
+      p = d(l)
+      if (m == l) go to 80
+      if (m == l + 1) then
+         call dlaev2_(d(l), e(l), d(l + 1), rt1, rt2, c, s)
+         work(l) = c
+         work(n - 1 + l) = s
+         call dlasr_('R', 'B', work(l:l), work(n-1+l:n-1+l), z(:, l:l+1))
+         d(l) = rt1
+         d(l + 1) = rt2
+         e(l) = 0.0_dp
+         l = l + 2
+         if (l <= lend) go to 40
+         go to 140
+      end if
+      if (jtot == nmaxit) go to 140
+      jtot = jtot + 1
+      g = (d(l + 1) - p) / (2.0_dp * e(l))
+      r = dlapy2_(g, 1.0_dp)
+      g = d(m) - p + (e(l) / (g + sign(r, g)))
+      s = 1.0_dp
+      c = 1.0_dp
+      p = 0.0_dp
+      mm1 = m - 1
+      do i = mm1, l, -1
+         f = s * e(i)
+         b = c * e(i)
+         call dlartg_(g, f, c, s, r)
+         if (i /= m - 1) e(i + 1) = r
+         g = d(i + 1) - p
+         r = (d(i) - g) * s + 2.0_dp * c * b
+         p = s * r
+         d(i + 1) = g + p
+         g = c * r - b
+         work(i) = c
+         work(n - 1 + i) = -s
+      end do
+      mm = m - l + 1
+      call dlasr_('R', 'B', work(l:l+mm-2), work(n-1+l:n-1+l+mm-2), z(:, l:l+mm-1))
+      d(l) = d(l) - p
+      e(l) = g
+      go to 40
+80    continue
+      d(l) = p
+      l = l + 1
+      if (l <= lend) go to 40
+      go to 140
+   else
+      ! QR iteration
+90    continue
+      if (l /= lend) then
+         lendp1 = lend + 1
+         do m = l, lendp1, -1
+            tst = abs(e(m - 1))**2
+            if (tst <= (eps2 * abs(d(m))) * abs(d(m - 1)) + safmin) go to 110
+         end do
+      end if
+      m = lend
+110   continue
+      if (m > lend) e(m - 1) = 0.0_dp
+      p = d(l)
+      if (m == l) go to 130
+      if (m == l - 1) then
+         call dlaev2_(d(l - 1), e(l - 1), d(l), rt1, rt2, c, s)
+         work(m) = c
+         work(n - 1 + m) = s
+         call dlasr_('R', 'F', work(m:m), work(n-1+m:n-1+m), z(:, l-1:l))
+         d(l - 1) = rt1
+         d(l) = rt2
+         e(l - 1) = 0.0_dp
+         l = l - 2
+         if (l >= lend) go to 90
+         go to 140
+      end if
+      if (jtot == nmaxit) go to 140
+      jtot = jtot + 1
+      g = (d(l - 1) - p) / (2.0_dp * e(l - 1))
+      r = dlapy2_(g, 1.0_dp)
+      g = d(m) - p + (e(l - 1) / (g + sign(r, g)))
+      s = 1.0_dp
+      c = 1.0_dp
+      p = 0.0_dp
+      lm1 = l - 1
+      do i = m, lm1
+         f = s * e(i)
+         b = c * e(i)
+         call dlartg_(g, f, c, s, r)
+         if (i /= m) e(i - 1) = r
+         g = d(i) - p
+         r = (d(i + 1) - g) * s + 2.0_dp * c * b
+         p = s * r
+         d(i) = g + p
+         g = c * r - b
+         work(i) = c
+         work(n - 1 + i) = s
+      end do
+      mm = l - m + 1
+      call dlasr_('R', 'F', work(m:m+mm-2), work(n-1+m:n-1+m+mm-2), z(:, m:m+mm-1))
+      d(l) = d(l) - p
+      e(lm1) = g
+      go to 90
+130   continue
+      d(l) = p
+      l = l - 1
+      if (l >= lend) go to 90
+      go to 140
+   end if
+140 continue
+   if (iscale == 1) then
+      d(lsv:lendsv) = d(lsv:lendsv) / ssfmax * anorm
+      e(lsv:lendsv-1) = e(lsv:lendsv-1) / ssfmax * anorm
+   else if (iscale == 2) then
+      d(lsv:lendsv) = d(lsv:lendsv) / ssfmin * anorm
+      e(lsv:lendsv-1) = e(lsv:lendsv-1) / ssfmin * anorm
+   end if
+   if (jtot < nmaxit) go to 10
+   do i = 1, n - 1
+      if (e(i) /= 0.0_dp) info = info + 1
+   end do
+   go to 190
+160 continue
+   ! selection sort, increasing, with the vectors
+   do ii = 2, n
+      i = ii - 1
+      k = i
+      p = d(i)
+      do j = ii, n
+         if (d(j) < p) then
+            k = j
+            p = d(j)
+         end if
+      end do
+      if (k /= i) then
+         d(k) = d(i)
+         d(i) = p
+         col = z(:, i)
+         z(:, i) = z(:, k)
+         z(:, k) = col
+      end if
+   end do
+190 continue
+end subroutine dsteqr_v
+
+subroutine dlaev2_(a, b, c, rt1, rt2, cs1, sn1)
+   ! LAPACK's dlaev2: the eigen decomposition of [a b; b c]
+   real(dp), intent(in) :: a, b, c
+   real(dp), intent(out) :: rt1, rt2, cs1, sn1
+   integer :: sgn1, sgn2
+   real(dp) :: ab, acmn, acmx, acs, adf, cs, ct, df, rt, sm, tb, tn
+   sm = a + c
+   df = a - c
+   adf = abs(df)
+   tb = b + b
+   ab = abs(tb)
+   if (abs(a) > abs(c)) then
+      acmx = a; acmn = c
+   else
+      acmx = c; acmn = a
+   end if
+   if (adf > ab) then
+      rt = adf * sqrt(1.0_dp + (ab / adf)**2)
+   else if (adf < ab) then
+      rt = ab * sqrt(1.0_dp + (adf / ab)**2)
+   else
+      rt = ab * sqrt(2.0_dp)
+   end if
+   if (sm < 0.0_dp) then
+      rt1 = 0.5_dp * (sm - rt)
+      sgn1 = -1
+      rt2 = (acmx / rt1) * acmn - (b / rt1) * b
+   else if (sm > 0.0_dp) then
+      rt1 = 0.5_dp * (sm + rt)
+      sgn1 = 1
+      rt2 = (acmx / rt1) * acmn - (b / rt1) * b
+   else
+      rt1 = 0.5_dp * rt
+      rt2 = -0.5_dp * rt
+      sgn1 = 1
+   end if
+   if (df >= 0.0_dp) then
+      cs = df + rt
+      sgn2 = 1
+   else
+      cs = df - rt
+      sgn2 = -1
+   end if
+   acs = abs(cs)
+   if (acs > ab) then
+      ct = -tb / cs
+      sn1 = 1.0_dp / sqrt(1.0_dp + ct * ct)
+      cs1 = ct * sn1
+   else
+      if (ab == 0.0_dp) then
+         cs1 = 1.0_dp
+         sn1 = 0.0_dp
+      else
+         tn = -cs / tb
+         cs1 = 1.0_dp / sqrt(1.0_dp + tn * tn)
+         sn1 = tn * cs1
+      end if
+   end if
+   if (sgn1 == sgn2) then
+      tn = cs1
+      cs1 = -sn1
+      sn1 = tn
+   end if
+end subroutine dlaev2_
+
 subroutine eig_sym(a, v, d)
    real(dp), intent(in) :: a(:,:)
    real(dp), allocatable, intent(out) :: v(:,:), d(:,:)
    real(dp), allocatable :: w(:)
+   if (size(a, 1) == size(a, 2) .and. size(a, 1) > 0) then
+      if (all(a == transpose(a)) .and. .not. any(isnan_e(a))) then
+         ! exactly symmetric: LAPACK's dsyev, as Octave
+         call dsyev_vec(a, w, v)
+         d = diag_v(w)
+         return
+      end if
+   end if
    call jacobi_eig(a, w, v)
    d = diag_v(w)
 end subroutine eig_sym
