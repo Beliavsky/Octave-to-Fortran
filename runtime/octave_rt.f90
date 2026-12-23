@@ -38,9 +38,13 @@ logical, save, public :: oct_left_zero = .false.
 real(dp), save :: ode_opt(4) = [1.0e-3_dp, 1.0e-6_dp, -1.0_dp, -1.0_dp]  ! RelTol AbsTol MaxStep InitialStep
 integer, save :: fsolve_info = 0                ! the exit flag of the last fsolve
 ! Octave's uniform generator: MT19937 (randmtzig), 32-bit words held in int64
-integer(int64), save :: mt_state(0:623) = 0
-integer, save :: mt_left = 1, mt_pos = 0
-logical, save :: mt_ready = .false.
+integer(int64), save :: mt_states(0:623, 2) = 0      ! 1: rand, 2: randn
+integer, save :: mt_lefts(2) = 1, mt_poss(2) = 0
+logical, save :: mt_readys(2) = .false.
+integer, save :: mt_g = 1                             ! the state in use
+real(dp), save :: zig_wi(0:255), zig_fi(0:255)
+integer(int64), save :: zig_ki(0:255)
+logical, save :: zig_ready = .false.
 real(dp), save :: optim_opt(4) = -1.0_dp      ! optimset's TolX TolFun MaxIter MaxFunEvals (< 0: default)
 integer, parameter :: term_width = 80
 integer(int64), save :: tic_count = -1
@@ -3313,45 +3317,52 @@ subroutine rng(seed)
    call random_seed(put=s)
 end subroutine rng
 
-subroutine mt_init_by_array(key)
-   ! MT19937's init_by_array, as Octave seeds its uniform generator
+subroutine mt_init_by_array(key, g)
+   ! MT19937's init_by_array, as Octave seeds its generators (g: 1 rand, 2 randn)
    integer(int64), intent(in) :: key(:)
+   integer, intent(in) :: g
    integer(int64), parameter :: mask = 4294967295_int64
+   integer(int64) :: mt(0:623)
    integer :: i, j, k, n
    n = size(key)
-   mt_state(0) = 19650218_int64
+   mt(0) = 19650218_int64
    do i = 1, 623
-      mt_state(i) = iand(1812433253_int64 * ieor(mt_state(i-1), ishft(mt_state(i-1), -30)) + i, mask)
+      mt(i) = iand(1812433253_int64 * ieor(mt(i-1), ishft(mt(i-1), -30)) + i, mask)
    end do
    i = 1; j = 0
    do k = max(624, n), 1, -1
-      mt_state(i) = iand(ieor(mt_state(i), iand(ieor(mt_state(i-1), ishft(mt_state(i-1), -30)) &
+      mt(i) = iand(ieor(mt(i), iand(ieor(mt(i-1), ishft(mt(i-1), -30)) &
          * 1664525_int64, mask)) + key(j + 1) + j, mask)
       i = i + 1; j = j + 1
       if (i >= 624) then
-         mt_state(0) = mt_state(623); i = 1
+         mt(0) = mt(623); i = 1
       end if
       if (j >= n) j = 0
    end do
    do k = 623, 1, -1
-      mt_state(i) = iand(ieor(mt_state(i), iand(ieor(mt_state(i-1), ishft(mt_state(i-1), -30)) &
+      mt(i) = iand(ieor(mt(i), iand(ieor(mt(i-1), ishft(mt(i-1), -30)) &
          * 1566083941_int64, mask)) - i, mask)
       i = i + 1
       if (i >= 624) then
-         mt_state(0) = mt_state(623); i = 1
+         mt(0) = mt(623); i = 1
       end if
    end do
-   mt_state(0) = 2147483648_int64
-   mt_left = 1
-   mt_ready = .true.
+   mt(0) = 2147483648_int64
+   mt_states(:, g) = mt
+   mt_lefts(g) = 1
+   mt_readys(g) = .true.
 end subroutine mt_init_by_array
 
-subroutine rand_state(v)
-   ! rand('state', v) / rand('twister', v): each value made a 32-bit word
+subroutine rand_state(v, g_in)
+   ! rand('state', v) / rand('twister', v) (randn's with g_in = 2): each value made
+   ! a 32-bit word
    real(dp), intent(in) :: v(:)
+   integer, intent(in), optional :: g_in
    integer(int64), allocatable :: key(:)
    real(dp) :: d
-   integer :: i
+   integer :: i, g
+   g = 1
+   if (present(g_in)) g = g_in
    allocate(key(max(1, min(size(v), 625))))
    key = 0
    do i = 1, min(size(v), 625)
@@ -3364,48 +3375,51 @@ subroutine rand_state(v)
          key(i) = int(d, int64)
       end if
    end do
-   call mt_init_by_array(key)
+   call mt_init_by_array(key, g)
 end subroutine rand_state
 
-subroutine mt_next_state()
+subroutine mt_next_state(g)
+   integer, intent(in) :: g
    integer(int64), parameter :: upper = 2147483648_int64, lower = 2147483647_int64, &
       matrix_a = 2567483615_int64
    integer(int64) :: y
    integer :: k
    do k = 0, 623
-      y = ior(iand(mt_state(k), upper), iand(mt_state(mod(k + 1, 624)), lower))
-      mt_state(k) = ieor(ieor(mt_state(mod(k + 397, 624)), ishft(y, -1)), &
+      y = ior(iand(mt_states(k, g), upper), iand(mt_states(mod(k + 1, 624), g), lower))
+      mt_states(k, g) = ieor(ieor(mt_states(mod(k + 397, 624), g), ishft(y, -1)), &
          merge(matrix_a, 0_int64, iand(y, 1_int64) == 1))
    end do
-   mt_left = 624
-   mt_pos = 0
+   mt_lefts(g) = 624
+   mt_poss(g) = 0
 end subroutine mt_next_state
 
 integer(int64) function mt_randi32() result(y)
+   ! the next 32-bit word of the generator in use (mt_g)
    integer(int64), parameter :: mask = 4294967295_int64
    integer(int64) :: key(4)
-   integer :: c, i
+   integer :: c, i, g
    real(dp) :: u
-   if (.not. mt_ready) then
+   g = mt_g
+   if (.not. mt_readys(g)) then
       ! not seeded: from the clock and the processor's generator (as Octave, randomly)
       call system_clock(c)
       do i = 1, 4
          call random_number(u)
-         key(i) = iand(int(u * 4294967295.0_dp, int64) + c, mask)
+         key(i) = iand(int(u * 4294967295.0_dp, int64) + c + g, mask)
       end do
-      call mt_init_by_array(key)
+      call mt_init_by_array(key, g)
    end if
-   mt_left = mt_left - 1
-   if (mt_left == 0) call mt_next_state()
-   y = mt_state(mt_pos)
-   mt_pos = mt_pos + 1
+   mt_lefts(g) = mt_lefts(g) - 1
+   if (mt_lefts(g) == 0) call mt_next_state(g)
+   y = mt_states(mt_poss(g), g)
+   mt_poss(g) = mt_poss(g) + 1
    y = ieor(y, ishft(y, -11))
    y = ieor(y, iand(ishft(y, 7), 2636928640_int64))
    y = ieor(y, iand(ishft(y, 15), 4022730752_int64))
    y = iand(ieor(y, ishft(y, -18)), mask)
 end function mt_randi32
 
-real(dp) function rand_0() result(r)
+real(dp) function randu53() result(r)
    ! Octave's randu53: 53 random bits from two words, never 0
    integer(int64) :: a, b
    do
@@ -3414,7 +3428,78 @@ real(dp) function rand_0() result(r)
       if (a /= 0 .or. b /= 0) exit
    end do
    r = (real(a, dp) * 67108864.0_dp + real(b, dp)) / 9007199254740992.0_dp
+end function randu53
+
+real(dp) function rand_0() result(r)
+   mt_g = 1
+   r = randu53()
 end function rand_0
+
+subroutine zig_tables()
+   ! the Ziggurat tables of Octave's randmtzig (normal distribution, 64-bit version)
+   real(dp), parameter :: r = 3.6541528853610088_dp, area = 0.00492867323399_dp, &
+      nm = 9007199254740992.0_dp
+   real(dp) :: x, x1
+   integer :: i
+   x1 = r
+   zig_wi(255) = x1 / nm
+   zig_fi(255) = exp(-0.5_dp * x1 * x1)
+   zig_ki(0) = int(x1 * zig_fi(255) / area * nm, int64)
+   zig_wi(0) = area / zig_fi(255) / nm
+   zig_fi(0) = 1.0_dp
+   do i = 254, 1, -1
+      x = sqrt(-2.0_dp * log(area / x1 + zig_fi(i + 1)))
+      zig_ki(i + 1) = int(x / x1 * nm, int64)
+      zig_wi(i) = x / nm
+      zig_fi(i) = exp(-0.5_dp * x * x)
+      x1 = x
+   end do
+   zig_ki(1) = 0
+   zig_ready = .true.
+end subroutine zig_tables
+
+real(dp) function randn_0() result(res)
+   ! Octave's rand_normal: Marsaglia and Tsang's Ziggurat with 54 random bits
+   ! (53 of magnitude, 1 of sign) from the normal distribution's own state
+   real(dp), parameter :: r = 3.6541528853610088_dp, inv_r = 0.27366123732975828_dp
+   integer(int64) :: lo, hi, rr, rabs
+   integer :: idx
+   real(dp) :: x, xx, yy
+   if (.not. zig_ready) call zig_tables()
+   mt_g = 2
+   do
+      lo = mt_randi32()
+      hi = iand(mt_randi32(), 4194303_int64)
+      rr = ior(ishft(hi, 32), lo)
+      rabs = ishft(rr, -1)
+      idx = int(iand(rabs, 255_int64))
+      if (iand(rr, 1_int64) == 1) then
+         x = -real(rabs, dp) * zig_wi(idx)
+      else
+         x = real(rabs, dp) * zig_wi(idx)
+      end if
+      if (rabs < zig_ki(idx)) then
+         res = x
+         exit
+      else if (idx == 0) then
+         do
+            xx = -inv_r * log(randu53())
+            yy = -log(randu53())
+            if (yy + yy > xx * xx) exit
+         end do
+         if (iand(rabs, 256_int64) /= 0) then
+            res = -r - xx
+         else
+            res = r + xx
+         end if
+         exit
+      else if ((zig_fi(idx - 1) - zig_fi(idx)) * randu53() + zig_fi(idx) < exp(-0.5_dp * x * x)) then
+         res = x
+         exit
+      end if
+   end do
+   mt_g = 1
+end function randn_0
 
 function rand_1(n) result(r)
    integer, intent(in) :: n
@@ -3461,16 +3546,6 @@ function randi_v(lo, hi, n) result(r)
    r = lo + int(aint(keep(1:max(n, 0)) / kk))
 end function randi_v
 
-function randn_0() result(r)
-   real(dp) :: r
-   real(dp) :: u1, u2
-   do
-      call random_number(u1)
-      if (u1 > 0) exit
-   end do
-   call random_number(u2)
-   r = sqrt(-2.0_dp*log(u1))*cos(2.0_dp*pi*u2)
-end function randn_0
 
 function randn_1(n) result(r)
    integer, intent(in) :: n

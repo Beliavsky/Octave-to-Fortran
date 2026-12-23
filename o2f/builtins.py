@@ -313,13 +313,14 @@ def statement_builtin(self, name: str, args: list, printed: bool):
             if _is_str(a0):
                 if a0.value in ("default",):
                     self.emit("call rand_state([0.0_dp])")
-                    self.emit("call rng(0)")
+                    self.emit("call rand_state([0.0_dp], 2)")
                 else:
                     self.emit(f"! rng('{a0.value}') ignored")
                 return
             ex = self.expr(a0)
-            self.emit(f"call rand_state([{self.to_real(self.to_num(ex)).code}])")
-            self.emit(f"call rng({self.to_int(ex).code})")
+            sv = self.to_real(self.to_num(ex)).code
+            self.emit(f"call rand_state([{sv}])")
+            self.emit(f"call rand_state([{sv}], 2)")
             self.uses_rng = True
             return
         # rand('state', x) and rand('twister', x): Octave's Mersenne twister
@@ -330,7 +331,14 @@ def statement_builtin(self, name: str, args: list, printed: bool):
                 else f"reshape({ex.code}, [size({ex.code})])"
             self.emit(f"call rand_state({vc})")
             return
-        # randn('state', x)
+        # randn('state', x) and randn('twister', x): the normal distribution's state
+        if name == "randn" and len(args) == 2 and _is_str(args[0]) \
+                and args[0].value in ("state", "twister", "seed") and not _is_str(args[1]):
+            ex = self.to_real(self.to_num(self.expr(args[1])))
+            vc = ex.code if ex.t.rank == 1 else f"[{ex.code}]" if ex.t.rank == 0 \
+                else f"reshape({ex.code}, [size({ex.code})])"
+            self.emit(f"call rand_state({vc}, 2)")
+            return
         if len(args) == 2 and _is_str(args[0]):
             ex = self.expr(args[1])
             self.emit(f"call rng({self.to_int(ex).code})")
