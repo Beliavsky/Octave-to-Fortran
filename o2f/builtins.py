@@ -309,13 +309,16 @@ def statement_builtin(self, name: str, args: list, printed: bool):
             if not args:
                 return
             a0 = args[0]
+            # rng(seed) as Octave 7+: rand('state', seed) and randn('state', seed)
             if _is_str(a0):
                 if a0.value in ("default",):
+                    self.emit("call rand_state([0.0_dp])")
                     self.emit("call rng(0)")
                 else:
                     self.emit(f"! rng('{a0.value}') ignored")
                 return
             ex = self.expr(a0)
+            self.emit(f"call rand_state([{self.to_real(self.to_num(ex)).code}])")
             self.emit(f"call rng({self.to_int(ex).code})")
             self.uses_rng = True
             return

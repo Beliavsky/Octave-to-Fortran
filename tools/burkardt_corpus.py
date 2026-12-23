@@ -27,6 +27,7 @@ Each library gets one line:
   ERROR-MATCH  the same output up to an error that stops both programs
   RANDOM       Octave's two runs differ (random numbers, timings)
   OCTAVE-UNDEF Octave stops at a function it lacks; the translation agrees up to there
+  MATCH-ALT, ERROR-MATCH-ALT, RANDOM-ALT, DIFF-ALT  the same, with --octave-alt
   DIFF         the first differing line
   OCTAVE-TIMEOUT, COMPILE, TRANSLATE, NO-TEST
   FETCH-FAILED nothing could be downloaded (run again)
@@ -107,6 +108,7 @@ def fetch(name: str, out: Path) -> None:
 
 NOPLOT = ROOT / "tools" / "octave_noplot"
 OCTAVE_ENV = None          # environment of the Octave runs (set in main)
+OCTAVE_ALT = None          # a newer Octave for programs the first one cannot run
 
 
 def run_tree(cmd, cwd, timeout, env=None):
@@ -211,7 +213,32 @@ def run_one(d: Path, name: str, octave: str, obj: Path, fc: str = "gfortran",
     m = re.search(r"error: '(\w+)' undefined", oo.replace("\r", ""))
     if ea and not eb and m and (a == b[:len(a)] or a and a[:-1] == b[:len(a) - 1]
                                 and len(b) >= len(a) and b[len(a) - 1].startswith(a[-1])):
-        # Octave lacks a function (rng, ...) that the translation provides
+        # Octave lacks a function (rng, ...) that the translation provides: compare
+        # with a newer Octave when one is given
+        if OCTAVE_ALT:
+            alt = d / "octave_alt.out"
+            if alt.exists():
+                ao = alt.read_text(errors="replace")
+            else:
+                ao = run_tree(octave_command(OCTAVE_ALT, src.name), d, octave_timeout,
+                              OCTAVE_ENV) or "<octave timeout>"
+                alt.write_text(ao)
+            if "<octave timeout>" not in ao:
+                a2, ea2 = clean(ao)
+                if a2 == b and ea2 == eb:
+                    return "ERROR-MATCH-ALT" if ea2 else "MATCH-ALT"
+                alt2 = d / "octave_alt2.out"
+                if alt2.exists():
+                    ao2 = alt2.read_text(errors="replace")
+                else:
+                    ao2 = run_tree(octave_command(OCTAVE_ALT, src.name), d, octave_timeout,
+                                   OCTAVE_ENV) or "<octave timeout>"
+                    alt2.write_text(ao2)
+                if clean(ao2)[0] != a2:
+                    return "RANDOM-ALT"
+                first = next((x for x in difflib.unified_diff(a2, b, lineterm="", n=0)
+                              if x[:1] in "+-" and not x.startswith(("+++", "---"))), "")
+                return f"DIFF-ALT first: {first[:150]}"
         return f"OCTAVE-UNDEF {m.group(1)}"
     cache2 = d / "octave2.out"
     if cache2.exists():
@@ -234,6 +261,8 @@ def main() -> int:
     ap.add_argument("--dir", default=str(ROOT / "build" / "burkardt"))
     ap.add_argument("--no-fetch", action="store_true")
     ap.add_argument("--octave")
+    ap.add_argument("--octave-alt", help="a newer Octave, run when the first one lacks a "
+                    "function the program calls (rng, ...): MATCH-ALT, DIFF-ALT")
     ap.add_argument("--fc", default="gfortran")
     ap.add_argument("--collection", default="m_src",
                     help="the site's directory of codes (m_src; octave_src while it existed)")
@@ -245,8 +274,9 @@ def main() -> int:
     ap.add_argument("--results", help="save each library's status in this JSON file")
     ap.add_argument("--compare-with", help="print only changes from this earlier results file")
     a = ap.parse_args()
-    global OCTAVE_ENV, COLLECTION, BASE
+    global OCTAVE_ENV, OCTAVE_ALT, COLLECTION, BASE
     COLLECTION, BASE = a.collection, SITE + a.collection + "/"
+    OCTAVE_ALT = a.octave_alt
     if not a.plots:
         import os
         OCTAVE_ENV = dict(os.environ, OCTAVE_PATH=str(NOPLOT))
