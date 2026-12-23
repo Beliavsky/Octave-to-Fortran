@@ -63,7 +63,7 @@ toms443 van_der_corput zero_brent weekday backward_euler midpoint nonlin_newton 
 diff_center norm_l2 rnglib arneodo_ode chen_ode axon_ode artery_pde double_well_ode
 quasiperiodic_ode test_nls ode_euler ode_rk4
 """.split()
-IGNORE = re.compile(r"^\d\d-\w\w\w-\d\d\d\d \d\d:\d\d:\d\d$|version|Elapsed time|CPU time|cputime"
+IGNORE = re.compile(r"^\d\d-\w\w\w-\d\d\d\d \d\d:\d\d:\d\d$|version|Elapsed time|CPU time|cputime|wall ?clock"
                     r"|elapsed|^warning: |^GL2PS |^Can't locate Texinfo|^BEGIN failed--compilation aborted"
                     r"|^\s+\S+ at line \d+ column \d+$", re.I)
 TRANSLATE_ONE = r'''

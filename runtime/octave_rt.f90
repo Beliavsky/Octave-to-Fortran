@@ -4966,8 +4966,18 @@ function svd(a) result(s)
 end function svd
 
 real(dp) function norm_mat(a)
+   ! norm(A): a matrix of one row or one column is a vector to Octave (its 2-norm,
+   ! which also handles Inf and NaN); otherwise the largest singular value
    real(dp), intent(in) :: a(:,:)
    real(dp), allocatable :: s(:)
+   if (size(a, 1) == 1 .or. size(a, 2) == 1) then
+      norm_mat = norm_oct(reshape(a, [size(a)]))
+      return
+   end if
+   if (size(a) == 0) then
+      norm_mat = 0.0_dp
+      return
+   end if
    s = svd(a)
    norm_mat = s(1)
 end function norm_mat
