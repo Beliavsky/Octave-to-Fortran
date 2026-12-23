@@ -36,6 +36,11 @@ Library
   `optimset` with `TolX`, `TolFun`, `MaxIter`, `MaxFunEvals`, used by `fminbnd`;
   `quad('expr', ...)` of an expression string; `t = tic` and `toc(t)`; `[u, i, j] =
   unique` of a matrix; `m(k)` of a character matrix.
+* `rand`, `randn` and `randi` produce Octave's numbers: its Mersenne twister seeded by
+  `rand('state', s)`, `randn('state', s)` or `rng(s)` (Octave 7+), `randu53`, the
+  Ziggurat of `randmtzig`, and Octave 6's `randi.m`.
+* `ode45` and `ode23` of complex values; `[x, fval, info] = fsolve(...)`; `[q, ier] =
+  quad(...)`; `p.function` of `p = functions(h)`.
 * Sparse matrices shown as Octave shows them (by name or `disp`); `sum` of a sparse
   matrix is sparse; a sparse nonsymmetric tridiagonal system is solved as LAPACK's
   `dgtsv`, as Octave does.
