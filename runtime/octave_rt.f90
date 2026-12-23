@@ -12572,7 +12572,7 @@ subroutine ode_solve_v(f, tspan, y0, method, tout, yout)
       h0 = 0.01_dp * (d0 / d1)
    end if
    f1 = f(t + h0, y + h0 * f0)
-   d2 = maxval(abs(f1 - f0) / max(atol, rtol * abs(f1 - f0))) / h0
+   d2 = (1.0_dp / h0) * maxval(abs(f1 - f0) / max(atol, rtol * abs(f1 - f0)))   ! as Octave
    if (max(d1, d2) <= 1.0e-15_dp) then
       h1 = max(1.0e-6_dp, h0 * 1.0e-3_dp)
    else
@@ -12610,24 +12610,11 @@ subroutine ode_solve_v(f, tspan, y0, method, tout, yout)
          end if
          k(:, i) = f(t + h * c(i), y + incr)
       end do
-      if (s == 7) then
-         incr = rk_mv(k(:, 1:s-1), h * b(1:s-1))
-      else
-         incr = 0.0_dp * y
-         do j = 1, s - 1
-            incr = incr + k(:, j) * (h * b(j))
-         end do
-      end if
+      ! Octave: x + k(:,1:s-1) * cc(:) and x + k * cc_prime(:) (BLAS products)
+      incr = rk_mv(k(:, 1:s-1), h * b(1:s-1))
       ynew = y + incr
       k(:, s) = f(tnew, ynew)
-      if (s == 7) then
-         incr = rk_mv(k(:, 1:s), h * bh(1:s))
-      else
-         incr = 0.0_dp * y
-         do j = 1, s
-            incr = incr + k(:, j) * (h * bh(j))
-         end do
-      end if
+      incr = rk_mv(k(:, 1:s), h * bh(1:s))
       yest = y + incr
       err = maxval(abs(ynew - yest) / max(atol, rtol * max(abs(ynew), abs(y))))
       if (err <= 1.0_dp) then
@@ -12773,7 +12760,7 @@ subroutine ode_solve_z(f, tspan, y0, method, tout, yout)
       h0 = 0.01_dp * (d0 / d1)
    end if
    f1 = f(t + h0, y + h0 * f0)
-   d2 = maxval(abs(f1 - f0) / max(atol, rtol * abs(f1 - f0))) / h0
+   d2 = (1.0_dp / h0) * maxval(abs(f1 - f0) / max(atol, rtol * abs(f1 - f0)))   ! as Octave
    if (max(d1, d2) <= 1.0e-15_dp) then
       h1 = max(1.0e-6_dp, h0 * 1.0e-3_dp)
    else
