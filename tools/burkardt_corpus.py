@@ -154,6 +154,11 @@ def clean(text: str):
         text = t2
     # an error (Octave's, or the Fortran run time's) ends a partial line
     text = re.sub(r"(?<=[^\n])(?=error: |At line \d+ of file |Fortran runtime error)", "\n", text)
+    # Qhull's diagnostics (delaunay of cocircular points, for a plot): from "QHnnnn"
+    # through its list of options
+    text = re.sub(r"(?m)^QH\d{4} [^\n]*\n(?:.*\n)*?Options selected for Qhull[^\n]*\n"
+                  r"(?:  [^\n]*(?:run-id|Qcoplanar|_max-width|Visible-distance|_wide-facet|"
+                  r"_maxoutside|Pgood|Qbbound|Error-roundoff|U-max)[^\n]*\n)*", "", text)
     for ln in text.splitlines():
         ln = ln.rstrip()
         if ln.startswith("warning: called from"):
