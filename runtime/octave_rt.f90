@@ -242,7 +242,7 @@ public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
-public :: rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
+public :: quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -7307,6 +7307,43 @@ recursive real(dp) function adapt_gk(f, a, b, tol, depth) result(res)
    m = 0.5_dp * (a + b)
    res = adapt_gk(f, a, m, 0.5_dp * tol, depth + 1) + adapt_gk(f, m, b, 0.5_dp * tol, depth + 1)
 end function adapt_gk
+
+real(dp) function quad2d_h(f, xa, xb, ya, yb) result(q)
+   ! quad2d(f, xa, xb, ya, yb): the integral of f(x, y) for x in [xa, xb] and y in
+   ! [ya(x), yb(x)], as nested adaptive Gauss-Kronrod rules (to about 1e-12)
+   procedure(fun_ss_s) :: f
+   real(dp), intent(in) :: xa, xb
+   procedure(fun_s_s) :: ya, yb
+   real(dp) :: xcur
+   q = gk_tight(q2_outer, xa, xb)
+contains
+   real(dp) function q2_outer(x)
+      real(dp), intent(in) :: x
+      xcur = x
+      q2_outer = gk_tight(q2_inner, ya(x), yb(x))
+   end function q2_outer
+   real(dp) function q2_inner(y)
+      real(dp), intent(in) :: y
+      q2_inner = f(xcur, y)
+   end function q2_inner
+end function quad2d_h
+
+recursive real(dp) function gk_tight(g, a, b) result(r)
+   ! an adaptive Gauss-Kronrod integral to a relative accuracy of about 1e-12
+   procedure(fun_s_s) :: g
+   real(dp), intent(in) :: a, b
+   real(dp) :: est, err
+   integer :: saved
+   if (a == b) then
+      r = 0.0_dp
+      return
+   end if
+   call gk15(g, a, b, est, err)
+   saved = gk_budget
+   gk_budget = 20000
+   r = adapt_gk(g, a, b, 1.0e-12_dp * max(1.0_dp, abs(est)), 0)
+   gk_budget = saved
+end function gk_tight
 
 real(dp) function integral(f, a, b)
    ! adaptive Gauss-Kronrod quadrature; infinite limits are mapped to finite ones
