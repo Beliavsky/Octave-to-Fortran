@@ -701,12 +701,33 @@ function isfinite_2(x) result(r)
    r = .not. (isnan_e(x) .or. isinf_e(x))
 end function isfinite_2
 
-elemental real(dp) function nthroot_0(x, n)
+recursive elemental real(dp) function nthroot_0(x, n) result(y)
+   ! Octave's nthroot.m: cbrt for n = 3, else the power and one Newton step
    real(dp), intent(in) :: x, n
-   if (x < 0.0_dp .and. mod(nint(n), 2) == 1) then
-      nthroot_0 = -((-x)**(1.0_dp/n))
+   real(dp) :: y0
+   if (n == 3.0_dp) then
+      y = cbrt(x)
+   else if (n == -3.0_dp) then
+      y = 1.0_dp / cbrt(x)
+   else if (n < 0.0_dp) then
+      y = 1.0_dp / nthroot_0(x, -n)
    else
-      nthroot_0 = x**(1.0_dp/n)
+      if (n == aint(n) .and. mod(n, 2.0_dp) == 1.0_dp) then
+         y = rpow(abs(x), 1.0_dp / n) * sign(1.0_dp, x)
+         if (x == 0.0_dp) y = 0.0_dp
+      else if (x < 0.0_dp) then
+         y = nan
+         return
+      else
+         y = rpow(x, 1.0_dp / n)
+      end if
+      if (n == aint(n) .and. abs(n) <= huge(n)) then
+         if (y /= 0.0_dp) then
+            y0 = y
+            y = ((n - 1.0_dp) * y0 + x / rpow(y0, n - 1.0_dp)) / n
+            if (.not. (abs(y) <= huge(y))) y = x
+         end if
+      end if
    end if
 end function nthroot_0
 
@@ -13947,9 +13968,46 @@ elemental real(dp) function acoth(x)
    acoth = atanh(1.0_dp / x)
 end function acoth
 
-elemental real(dp) function cbrt(x)
-   real(dp), intent(in) :: x
-   cbrt = sign(abs(x) ** (1.0_dp / 3.0_dp), x)
+elemental real(dp) function cbrt(x_in)
+   ! cbrt as Octave computes it: MinGW's cbrt.c (Cephes): a polynomial estimate
+   ! on [0.5, 1), the exponent divided by 3, then two Newton steps
+   real(dp), intent(in) :: x_in
+   real(dp), parameter :: cbrt2 = 1.2599210498948731647672_dp, cbrt4 = 1.5874010519681994747517_dp, &
+      cbrt2i = 0.79370052598409973737585_dp, cbrt4i = 0.62996052494743658238361_dp
+   real(dp) :: x, z
+   integer :: e, rm
+   logical :: neg
+   x = x_in
+   if (.not. (abs(x) <= huge(x)) .or. x == 0.0_dp) then
+      cbrt = x
+      return
+   end if
+   neg = x < 0.0_dp
+   if (neg) x = -x
+   z = x
+   e = exponent(x)
+   x = fraction(x)
+   x = (((-1.3466110473359520655053e-1_dp * x + 5.4664601366395524503440e-1_dp) * x &
+         - 9.5438224771509446525043e-1_dp) * x + 1.1399983354717293273738e0_dp) * x &
+         + 4.0238979564544752126924e-1_dp
+   if (e >= 0) then
+      rm = e - 3 * (e / 3)
+      e = e / 3
+      if (rm == 1) x = x * cbrt2
+      if (rm == 2) x = x * cbrt4
+   else
+      e = -e
+      rm = e - 3 * (e / 3)
+      e = e / 3
+      if (rm == 1) x = x * cbrt2i
+      if (rm == 2) x = x * cbrt4i
+      e = -e
+   end if
+   x = scale(x, e)
+   x = x - (x - (z / (x * x))) * 0.33333333333333333333_dp
+   x = x - (x - (z / (x * x))) * 0.33333333333333333333_dp
+   if (neg) x = -x
+   cbrt = x
 end function cbrt
 
 subroutine hist_sub(y, nbins, centers, nn, xx)
