@@ -1759,6 +1759,10 @@ def _builtin(self, name: str, args: list):
         return _ex(f"cmplx(diag(real({z.code}){k}), diag(aimag({z.code}){k}), kind=dp)", t)
     if any(x.t.base == "complex" for x in exs) and name not in ELEMENTAL_REAL \
             and name not in COMPLEX_OK:
+        if not knows_function(name):
+            # neither Octave nor the program has it: Octave fails when it is reached
+            self.warn(f"'{name}' is undefined: the program stops if it is called")
+            return _ex(f'undefined_function("{name}")', REAL)
         raise TranslateError(f"{name} of a complex value is not supported "
                              "(use real(), imag() or abs() first)")
 
