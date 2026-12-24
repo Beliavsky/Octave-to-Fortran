@@ -243,7 +243,7 @@ public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
 public :: get_linear_vec, quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87, gamma_oct
-public :: dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
+public :: lgamma_oct, dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -17099,6 +17099,115 @@ elemental real(dp) function floor_d(x)
    floor_d = aint(x)
    if (floor_d > x) floor_d = floor_d - 1.0_dp
 end function floor_d
+
+recursive elemental real(dp) function lgamma_oct(x_in) result(r)
+   ! gammaln as Octave computes it: std::lgamma of MinGW, which is Cephes' lgam
+   ! (recurrence to [2, 3] and a rational approximation below 13, Stirling's series
+   ! above; reflection below -34)
+   real(dp), intent(in) :: x_in
+   real(dp), parameter :: a(5) = [8.11614167470508450300e-4_dp, -5.95061904284301438324e-4_dp, &
+      7.93650340457716943945e-4_dp, -2.77777777730099687205e-3_dp, 8.33333333333331927722e-2_dp]
+   real(dp), parameter :: b(6) = [-1.37825152569120859100e3_dp, -3.88016315134637840924e4_dp, &
+      -3.31612992738871184744e5_dp, -1.16237097492762307383e6_dp, -1.72173700820839662146e6_dp, &
+      -8.53555664245765465627e5_dp]
+   real(dp), parameter :: c(6) = [-3.51815701436523470549e2_dp, -1.70642106651881159223e4_dp, &
+      -2.20528590553854454839e5_dp, -1.13933444367982507207e6_dp, -2.53252307177582951285e6_dp, &
+      -2.01889141433532773231e6_dp]
+   real(dp), parameter :: ls2pi = 0.91893853320467274178_dp, logpi = 1.14472988584940017414_dp, &
+      pi_ = 3.14159265358979323846_dp
+   real(dp) :: x, p, q, u, w, z
+   integer :: k
+   x = x_in
+   if (x /= x) then
+      r = x
+      return
+   end if
+   if (abs(x) > huge(x)) then
+      r = inf
+      return
+   end if
+   if (x < -34.0_dp) then
+      q = -x
+      w = lgamma_oct(q)
+      p = aint(q)
+      if (p > q) p = p - 1.0_dp
+      if (p == q) then
+         r = inf
+         return
+      end if
+      z = q - p
+      if (z > 0.5_dp) then
+         p = p + 1.0_dp
+         z = p - q
+      end if
+      z = q * sin_x87(pi_ * z)
+      if (z == 0.0_dp) then
+         r = inf
+         return
+      end if
+      r = logpi - x87_log(z) - w
+      return
+   end if
+   if (x < 13.0_dp) then
+      z = 1.0_dp
+      p = 0.0_dp
+      u = x
+      do while (u >= 3.0_dp)
+         p = p - 1.0_dp
+         u = x + p
+         z = z * u
+      end do
+      do while (u < 2.0_dp)
+         if (u == 0.0_dp) then
+            r = inf
+            return
+         end if
+         z = z / u
+         p = p + 1.0_dp
+         u = x + p
+      end do
+      if (z < 0.0_dp) z = -z
+      if (u == 2.0_dp) then
+         r = x87_log(z)
+         return
+      end if
+      p = p - 2.0_dp
+      x = x + p
+      ! polevl(x, B, 5) / p1evl(x, C, 6)
+      u = b(1)
+      do k = 2, 6
+         u = u * x + b(k)
+      end do
+      w = x + c(1)
+      do k = 2, 6
+         w = w * x + c(k)
+      end do
+      p = x * u / w
+      r = x87_log(z) + p
+      return
+   end if
+   if (x > 2.556348e305_dp) then
+      r = inf
+      return
+   end if
+   q = (x - 0.5_dp) * x87_log(x) - x + ls2pi
+   if (x > 1.0e8_dp) then
+      r = q
+      return
+   end if
+   p = 1.0_dp / (x * x)
+   if (x >= 1000.0_dp) then
+      q = q + ((7.9365079365079365079365e-4_dp * p - 2.7777777777777777777778e-3_dp) * p &
+               + 0.0833333333333333333333_dp) / x
+   else
+      u = a(1)
+      do k = 2, 5
+         u = u * p + a(k)
+      end do
+      q = q + u / x
+   end if
+   r = q
+end function lgamma_oct
 
 elemental real(dp) function gamma_oct(x_in) result(r)
    ! gamma as Octave computes it: std::tgamma of MinGW, which is Cephes' gamma
