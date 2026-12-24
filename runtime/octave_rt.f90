@@ -242,7 +242,7 @@ public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
-public :: get_linear_vec, quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
+public :: get_linear_vec, quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87, gamma_oct
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -16766,6 +16766,114 @@ function poly_v(r) result(p)
       p(2:k+1) = p(2:k+1) - r(k) * p(1:k)
    end do
 end function poly_v
+
+elemental real(dp) function gamma_oct(x_in) result(r)
+   ! gamma as Octave computes it: std::tgamma of MinGW, which is Cephes' gamma
+   ! (recurrences to [2, 3], a rational approximation there, Stirling beyond 33);
+   ! Octave's own results for 0, negative integers, Inf and NaN
+   real(dp), intent(in) :: x_in
+   real(dp), parameter :: p(7) = [1.60119522476751861407e-4_dp, 1.19135147006586384913e-3_dp, &
+      1.04213797561761569935e-2_dp, 4.76367800457137231464e-2_dp, 2.07448227648435975150e-1_dp, &
+      4.94214826801497100753e-1_dp, 9.99999999999999996796e-1_dp]
+   real(dp), parameter :: q(8) = [-2.31581873324120129819e-5_dp, 5.39605580493303397842e-4_dp, &
+      -4.45641913851797240494e-3_dp, 1.18139785222060435552e-2_dp, 3.58236398605498653373e-2_dp, &
+      -2.34591795718243348568e-1_dp, 7.14304917030273074085e-2_dp, 1.00000000000000000320e0_dp]
+   real(dp), parameter :: pi_ = 3.14159265358979323846_dp
+   real(dp) :: x, z, qq, pp, sgn
+   integer :: i
+   x = x_in
+   if (x /= x) then
+      r = x
+      return
+   end if
+   if (x == 0.0_dp) then
+      r = sign(inf, x)
+      return
+   end if
+   if (abs(x) > huge(x) .or. (x < 0.0_dp .and. aint(x) == x)) then
+      r = inf
+      return
+   end if
+   sgn = 1.0_dp
+   qq = abs(x)
+   if (qq > 33.0_dp) then
+      if (x < 0.0_dp) then
+         pp = aint(qq)
+         i = int(mod(pp, 2.0_dp))
+         if (i == 0) sgn = -1.0_dp
+         z = qq - pp
+         if (z > 0.5_dp) then
+            pp = pp + 1.0_dp
+            z = qq - pp
+         end if
+         z = qq * sin_x87(pi_ * z)
+         z = abs(z)
+         z = pi_ / (z * stirf(qq))
+      else
+         if (x > 171.624376956302725_dp) then
+            r = inf
+            return
+         end if
+         z = stirf(x)
+      end if
+      r = sgn * z
+      return
+   end if
+   z = 1.0_dp
+   do while (x >= 3.0_dp)
+      x = x - 1.0_dp
+      z = z * x
+   end do
+   do while (x < 0.0_dp)
+      if (x > -1.0e-9_dp) then
+         r = z / ((1.0_dp + 0.5772156649015329_dp * x) * x)
+         return
+      end if
+      z = z / x
+      x = x + 1.0_dp
+   end do
+   do while (x < 2.0_dp)
+      if (x < 1.0e-9_dp) then
+         r = z / ((1.0_dp + 0.5772156649015329_dp * x) * x)
+         return
+      end if
+      z = z / x
+      x = x + 1.0_dp
+   end do
+   if (x == 2.0_dp) then
+      r = z
+      return
+   end if
+   x = x - 2.0_dp
+   r = z * polevl(x, p) / polevl(x, q)
+contains
+   pure real(dp) function polevl(t, c)
+      real(dp), intent(in) :: t, c(:)
+      integer :: k
+      polevl = c(1)
+      do k = 2, size(c)
+         polevl = polevl * t + c(k)
+      end do
+   end function polevl
+   pure real(dp) function stirf(t)
+      real(dp), intent(in) :: t
+      real(dp), parameter :: stir(5) = [7.87311395793093628397e-4_dp, &
+         -2.29549961613378126380e-4_dp, -2.68132617805781232825e-3_dp, &
+         3.47222221605458667310e-3_dp, 8.33333333333482257126e-2_dp]
+      real(dp), parameter :: sqtpi = 2.50662827463100050242_dp
+      real(dp) :: w, y, v
+      w = 1.0_dp / t
+      w = 1.0_dp + w * polevl(w, stir)
+      y = exp(t)
+      if (t > 143.01608_dp) then
+         v = t**(0.5_dp * t - 0.25_dp)
+         y = v * (v / y)
+      else
+         y = t**(t - 0.5_dp) / y
+      end if
+      stirf = sqtpi * y * w
+   end function stirf
+end function gamma_oct
 
 elemental real(dp) function sin_x87(x)
    ! sin as Octave's (MinGW's) math library computes it: the x87 fsin instruction,
