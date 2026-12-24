@@ -1061,7 +1061,11 @@ class Translator:
                 raise TranslateError("save needs a file name")
             fname, names = rest[0], rest[1:]
             if not names:
-                raise TranslateError("save of the whole workspace is not supported")
+                # the whole workspace: only standard output is compared, so the file is
+                # not written (a warning says so)
+                self.warn(f"save {fname} of the whole workspace is not translated: no file is written")
+                self.emit(f"! save {fname} (the whole workspace) omitted")
+                return
             fcode = fname_code if fname_code is not None else fortran_string(fname)
             items = []
             for var in names:

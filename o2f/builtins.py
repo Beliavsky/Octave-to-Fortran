@@ -2956,6 +2956,10 @@ def _builtin(self, name: str, args: list):
                 raise TranslateError("strcat of non-character data")
             parts.append(f"trim({x.code})")
         return _ex(" // ".join(parts) if parts else '""', CHAR, 5)
+    if name in ("strcmp", "strcmpi") and len(exs) == 2 \
+            and any(x.t.base in ("int", "real", "bool", "complex") for x in exs):
+        # a number is not a string: strcmp is false
+        return _ex(".false.", BOOL)
     if name in ("strcmp", "strcmpi"):
         cells = [x for x in exs if x.t.base == "cell"]
         if cells:
