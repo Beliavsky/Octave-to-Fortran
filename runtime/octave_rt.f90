@@ -2767,6 +2767,7 @@ function sp_solve(a, b) result(x)
    real(dp), allocatable :: x(:)
    if (a%m /= size(b)) call error_stop("operator \: nonconformant arguments (op1 is " // &
       trim(i2s(a%m)) // "x" // trim(i2s(a%n)) // ", op2 is " // trim(i2s(size(b))) // "x1)")
+   if (sp_triangular_solve(a, b, x)) return
    if (sp_tridiag_solve(a, b, x)) return
    if (real(a%m, dp) * real(a%n, dp) <= 2.5e7_dp) then
       x = solve(sp_full(a), b)
@@ -2776,6 +2777,60 @@ function sp_solve(a, b) result(x)
    if (.not. sp_banded_solve(a, b, x)) call error_stop( &
       "operator \: a large sparse system that is not banded is not supported")
 end function sp_solve
+
+logical function sp_triangular_solve(a, b, x) result(ok)
+   ! Octave's a \ b for a sparse triangular a with its diagonal: substitution column
+   ! by column (x(k) = w(k) / a(k,k), then w(i) -= x(k) * a(i,k) for the rest of the
+   ! column); .false. when a is not triangular
+   type(sparse_t), intent(in) :: a
+   real(dp), intent(in) :: b(:)
+   real(dp), allocatable, intent(out) :: x(:)
+   integer :: n, j, k, r
+   logical :: lower, upper
+   real(dp) :: dkk, t
+   ok = .false.
+   n = a%m
+   if (n < 2 .or. a%n /= n) return
+   lower = .true.; upper = .true.
+   do j = 1, n
+      do k = 1, a%c(j)%k
+         r = a%c(j)%r(k)
+         if (a%c(j)%v(k) == 0.0_dp) cycle
+         if (r < j) lower = .false.
+         if (r > j) upper = .false.
+      end do
+   end do
+   if (lower .and. upper) return          ! diagonal: the general solve
+   if (.not. (lower .or. upper)) return
+   do j = 1, n
+      if (sp_get(a, j, j) == 0.0_dp) return
+   end do
+   x = b
+   if (lower) then
+      do j = 1, n
+         if (x(j) == 0.0_dp) cycle
+         dkk = sp_get(a, j, j)
+         t = x(j) / dkk
+         x(j) = t
+         do k = 1, a%c(j)%k
+            r = a%c(j)%r(k)
+            if (r > j) x(r) = x(r) - t * a%c(j)%v(k)
+         end do
+      end do
+   else
+      do j = n, 1, -1
+         if (x(j) == 0.0_dp) cycle
+         dkk = sp_get(a, j, j)
+         t = x(j) / dkk
+         x(j) = t
+         do k = 1, a%c(j)%k
+            r = a%c(j)%r(k)
+            if (r < j) x(r) = x(r) - t * a%c(j)%v(k)
+         end do
+      end do
+   end if
+   ok = .true.
+end function sp_triangular_solve
 
 logical function sp_tridiag_solve(a, b, x) result(ok)
    ! Octave's a \ b for a sparse tridiagonal a that is not symmetric: LAPACK's dgtsv
@@ -4304,6 +4359,7 @@ function solve_v(a, b) result(x)
       ! a large banded matrix (finite differences): elimination within the band
       if (banded_solve(a, b, x)) return
    end if
+   if (tri_solve_v(a, b, x)) return
    if (chol_solve_v(a, b, x)) return
    lu = a
    allocate(piv(size(a, 1)))
@@ -4323,6 +4379,107 @@ function solve_v(a, b) result(x)
    x = b
    call lu_solve(lu, piv, x)
 end function solve_v
+
+logical function tri_solve_v(a, b, x) result(ok)
+   ! Octave's a \ b for a full triangular a (LAPACK's dtrtrs, OpenBLAS's trsm): each
+   ! unknown times the reciprocal of its diagonal entry, then a fused update of the
+   ! rest of its column; .false. when a is not triangular or has a zero diagonal
+   real(dp), intent(in) :: a(:,:), b(:)
+   real(dp), allocatable, intent(out) :: x(:)
+   integer :: n, i, j, k, lo, hi
+   logical :: upper, lower
+   ok = .false.
+   n = size(a, 1)
+   if (n < 2 .or. size(a, 2) /= n) return
+   upper = .true.; lower = .true.
+   do j = 1, n
+      do i = 1, n
+         if (a(i, j) /= 0.0_dp) then
+            if (i > j) upper = .false.
+            if (i < j) lower = .false.
+         end if
+      end do
+   end do
+   if (upper .and. lower) return
+   if (.not. (upper .or. lower)) return
+   do j = 1, n
+      if (a(j, j) == 0.0_dp) return
+   end do
+   x = b
+   ! OpenBLAS's trsm kernels: rows in blocks (of 4, and of 2 and 1 for the rest);
+   ! before a block is solved, all solved unknowns are taken off at once (the
+   ! dgemm kernel: products summed with fused multiply-adds in column order)
+   if (upper) then
+      ! blocks from the bottom: the rest (1, then 2 rows) first, then blocks of 4
+      hi = n
+      do k = 1, 2
+         if (iand(n, k) /= 0) then
+            lo = iand(n, not(k - 1)) - k + 1
+            call blk_up(lo, lo + k - 1)
+            hi = lo - 1
+         end if
+      end do
+      do while (hi >= 4)
+         call blk_up(hi - 3, hi)
+         hi = hi - 4
+      end do
+   else
+      ! blocks of 4 from the top, then the rest (2, then 1 rows)
+      lo = 1
+      do while (n - lo + 1 >= 4)
+         call blk_lo(lo, lo + 3)
+         lo = lo + 4
+      end do
+      k = 2
+      do while (k >= 1)
+         if (iand(n, k) /= 0) then
+            call blk_lo(lo, lo + k - 1)
+            lo = lo + k
+         end if
+         k = k / 2
+      end do
+   end if
+   ok = .true.
+contains
+   subroutine blk_up(r0, r1)
+      integer, intent(in) :: r0, r1
+      integer :: ii, jj
+      real(dp) :: acc, t
+      do ii = r0, r1
+         acc = 0.0_dp
+         do jj = r1 + 1, n
+            acc = fma_dd(a(ii, jj), x(jj), acc)
+         end do
+         x(ii) = x(ii) - acc
+      end do
+      do jj = r1, r0, -1
+         t = x(jj) * (1.0_dp / a(jj, jj))
+         x(jj) = t
+         do ii = r0, jj - 1
+            x(ii) = fma_dd(-t, a(ii, jj), x(ii))
+         end do
+      end do
+   end subroutine blk_up
+   subroutine blk_lo(r0, r1)
+      integer, intent(in) :: r0, r1
+      integer :: ii, jj
+      real(dp) :: acc, t
+      do ii = r0, r1
+         acc = 0.0_dp
+         do jj = 1, r0 - 1
+            acc = fma_dd(a(ii, jj), x(jj), acc)
+         end do
+         x(ii) = x(ii) - acc
+      end do
+      do jj = r0, r1
+         t = x(jj) * (1.0_dp / a(jj, jj))
+         x(jj) = t
+         do ii = jj + 1, r1
+            x(ii) = fma_dd(-t, a(ii, jj), x(ii))
+         end do
+      end do
+   end subroutine blk_lo
+end function tri_solve_v
 
 logical function chol_solve_v(a, b, x) result(ok)
    ! Octave's a \ b for a symmetric a with a positive diagonal: Cholesky (as
