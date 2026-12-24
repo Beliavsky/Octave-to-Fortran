@@ -6800,7 +6800,8 @@ recursive real(dp) function interp1_0(x, y, xi) result(yi)
    if (x(hi) == x(lo)) then
       yi = y(lo)
    else
-      yi = y(lo) + (y(hi) - y(lo)) * (xi - x(lo)) / (x(hi) - x(lo))
+      ! Octave's interp1.m: a piecewise polynomial (slope dy/dx) evaluated by ppval
+      yi = ((y(hi) - y(lo)) / (x(hi) - x(lo))) * (xi - x(lo)) + y(lo)
    end if
 end function interp1_0
 
@@ -10528,10 +10529,16 @@ function interp1_value(x, y, xi, v) result(yi)
    ! interp1(x, y, xi, "linear", v): the value v outside the data
    real(dp), intent(in) :: x(:), y(:), xi(:), v
    real(dp), allocatable :: yi(:)
-   integer :: n
+   integer :: n, k
    n = size(x)
-   yi = interp1_extrap(x, y, xi)
-   where (xi < min(x(1), x(n)) .or. xi > max(x(1), x(n))) yi = v
+   allocate(yi(size(xi)))
+   do k = 1, size(xi)
+      if (xi(k) < min(x(1), x(n)) .or. .not. (xi(k) <= max(x(1), x(n)))) then
+         yi(k) = v
+      else
+         yi(k) = interp1_0(x, y, xi(k))     ! as Octave's ppval inside the data
+      end if
+   end do
 end function interp1_value
 
 function conv_v(a, b, shape) result(c)
