@@ -243,7 +243,7 @@ public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
 public :: get_linear_vec, quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87, gamma_oct
-public :: mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
+public :: dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -17033,6 +17033,17 @@ elemental real(dp) function erfc_oct(x_in)
       end if
    end if
 end function erfc_oct
+
+function dot_cols(a, b) result(r)
+   ! dot(A, B) of matrices down the columns: Octave's ddot3 calls BLAS ddot per column
+   real(dp), intent(in) :: a(:,:), b(:,:)
+   real(dp), allocatable :: r(:)
+   integer :: j
+   allocate(r(size(a, 2)))
+   do j = 1, size(a, 2)
+      r(j) = blas_dot(a(:, j), b(:, j))
+   end do
+end function dot_cols
 
 elemental real(dp) function mod_oct(x, y) result(r)
    ! Octave's mod (lo-mappers.h): x - y*floor(x/y), 0 when y is not an integer and x/y
