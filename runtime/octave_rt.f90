@@ -242,7 +242,7 @@ public :: regexp_tokens, cbox, textscan_words
 public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
-public :: quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
+public :: get_linear_vec, quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -16824,6 +16824,23 @@ contains
       bincoef = anint(exp(log_gamma(a + 1) - log_gamma(b + 1) - log_gamma(a - b + 1)))
    end function bincoef
 end function invhilb_m
+
+function get_linear_vec(a, idx, col_idx) result(r)
+   ! a(idx) as a matrix: a column if a is one column, a row if it is one row, else
+   ! the orientation of idx
+   real(dp), intent(in) :: a(:,:)
+   integer, intent(in) :: idx(:)
+   logical, intent(in) :: col_idx
+   real(dp), allocatable :: r(:,:)
+   real(dp), allocatable :: v(:)
+   v = get_linear(a, idx)
+   if (size(a, 2) == 1 .and. size(a, 1) /= 1 .or. size(a, 1) /= 1 .and. size(a, 2) /= 1 &
+       .and. col_idx) then
+      r = reshape(v, [size(v), 1])
+   else
+      r = reshape(v, [1, size(v)])
+   end if
+end function get_linear_vec
 
 function charmat_elem(m, k) result(c)
    ! m(k) of a character matrix: the characters taken column by column

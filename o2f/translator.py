@@ -618,7 +618,7 @@ def paren(ex: Ex, min_prec: int, right: bool = False) -> str:
 # calls with a value that also move a file's position (kept as statements)
 FILE_POSITION_CALLS = {"fseek", "fgetl", "fgets", "fscanf", "fread", "fskipl"}
 
-NOOP_FUNCS = {"gca", "gcf", "tetramesh", "treeplot", "polarplot", "plotmatrix", "xline", "yline", "hggroup", "quiverc", "stackedplot", "lightangle", "campos", "camtarget", "camup", "camzoom", "camva", "rotate", "bar3h", "scatterbar", 
+NOOP_FUNCS = {"gca", "gcf", "bar3", "ezcontour", "ezmesh", "ezsurf", "movie", "pie3", "stem3", "uimenu", "waitbar", "tetramesh", "treeplot", "polarplot", "plotmatrix", "xline", "yline", "hggroup", "quiverc", "stackedplot", "lightangle", "campos", "camtarget", "camup", "camzoom", "camva", "rotate", "bar3h", "scatterbar", 
     "figure", "plot", "hold", "xlabel", "ylabel", "zlabel", "title", "legend", "grid", "axis",
     "subplot", "close", "clf", "drawnow", "print", "semilogx", "semilogy", "loglog", "bar",
     "hist", "histogram", "scatter", "surf", "mesh", "contour", "colorbar", "colormap", "text",
@@ -2974,6 +2974,17 @@ class Translator:
             x = self.expr(e.operand)
             if not x.t.known:
                 return x
+            op_ = e.operand
+            if getattr(x, "flex", False) and x.t.base == "real" and x.t.rank == 1 \
+                    and x.code.startswith("get_linear(") and isinstance(op_, A.Index) \
+                    and isinstance(op_.base, A.Id) and len(op_.args) == 1:
+                sc_, vt_ = self.lookup_var(op_.base.name)
+                if sc_ is not None and vt_.rank == 2:
+                    # v(idx)' of a matrix: v(idx) keeps the orientation of a v that is one
+                    # row or one column (else the index's), then the transpose
+                    col = ".true." if x.t.orient == "col" else ".false."
+                    inner = x.code[len("get_linear("):-1]
+                    return Ex(f"transpose(get_linear_vec({inner}, {col}))", T("real", 2))
             if x.t.base == "complex" and e.op == "'":
                 # conjugate transpose
                 if x.t.rank == 2:
