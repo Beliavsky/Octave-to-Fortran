@@ -243,7 +243,7 @@ public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
 public :: get_linear_vec, quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87, gamma_oct
-public :: log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
+public :: mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -6835,7 +6835,7 @@ end function isequal_3
 ! ====================================================================== number theory
 elemental real(dp) function factorial_e(n)
    real(dp), intent(in) :: n
-   factorial_e = anint(gamma(n + 1.0_dp))
+   factorial_e = anint(gamma_oct(n + 1.0_dp))
 end function factorial_e
 
 real(dp) function factorial_0(n)
@@ -6852,10 +6852,11 @@ end function factorial_1
 real(dp) function nchoosek(n, k)
    integer, intent(in) :: n, k
    integer :: i, kk
+   ! Octave's nchoosek.m: round(prod((n-k+1:n) ./ (1:k)))
    kk = min(k, n - k)
    nchoosek = 1
    do i = 1, kk
-      nchoosek = nchoosek * real(n - kk + i, dp) / real(i, dp)
+      nchoosek = nchoosek * (real(n - kk + i, dp) / real(i, dp))
    end do
    nchoosek = anint(nchoosek)
 end function nchoosek
@@ -14719,7 +14720,7 @@ contains
       case (18); c = real(ceiling(a), dp)
       case (19); c = anint(a)
       case (20); c = aint(a)
-      case (21); c = gamma(a)
+      case (21); c = gamma_oct(a)
       case (22); c = erf(a)
       case (23); c = erfc(a)
       case (24); c = cbrt(a)
@@ -17032,6 +17033,61 @@ elemental real(dp) function erfc_oct(x_in)
       end if
    end if
 end function erfc_oct
+
+elemental real(dp) function mod_oct(x, y) result(r)
+   ! Octave's mod (lo-mappers.h): x - y*floor(x/y), 0 when y is not an integer and x/y
+   ! is within eps of one; the sign of y
+   real(dp), intent(in) :: x, y
+   real(dp) :: q, n, tmp
+   if (y == 0.0_dp) then
+      r = x
+   else
+      q = x / y
+      if (oct_nint(y) /= y .and. abs((q - oct_nint(q)) / oct_nint(q)) < epsilon(1.0_dp)) then
+         r = 0.0_dp
+      else
+         n = floor_d(q)
+         tmp = y * n
+         r = x - tmp
+      end if
+   end if
+   if (x /= y .and. y /= 0.0_dp) r = sign(r, y)
+end function mod_oct
+
+elemental real(dp) function rem_oct(x, y) result(r)
+   ! Octave's rem: x - y*trunc(x/y) (as mod_oct), the sign of x; NaN for y = 0
+   real(dp), intent(in) :: x, y
+   real(dp) :: q, n, tmp
+   if (y == 0.0_dp) then
+      r = nan
+   else
+      q = x / y
+      if (oct_nint(y) /= y .and. abs((q - oct_nint(q)) / oct_nint(q)) < epsilon(1.0_dp)) then
+         r = 0.0_dp
+      else
+         n = aint(q)
+         tmp = y * n
+         r = x - tmp
+      end if
+   end if
+   if (x /= y .and. y /= 0.0_dp) r = sign(r, x)
+end function rem_oct
+
+elemental real(dp) function oct_nint(x)
+   ! Octave's x_nint: floor(x + 0.5) for finite x
+   real(dp), intent(in) :: x
+   if (abs(x) <= huge(x)) then
+      oct_nint = floor_d(x + 0.5_dp)
+   else
+      oct_nint = x
+   end if
+end function oct_nint
+
+elemental real(dp) function floor_d(x)
+   real(dp), intent(in) :: x
+   floor_d = aint(x)
+   if (floor_d > x) floor_d = floor_d - 1.0_dp
+end function floor_d
 
 elemental real(dp) function gamma_oct(x_in) result(r)
    ! gamma as Octave computes it: std::tgamma of MinGW, which is Cephes' gamma
