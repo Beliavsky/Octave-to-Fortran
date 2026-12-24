@@ -457,12 +457,22 @@ with `python tests/test_examples.py --update NAME`.
 ## Testing on John Burkardt's codes
 
 `tools/burkardt_corpus.py` downloads libraries and their test drivers from
-[John Burkardt's Octave collection](https://people.sc.fsu.edu/~jburkardt/octave_src/octave_src.html)
-into `build/burkardt`, translates each `NAME_test.m`, compiles and runs it, and compares
-its output with Octave's.  Timestamps, version strings, Octave's warnings and the text
-of error messages are ignored; when the outputs differ, Octave is run a second time to
+[John Burkardt's MATLAB collection](https://people.sc.fsu.edu/~jburkardt/m_src/m_src.html)
+(`--collection octave_src` for the Octave collection, which is no longer on the site)
+into `build/burkardt`, translates each `NAME_test.m`, compiles it (with bounds checks)
+and runs it, and compares its output with Octave's.  Timestamps, version strings,
+timings, Octave's warnings (also when they interrupt an output line) and the text of
+error messages are ignored; when the outputs differ, Octave is run a second time to
 recognize tests that print random numbers or timings.  `--all` runs the whole
-collection (several hours).
+collection (many hours).
+
+Each library gets a status: MATCH, ERROR-MATCH (the same output up to an error that
+stops both programs), RANDOM, OCTAVE-UNDEF (Octave stops at a function it lacks, such
+as `rng` in Octave 6, and the translation agrees up to there), DIFF, TRANSLATE,
+COMPILE, OCTAVE-TIMEOUT, NO-TEST or FETCH-FAILED.  With `--octave-alt PATH` a newer
+Octave is run where the first one lacks a function, giving MATCH-ALT, RANDOM-ALT or
+DIFF-ALT; `rand`, `randn` and `rng(seed)` produce Octave's numbers, so seeded programs
+compare exactly.
 
 Octave runs with `tools/octave_noplot` first on its path: no-op stand-ins for the
 plotting functions (as the translator treats them), so no windows open and plotting
