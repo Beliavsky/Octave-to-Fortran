@@ -243,7 +243,7 @@ public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
 public :: get_linear_vec, quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87, gamma_oct
-public :: lgamma_oct, dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
+public :: erf_oct, lgamma_oct, dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -16981,6 +16981,104 @@ elemental real(dp) function expm1_oct(x)
       expm1_oct = real(exp(real(x, 10)), dp) - 1.0_dp
    end if
 end function expm1_oct
+
+elemental real(dp) function erf_oct(x_in)
+   ! erf as Octave computes it: fdlibm's s_erf.c (as in MinGW-w64)
+   real(dp), intent(in) :: x_in
+   real(dp), parameter :: tiny_ = 1.0e-300_dp, erx = 8.45062911510467529297e-01_dp, &
+      efx = 1.28379167095512586316e-01_dp, efx8 = 1.02703333676410069053e+00_dp, &
+      pp0 = 1.28379167095512558561e-01_dp, pp1 = -3.25042107247001499370e-01_dp, &
+      pp2 = -2.84817495755985104766e-02_dp, pp3 = -5.77027029648944159157e-03_dp, &
+      pp4 = -2.37630166566501626084e-05_dp, qq1 = 3.97917223959155352819e-01_dp, &
+      qq2 = 6.50222499887672944485e-02_dp, qq3 = 5.08130628187576562776e-03_dp, &
+      qq4 = 1.32494738004321644526e-04_dp, qq5 = -3.96022827877536812320e-06_dp, &
+      pa0 = -2.36211856075265944077e-03_dp, pa1 = 4.14856118683748331666e-01_dp, &
+      pa2 = -3.72207876035701323847e-01_dp, pa3 = 3.18346619901161753674e-01_dp, &
+      pa4 = -1.10894694282396677476e-01_dp, pa5 = 3.54783043256182359371e-02_dp, &
+      pa6 = -2.16637559486879084300e-03_dp, qa1 = 1.06420880400844228286e-01_dp, &
+      qa2 = 5.40397917702171048937e-01_dp, qa3 = 7.18286544141962662868e-02_dp, &
+      qa4 = 1.26171219808761642112e-01_dp, qa5 = 1.36370839120290507362e-02_dp, &
+      qa6 = 1.19844998467991074170e-02_dp
+   real(dp), parameter :: ra0 = -9.86494403484714822705e-03_dp, ra1 = -6.93858572707181764372e-01_dp, &
+      ra2 = -1.05586262253232909814e+01_dp, ra3 = -6.23753324503260060396e+01_dp, &
+      ra4 = -1.62396669462573470355e+02_dp, ra5 = -1.84605092906711035994e+02_dp, &
+      ra6 = -8.12874355063065934246e+01_dp, ra7 = -9.81432934416914548592e+00_dp, &
+      sa1 = 1.96512716674392571292e+01_dp, sa2 = 1.37657754143519042600e+02_dp, &
+      sa3 = 4.34565877475229228821e+02_dp, sa4 = 6.45387271733267880336e+02_dp, &
+      sa5 = 4.29008140027567833386e+02_dp, sa6 = 1.08635005541779435134e+02_dp, &
+      sa7 = 6.57024977031928170135e+00_dp, sa8 = -6.04244152148580987438e-02_dp, &
+      rb0 = -9.86494292470009928597e-03_dp, rb1 = -7.99283237680523006574e-01_dp, &
+      rb2 = -1.77579549177547519889e+01_dp, rb3 = -1.60636384855821916062e+02_dp, &
+      rb4 = -6.37566443368389627722e+02_dp, rb5 = -1.02509513161107724954e+03_dp, &
+      rb6 = -4.83519191608651397019e+02_dp, sb1 = 3.03380607434824582924e+01_dp, &
+      sb2 = 3.25792512996573918826e+02_dp, sb3 = 1.53672958608443695994e+03_dp, &
+      sb4 = 3.19985821950859553908e+03_dp, sb5 = 2.55305040643316442583e+03_dp, &
+      sb6 = 4.74528541206955367215e+02_dp, sb7 = -2.24409524465858183362e+01_dp
+   real(dp) :: x, rr, ss, p, q, sv, y, z, r
+   integer(int64) :: bits, ix, hx
+   logical :: neg
+   x = x_in
+   bits = transfer(x, bits)
+   hx = ishft(bits, -32)
+   neg = bits < 0
+   ix = iand(hx, int(z'7fffffff', int64))
+   if (ix >= int(z'7ff00000', int64)) then
+      if (x /= x) then
+         erf_oct = x
+      else
+         erf_oct = merge(-1.0_dp, 1.0_dp, neg)
+      end if
+      return
+   end if
+   if (ix < int(z'3feb0000', int64)) then
+      if (ix < int(z'3e300000', int64)) then
+         if (ix < int(z'00800000', int64)) then
+            erf_oct = 0.125_dp * (8.0_dp * x + efx8 * x)
+         else
+            erf_oct = x + efx * x
+         end if
+         return
+      end if
+      z = x * x
+      r = pp0 + z * (pp1 + z * (pp2 + z * (pp3 + z * pp4)))
+      sv = 1.0_dp + z * (qq1 + z * (qq2 + z * (qq3 + z * (qq4 + z * qq5))))
+      y = r / sv
+      erf_oct = x + x * y
+      return
+   end if
+   if (ix < int(z'3ff40000', int64)) then
+      sv = abs(x) - 1.0_dp
+      p = pa0 + sv * (pa1 + sv * (pa2 + sv * (pa3 + sv * (pa4 + sv * (pa5 + sv * pa6)))))
+      q = 1.0_dp + sv * (qa1 + sv * (qa2 + sv * (qa3 + sv * (qa4 + sv * (qa5 + sv * qa6)))))
+      if (.not. neg) then
+         erf_oct = erx + p / q
+      else
+         erf_oct = -erx - p / q
+      end if
+      return
+   end if
+   if (ix >= int(z'40180000', int64)) then
+      erf_oct = merge(tiny_ - 1.0_dp, 1.0_dp - tiny_, neg)
+      return
+   end if
+   x = abs(x)
+   sv = 1.0_dp / (x * x)
+   if (ix < int(z'4006DB6E', int64)) then
+      rr = ra0 + sv * (ra1 + sv * (ra2 + sv * (ra3 + sv * (ra4 + sv * (ra5 + sv * (ra6 + sv * ra7))))))
+      ss = 1.0_dp + sv * (sa1 + sv * (sa2 + sv * (sa3 + sv * (sa4 + sv * (sa5 + sv * (sa6 + sv * &
+           (sa7 + sv * sa8)))))))
+   else
+      rr = rb0 + sv * (rb1 + sv * (rb2 + sv * (rb3 + sv * (rb4 + sv * (rb5 + sv * rb6)))))
+      ss = 1.0_dp + sv * (sb1 + sv * (sb2 + sv * (sb3 + sv * (sb4 + sv * (sb5 + sv * (sb6 + sv * sb7))))))
+   end if
+   z = transfer(iand(transfer(x, bits), int(z'FFFFFFFF00000000', int64)), z)
+   r = real(exp(real(-z * z - 0.5625_dp, 10)), dp) * real(exp(real((z - x) * (z + x) + rr / ss, 10)), dp)
+   if (.not. neg) then
+      erf_oct = 1.0_dp - r / x
+   else
+      erf_oct = r / x - 1.0_dp
+   end if
+end function erf_oct
 
 elemental real(dp) function erfc_oct(x_in)
    ! erfc as Octave computes it: fdlibm's s_erf.c (as in MinGW-w64)
