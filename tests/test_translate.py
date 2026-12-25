@@ -380,7 +380,6 @@ def test_errors(src, msg):
 @pytest.mark.parametrize("src, msg", [
     ("classdef A\n  properties\n    a = 1;\n  end\nend", "classdef"),
     ("s.n = 1;\nf = 'n';\ny = s.(f);", "dynamic field names"),
-    ("x = eval('3');", "unsupported function 'eval'"),
 ])
 def test_unsupported_features_are_named(src, msg):
     from o2f import OctaveSyntaxError

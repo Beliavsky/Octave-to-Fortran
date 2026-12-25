@@ -1334,7 +1334,7 @@ def split_program(prog) -> None:
 
 
 # x = f(x) with these f changes the class of x
-CONVERSIONS = {"o2f_row2col", "cell2mat", "num2cell", "cellstr", "char", "double", "num2str", "str2double", "str2num", "int2str", "logical",
+CONVERSIONS = {"o2f_row2col", "cell2mat", "num2cell", "cellstr", "char", "double", "num2str", "str2double", "str2num", "int2str", "logical", "sprintf", "mat2str", "eval",
                "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"}
 
 
@@ -1365,6 +1365,11 @@ def _reorient_target(st, params=()):
     if isinstance(e, A.Index) and isinstance(e.base, A.Id) and e.base.name in NUMERIC_OF \
             and any(isinstance(n, A.Id) and n.name == name for n in _walk(e.args)):
         # x = mod(real(x - 32), p) and the like give numbers (x may have been text)
+        return name
+    if isinstance(e, A.Index) and isinstance(e.base, A.Id) \
+            and e.base.name in ("sprintf", "num2str", "mat2str", "int2str", "eval") \
+            and any(isinstance(n, A.Id) and n.name == name for n in _walk(e.args)):
+        # x = sprintf('%d/%d', x, y) and the like: text from here on (eval: a number)
         return name
     if isinstance(e, A.Index) and isinstance(e.base, A.Id) and e.base.name in CONVERSIONS \
             and len(e.args) == 1:
