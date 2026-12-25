@@ -1322,6 +1322,10 @@ def _builtin(self, name: str, args: list):
         if x.t.rank == 0:
             return _ex(f"scalar_of({code})", REAL)
         return _ex(code, vec("real", o))
+    if name == "get":
+        # a graphics property: the reference runs' stand-in (tools/octave_noplot/get.m)
+        # gives [], as drawing is not translated
+        return _ex("reshape([real(dp) ::], [0, 0])", mat("real"))
     if name == "license":
         # Octave 6: license() names its license; license('test', toolbox) is false
         # except for 'octave'

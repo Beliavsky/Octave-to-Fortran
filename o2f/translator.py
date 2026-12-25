@@ -4213,6 +4213,7 @@ class Translator:
 
     def call_handle(self, uid: int, args: list, name: Optional[str], sc) -> Ex:
         node, _ = self.anon_nodes[uid]
+        args = self.expand_args(args)          # f(x, varargin{:})
         exs = [self.expr(a) for a in args]
         if any(not x.t.known for x in exs):
             return unknown()
