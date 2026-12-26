@@ -5787,6 +5787,10 @@ function svd(a) result(s)
    if (min(size(a, 1), size(a, 2)) >= 2 .and. .not. any(isnan_e(a)) &
        .and. .not. any(isinf_e(a))) then
       ! as LAPACK's dgesvd (bidiagonalization, then the bidiagonal QR iteration)
+      if (size(a, 1) < int(1.6_dp * size(a, 2)) .and. size(a, 2) < int(1.6_dp * size(a, 1))) then
+         s = svd_values(a)
+         return
+      end if
       call svd_sub(a, 1, u, sm, v)
       s = [(sm(i, i), i = 1, min(size(sm, 1), size(sm, 2)))]
       return
@@ -5798,6 +5802,21 @@ function svd(a) result(s)
    end if
    s = sqrt(max(w(size(w):1:-1), 0.0_dp))
 end function svd
+
+function svd_values(a_in) result(s)
+   ! singular values of a matrix neither of whose dimensions is much larger than
+   ! the other: dgebd2 and the bidiagonal QR iteration, without singular vectors
+   ! (the values are those that gesvd_path10 gives)
+   real(dp), intent(in) :: a_in(:,:)
+   real(dp), allocatable :: s(:)
+   real(dp), allocatable :: a(:,:), e(:), tauq(:), taup(:), vt(:,:), u(:,:)
+   integer :: m, n
+   m = size(a_in, 1); n = size(a_in, 2)
+   a = a_in
+   call dgebd2_(a, s, e, tauq, taup)
+   allocate(vt(min(m, n), 0), u(0, min(m, n)))
+   call dbdsqr_(m < n, s, e, vt, u)
+end function svd_values
 
 real(dp) function norm_mat(a)
    ! norm(A): a matrix of one row or one column is a vector to Octave (its 2-norm,
@@ -9001,14 +9020,33 @@ subroutine dlarfg_(n, alpha, x, tau)
    integer, intent(in) :: n
    real(dp), intent(inout) :: alpha, x(:)
    real(dp), intent(out) :: tau
-   real(dp) :: xnorm, beta
+   real(dp) :: xnorm, beta, safmin, rsafmn
+   integer :: knt, j
    tau = 0.0_dp
    if (n <= 1) return
    xnorm = nrm2_x(x(1:n-1))
    if (xnorm == 0.0_dp) return
    beta = -sign(dlapy2_(alpha, xnorm), alpha)
+   safmin = tiny(1.0_dp) / epsilon(1.0_dp)    ! dlamch('S') / dlamch('E')
+   knt = 0
+   if (abs(beta) < safmin) then
+      ! xnorm and beta may be inaccurate: scale x and recompute them
+      rsafmn = 1.0_dp / safmin
+      do
+         knt = knt + 1
+         x(1:n-1) = x(1:n-1) * rsafmn
+         beta = beta * rsafmn
+         alpha = alpha * rsafmn
+         if (abs(beta) >= safmin .or. knt >= 20) exit
+      end do
+      xnorm = nrm2_x(x(1:n-1))
+      beta = -sign(dlapy2_(alpha, xnorm), alpha)
+   end if
    tau = (beta - alpha) / beta
    x(1:n-1) = x(1:n-1) * (1.0_dp / (alpha - beta))
+   do j = 1, knt
+      beta = beta * safmin
+   end do
    alpha = beta
 end subroutine dlarfg_
 
