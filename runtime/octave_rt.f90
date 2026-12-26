@@ -243,7 +243,7 @@ public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
 public :: get_linear_vec, quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87, gamma_oct
-public :: eval_num, erf_oct, lgamma_oct, dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
+public :: convhulln_m, eval_num, erf_oct, lgamma_oct, dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -18087,6 +18087,135 @@ real(dp) function input_num(prompt)
    read(line, *, iostat=ios) input_num
    if (ios /= 0) call error_stop("input: the value entered is not a number")
 end function input_num
+
+function convhulln_m(p) result(t)
+   ! convhulln of points in the rows of p: hull edges in the plane, triangles in space
+   ! (oriented clockwise seen from outside, as Octave's); incremental hull
+   real(dp), intent(in) :: p(:,:)
+   real(dp), allocatable :: t(:,:)
+   integer, allocatable :: f(:,:), vis_e(:,:)
+   logical, allocatable :: alive(:), visible(:), used(:)
+   real(dp), allocatable :: k(:)
+   integer :: n, nf, i, j, a, b, c, d, ne, q, nalive
+   real(dp) :: scale, eps, v
+   n = size(p, 1)
+   if (size(p, 2) == 2) then
+      k = convhull2(p(:, 1), p(:, 2))
+      allocate(t(size(k) - 1, 2))
+      t(:, 1) = k(1:size(k) - 1)
+      t(:, 2) = k(2:size(k))
+      return
+   end if
+   if (size(p, 2) /= 3) call error_stop("convhulln: only points in two or three dimensions are supported")
+   if (n < 4) call error_stop("convhulln: not enough points to construct initial simplex")
+   scale = maxval(abs(p))
+   eps = 1.0e-13_dp * max(scale, tiny(1.0_dp))**3
+   ! an initial tetrahedron: two distinct points, a third off their line, a fourth off their plane
+   a = 1
+   b = 0
+   do i = 2, n
+      if (norm2(p(i, :) - p(a, :)) > 1.0e-13_dp * scale) then
+         b = i
+         exit
+      end if
+   end do
+   c = 0
+   if (b > 0) then
+      do i = 2, n
+         if (norm2(cross3(p(b, :) - p(a, :), p(i, :) - p(a, :))) > 1.0e-13_dp * scale**2) then
+            c = i
+            exit
+         end if
+      end do
+   end if
+   d = 0
+   if (c > 0) then
+      do i = 2, n
+         if (abs(orient3(p(a, :), p(b, :), p(c, :), p(i, :))) > eps) then
+            d = i
+            exit
+         end if
+      end do
+   end if
+   if (d == 0) call error_stop("convhulln: the points are coplanar")
+   allocate(f(3, 8 * n), alive(8 * n), used(n))
+   used = .false.
+   used([a, b, c, d]) = .true.
+   if (orient3(p(a, :), p(b, :), p(c, :), p(d, :)) > 0.0_dp) then
+      i = b
+      b = c
+      c = i
+   end if
+   ! d lies below the plane of (a, b, c) as seen from its normal: outward faces
+   f(:, 1) = [a, b, c]
+   f(:, 2) = [a, d, b]
+   f(:, 3) = [b, d, c]
+   f(:, 4) = [c, d, a]
+   nf = 4
+   alive = .false.
+   alive(1:4) = .true.
+   do q = 1, n
+      if (used(q)) cycle
+      used(q) = .true.
+      if (allocated(visible)) deallocate(visible)
+      allocate(visible(nf))
+      visible = .false.
+      do j = 1, nf
+         if (.not. alive(j)) cycle
+         v = orient3(p(f(1, j), :), p(f(2, j), :), p(f(3, j), :), p(q, :))
+         visible(j) = v > eps
+      end do
+      if (.not. any(visible)) cycle
+      ! the horizon: edges of visible faces whose reverse is not an edge of a visible face
+      allocate(vis_e(2, 3 * count(visible)))
+      ne = 0
+      do j = 1, nf
+         if (.not. visible(j)) cycle
+         vis_e(:, ne + 1) = [f(1, j), f(2, j)]
+         vis_e(:, ne + 2) = [f(2, j), f(3, j)]
+         vis_e(:, ne + 3) = [f(3, j), f(1, j)]
+         ne = ne + 3
+         alive(j) = .false.
+      end do
+      do i = 1, ne
+         if (any(vis_e(1, 1:ne) == vis_e(2, i) .and. vis_e(2, 1:ne) == vis_e(1, i))) cycle
+         if (nf == size(f, 2)) call grow_faces()
+         nf = nf + 1
+         f(:, nf) = [vis_e(1, i), vis_e(2, i), q]
+         alive(nf) = .true.
+      end do
+      deallocate(vis_e)
+   end do
+   nalive = count(alive(1:nf))
+   allocate(t(nalive, 3))
+   i = 0
+   do j = 1, nf
+      if (.not. alive(j)) cycle
+      i = i + 1
+      t(i, :) = real(f([1, 3, 2], j), dp)    ! Octave's (Qhull's) facets face inward
+   end do
+contains
+   pure function cross3(u, w) result(r)
+      real(dp), intent(in) :: u(3), w(3)
+      real(dp) :: r(3)
+      r = [u(2) * w(3) - u(3) * w(2), u(3) * w(1) - u(1) * w(3), u(1) * w(2) - u(2) * w(1)]
+   end function cross3
+   pure real(dp) function orient3(pa, pb, pc, pd)
+      ! > 0 when pd lies on the side of the plane (pa, pb, pc) its normal (b-a)x(c-a) points to
+      real(dp), intent(in) :: pa(3), pb(3), pc(3), pd(3)
+      orient3 = dot_product(cross3(pb - pa, pc - pa), pd - pa)
+   end function orient3
+   subroutine grow_faces()
+      integer, allocatable :: f2(:,:)
+      logical, allocatable :: a2(:)
+      allocate(f2(3, 2 * size(f, 2)), a2(2 * size(f, 2)))
+      a2 = .false.
+      f2(:, 1:size(f, 2)) = f
+      a2(1:size(f, 2)) = alive
+      call move_alloc(f2, f)
+      call move_alloc(a2, alive)
+   end subroutine grow_faces
+end function convhulln_m
 
 function convhull2(x, y) result(k)
    ! indices of the convex hull of the points (x, y), counterclockwise and closed
