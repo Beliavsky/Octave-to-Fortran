@@ -488,25 +488,14 @@ python tools\burkardt_corpus.py --all --no-fetch --compare-with before.json
 
 `--octave-timeout` and `--run-timeout` set the time limits (240 and 120 seconds).
 
-On the whole collection (1419 libraries, with Octave 6.2 and its own `gfortran`), 1361
-test drivers translate and compile.  Compared with Octave: 855 give identical output and
-82 more stop with the same error after identical output; 304 print random numbers or
-timings, so Octave's own runs differ; 58 differ, mostly in the last digits of
-ill-conditioned problems printed with 15 or more digits, and in the limitations above.
-Octave took more than four minutes on 62 (with plotting stubbed out); compared instead
-with the reference output Burkardt ships with each library, 18 of those are identical
-too.  Most drivers that do not translate use three-dimensional computational geometry
-(`convhulln`, `delaunayn` in 3-D), function handles chosen at run time, values that
-become complex only at run time, or iterative sparse solvers.  `delaunay` triangulates points in the plane (Bowyer and Watson's
-algorithm), so its triangles cover the same hull as Octave's but come in another order;
-`convhull` likewise may start its loop at another point.  `imread` does not read images:
-it fails as Octave does for a missing file.  `input` reads a line from standard input.
-A row times a column (and `dot`) adds its terms in the order of OpenBLAS's `ddot` kernel,
-a matrix times a vector (`A*x`, `x'*A`, `A'*x`) in the order of its `dgemv` kernels,
-and a matrix product element by element with fused multiply-adds as its `dgemm` kernel
-(except, sometimes, in a single last column), so such sums agree with Octave's to the
-last bit; `linspace` builds its points from both ends, and `norm` scales its sum of
-squares, as Octave does.
+On the whole MATLAB collection (1523 libraries, of which 1489 have a test driver that
+could be downloaded; Octave 6.2 with its own `gfortran`, Octave 11.3 as `--octave-alt`),
+1446 test drivers translate and compile.  Compared with Octave: 807 give identical output
+(9 of them compared with Octave 11, which has `rng`) and 172 more stop with the same
+error after identical output; 19 agree up to a function Octave lacks; 324 print random
+numbers or timings, so Octave's own runs differ; 45 run too long in Octave to compare;
+82 differ, mostly in the last digits of ill-conditioned problems or of results that
+depend on the exact rounding of x87 `sin`/`cos` and of OpenBLAS kernels.
 
 ## Numerical code and attribution
 
