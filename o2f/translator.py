@@ -1231,6 +1231,12 @@ class Translator:
                     for n in walk_nodes(e))
         if not self.ans_is_read() and not self.has_user_call(e) and not moves:
             # the value is only displayed: no need for an 'ans' variable
+            if st.printed and isinstance(e, A.Index) and isinstance(e.base, A.Id) \
+                    and e.base.name == "sum" and len(e.args) == 1 and isinstance(e.args[0], A.Id) \
+                    and e.args[0].name in self.scope.sparse_denied \
+                    and ex.t.base in ("real", "int") and ex.t.rank == 1:
+                # sum of a matrix that is sparse in Octave (here a full one): a sparse row
+                ex = Ex(f"sp_from_full(reshape(real({ex.code}, dp), [1, size({ex.code})]))", SPARSE)
             if st.printed:
                 self.flush_pre()
                 self.emit_show("ans", ex, is_range=isinstance(e, A.Range))

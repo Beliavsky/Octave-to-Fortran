@@ -2353,6 +2353,11 @@ def _builtin(self, name: str, args: list):
         if z.t.rank == 2 and (p is None or isinstance(p, A.Num) and p.text == "2"):
             # the largest singular value: sqrt of the largest eigenvalue of Z'*Z
             return _ex(f"norm2_z({z.code})", REAL)
+        if z.t.rank == 1 and nargs == 2:
+            # a vector p-norm depends only on the moduli
+            line = getattr(args[0], "line", 0)
+            return self.expr(A.Index(base=A.Id("norm", line), args=[
+                A.Index(base=A.Id("abs", line), args=[args[0]], line=line), args[1]], line=line))
         if nargs > 1 or exs[0].t.rank == 2:
             raise TranslateError("only the 2-norm of a complex vector is supported")
         if exs[0].t.rank == 0:

@@ -554,14 +554,32 @@ end
 """
 
 
+_EIGS_C_SRC = _EIGS_SRC.replace("o2f_eigs2", "o2f_eigs2_c").replace(
+    "[V0, D0] = eig (A);", "[V0, D0] = eig (complex (A));")
+
+
+def _only_magnitudes(body, names) -> bool:
+    """Every use of these variables is inside abs, norm, real or imag (so complex
+    values serve as well as real ones), and there is at least one."""
+    inside = set()
+    for n in walk_nodes(body):
+        if isinstance(n, A.Index) and isinstance(n.base, A.Id) \
+                and n.base.name in ("abs", "norm", "real", "imag") and n.args:
+            for m in walk_nodes(n.args[0]):
+                inside.add(id(m))
+    uses = [n for n in walk_nodes(body) if isinstance(n, A.Id) and n.name in names]
+    targets = {id(t) for n in walk_nodes(body) if isinstance(n, A.Assign) for t in n.targets}
+    uses = [n for n in uses if id(n) not in targets]
+    return bool(uses) and all(id(n) in inside for n in uses)
+
+
 def _eigs_rewrite(prog: A.Program) -> None:
     """[V, D] = eigs(A [, k [, sigma]]): as Octave's eigs.m does for small problems,
     eig followed by the selection of k eigenpairs by sigma (ARPACK, which Octave
     uses for larger ones, is not available)."""
-    made = False
+    made = set()
 
     def visit(node):
-        nonlocal made
         for n in walk_nodes(node):
             if isinstance(n, A.Assign) and len(n.targets) == 2 \
                     and isinstance(n.expr, A.Index) and isinstance(n.expr.base, A.Id) \
@@ -571,10 +589,15 @@ def _eigs_rewrite(prog: A.Program) -> None:
                     args.append(A.Num("6", n.line))
                 if len(args) < 3:
                     args.append(A.Str("lm", n.line))
-                n.expr = A.Index(A.Id("o2f_eigs2", n.line), args, n.line)
-                if not made and "o2f_eigs2" not in prog.functions:
-                    prog.functions.update(parse(_EIGS_SRC).functions)
-                    made = True
+                names = {t.name for t in n.targets if isinstance(t, A.Id)}
+                # a nonsymmetric matrix may have complex eigenvalues: complex results
+                # where they are used only through their magnitudes or parts
+                fn, src = ("o2f_eigs2_c", _EIGS_C_SRC) if _only_magnitudes(node, names) \
+                    else ("o2f_eigs2", _EIGS_SRC)
+                n.expr = A.Index(A.Id(fn, n.line), args, n.line)
+                if fn not in made and fn not in prog.functions:
+                    prog.functions.update(parse(src).functions)
+                    made.add(fn)
     visit(prog.body)
     for f in list(prog.functions.values()):
         visit(f.body)
