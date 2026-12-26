@@ -925,6 +925,54 @@ def imag_sqrt_rewrite(body: list) -> None:
                 n.expr.args[0] = A.Index(base=A.Id("complex", n.line), args=[a], line=n.line)
 
 
+def imag_sqrt_program(prog) -> None:
+    """[r1, r2] = f(...) where the caller takes imag(r1): in f, the sqrt(e) that the
+    output r1 is computed from is taken of complex(e) (Octave makes it complex when e
+    is negative)."""
+    wanted = {}
+    for body in [prog.body] + [f.body for f in prog.functions.values()]:
+        imag_of = {n.args[0].name for n in _walk(body)
+                   if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name == "imag"
+                   and len(n.args) == 1 and isinstance(n.args[0], A.Id)}
+        if not imag_of:
+            continue
+        for n in _walk(body):
+            if isinstance(n, A.Assign) and isinstance(n.expr, A.Index) \
+                    and isinstance(n.expr.base, A.Id) and n.expr.base.name in prog.functions:
+                for k, t in enumerate(n.targets):
+                    if isinstance(t, A.Id) and t.name in imag_of:
+                        wanted.setdefault(n.expr.base.name, set()).add(k)
+    for fname, ks in wanted.items():
+        f = prog.functions[fname]
+        need = {f.outputs[k] for k in ks if k < len(f.outputs)}
+        assigns = [n for n in _walk(f.body) if isinstance(n, A.Assign)]
+        changed = True
+        while changed:
+            changed = False
+            for n in assigns:
+                if any(isinstance(t, A.Id) and t.name in need for t in n.targets):
+                    for m in _walk(n.expr):
+                        if isinstance(m, A.Id) and m.name not in need:
+                            need.add(m.name)
+                            changed = True
+        chain = [n for n in assigns if any(isinstance(t, A.Id) and t.name in need for t in n.targets)]
+        sqrts = [(n, m) for n in chain for m in _walk(n.expr)
+                 if isinstance(m, A.Index) and isinstance(m.base, A.Id) and m.base.name == "sqrt"
+                 and len(m.args) == 1 and not isinstance(m.args[0], A.Num)
+                 and not (isinstance(m.args[0], A.Index) and isinstance(m.args[0].base, A.Id)
+                          and m.args[0].base.name == "complex")]
+        if not sqrts:
+            continue
+        for n, m in sqrts:
+            m.args[0] = A.Index(base=A.Id("complex", n.line), args=[m.args[0]], line=n.line)
+        for n in chain:
+            if len(n.targets) == 1 and isinstance(n.targets[0], A.Id) \
+                    and not (isinstance(n.expr, A.Index) and isinstance(n.expr.base, A.Id)
+                             and n.expr.base.name == "o2f_narrow"):
+                # Octave keeps a complex value whose imaginary part is zero as a real
+                n.expr = A.Index(base=A.Id("o2f_narrow", n.line), args=[n.expr], line=n.line)
+
+
 def eye_display_rewrite(body: list) -> None:
     """A = eye(...) shown (no semicolon): Octave's eye is a diagonal matrix, shown
     with a 'Diagonal Matrix' header."""
@@ -1330,6 +1378,7 @@ def split_program(prog) -> None:
     imag_sqrt_rewrite(prog.body)
     for f in prog.functions.values():
         imag_sqrt_rewrite(f.body)
+    imag_sqrt_program(prog)
     prog.aliases = dict(ALIASES)
 
 
