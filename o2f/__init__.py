@@ -573,6 +573,70 @@ def _only_magnitudes(body, names) -> bool:
     return bool(uses) and all(id(n) in inside for n in uses)
 
 
+_WATHEN_SRC = """function A = o2f_wathen (nx, ny, k)
+  e1 = [ 6  -6   2  -8
+        -6  32  -6  20
+         2  -6   6  -6
+        -8  20  -6  32 ];
+  e2 = [ 3  -8   2  -6
+        -8  16  -8  20
+         2  -8   3  -8
+        -6  20  -8  16 ];
+  e = [ e1  e2
+        e2' e1] / 45;
+  n = 3*nx*ny + 2*nx + 2*ny + 1;
+  A = zeros (n, n);
+  rho = 100 * rand (nx, ny);
+  nn = zeros (8, 1);
+  for j = 1:ny
+    for i = 1:nx
+      nn(1) = 3*j*nx + 2*i + 2*j + 1;
+      nn(2) = nn(1) - 1;
+      nn(3) = nn(2) - 1;
+      nn(4) = (3*j - 1) * nx + 2*j + i - 1;
+      nn(5) = 3 * (j-1) * nx + 2*i + 2*j - 3;
+      nn(6) = nn(5) + 1;
+      nn(7) = nn(6) + 1;
+      nn(8) = nn(4) + 1;
+      em = e * rho(i,j);
+      for krow = 1:8
+        for kcol = 1:8
+          A(nn(krow),nn(kcol)) = A(nn(krow),nn(kcol)) + em(krow,kcol);
+        end
+      end
+    end
+  end
+  if (k)
+    A = diag (diag (A)) \\ A;
+  end
+end
+"""
+
+
+def _gallery_rewrite(prog: A.Program) -> None:
+    """gallery('wathen', nx, ny[, k]): the code of Octave's gallery.m (a full matrix
+    in place of a sparse one)."""
+    made = False
+
+    def visit(node):
+        nonlocal made
+        for n in walk_nodes(node):
+            if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.base.name == "gallery" \
+                    and len(n.args) in (3, 4) and isinstance(n.args[0], A.Str) \
+                    and n.args[0].value.lower() == "wathen":
+                args = list(n.args[1:])
+                if len(args) < 3:
+                    args.append(A.Num("0", n.line))
+                n.base = A.Id("o2f_wathen", n.line)
+                n.args = args
+                if not made and "o2f_wathen" not in prog.functions:
+                    prog.functions.update(parse(_WATHEN_SRC).functions)
+                    made = True
+    visit(prog.body)
+    for f in list(prog.functions.values()):
+        visit(f.body)
+
+
 def _eigs_rewrite(prog: A.Program) -> None:
     """[V, D] = eigs(A [, k [, sigma]]): as Octave's eigs.m does for small problems,
     eig followed by the selection of k eigenpairs by sigma (ARPACK, which Octave
@@ -803,6 +867,7 @@ def translate_source(src: str, name: str = "main", search_dirs=None) -> tuple[st
     _polyfit_rewrite(prog)
     _inline_rewrite(prog)
     _eigs_rewrite(prog)
+    _gallery_rewrite(prog)
     if search_dirs:
         load_function_files(prog, [Path(d) for d in search_dirs])
     if propagate_string_params(prog):
