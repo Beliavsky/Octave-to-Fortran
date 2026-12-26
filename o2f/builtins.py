@@ -730,7 +730,13 @@ def _io_builtin(self, name, args):
             raise TranslateError("fopen needs a file name")
         mode = f", {exs[1].code}" if len(exs) > 1 else ""
         if len(exs) > 2:
-            raise TranslateError("fopen with an architecture or encoding is not supported")
+            arch = args[2].value.lower() if _is_str(args[2]) else None
+            if arch in ("n", "native", "l", "ieee-le", "ieee-le.l64"):
+                pass        # the machine's own (little-endian) byte order
+            elif arch in ("b", "ieee-be", "ieee-be.l64"):
+                self.pre.append('call error_stop("fopen: big-endian files are not supported by the translation")')
+            else:
+                raise TranslateError("fopen with an architecture or encoding is not supported")
         return Ex(f"fopen({exs[0].code}{mode})", INT)
     if name == "fclose":
         if _is_str(args[0]) and args[0].value == "all":

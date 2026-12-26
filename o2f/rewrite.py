@@ -1758,7 +1758,7 @@ def split_switch_recodes(body: list, params: list, protected=()) -> None:
     unmatched x keeps its string, so the switch is left alone.)"""
     used = {n.name for n in _walk(body) if isinstance(n, A.Id)} | set(params)
     for k, st in enumerate(body):
-        if not isinstance(st, A.Switch) or not st.otherwise:
+        if not isinstance(st, A.Switch):
             continue
         head = st.expr
         if isinstance(head, A.Index) and isinstance(head.base, A.Id) \
@@ -1792,6 +1792,16 @@ def split_switch_recodes(body: list, params: list, protected=()) -> None:
             continue
         if not any(_whole_assign_of(s2, name) for b in branches for s2 in b):
             continue
+        if not st.otherwise:
+            # every case makes x a number, and later code reads only that: a value no
+            # case matches (which would keep its text) stops the translated program
+            if not all(isinstance(s2.expr, A.Num) for b in branches for s2 in b
+                       if _whole_assign_of(s2, name)):
+                continue
+            line = getattr(st, "line", 0)
+            st.otherwise = [A.ExprStmt(expr=A.Index(base=A.Id(name="error", line=line), args=[
+                A.Str(value=f"switch: a value of '{name}' that no case handles (not translated)",
+                      line=line)], line=line), printed=False, line=line)]
         new = _fresh_name(name, used)
         used.add(new)
         ALIASES[new] = name
