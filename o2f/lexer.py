@@ -173,6 +173,7 @@ def tokenize(src: str) -> list[Token]:
     line = 1
     at_stmt_start = True
     _space_flag = [False]
+    anon_params_end = [None]     # the ")" ending an anonymous function's parameters
     variables = _variable_names(src)
 
     def prev() -> Token | None:
@@ -192,7 +193,8 @@ def tokenize(src: str) -> list[Token]:
                 # decide whether whitespace separates two elements
                 p = prev()
                 rest = src[j:j + 3]
-                if _ends_operand(p) and j < n and src[j] not in ",;]}\n%#":
+                if _ends_operand(p) and p is not anon_params_end[0] and j < n \
+                        and src[j] not in ",;]}\n%#":
                     nxt = src[j]
                     sep = False
                     if nxt in "+-":
@@ -375,16 +377,21 @@ def tokenize(src: str) -> list[Token]:
             if not (_ends_operand(p) and (rest == "" or rest[0] in ";\n,%#")):
                 op = op[0]
         i += width or len(op)
+        closes_params = False
         if op in "([{":
-            brackets.append(op)
+            # "A": the parameter list of an anonymous function
+            brackets.append("A" if op == "(" and p is not None and p.kind == "OP"
+                            and p.value == "@" else op)
         elif op in ")]}":
             if brackets:
-                brackets.pop()
+                closes_params = brackets.pop() == "A"
             # remove a trailing separator inserted before the closing bracket
             if op in "]}" and toks and toks[-1].kind == "OP" and toks[-1].value in (",", ";") \
                     and toks[-1].inserted:
                 toks.pop()
         toks.append(Token("OP", op, line, sb))
+        if closes_params:
+            anon_params_end[0] = toks[-1]
         if op in (";", ","):
             at_stmt_start = not brackets
         else:

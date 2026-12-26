@@ -837,9 +837,24 @@ def _need(exs):
     return all(x.t.known for x in exs)
 
 
+def _undefined_call(self, name: str):
+    """A call of a function that Octave does not have: Octave stops at it without
+    evaluating its arguments, and so does the translation."""
+    from .translator import Ex
+    if knows_function(name) or name.startswith("o2f_"):
+        return None
+    self.warn(f"'{name}' is undefined: the program stops if it is called")
+    return Ex(f'undefined_function("{name}")', REAL)
+
+
 def builtin(self, name: str, args: list):
     try:
         return _builtin(self, name, args)
+    except TranslateError:
+        ex = _undefined_call(self, name)
+        if ex is None:
+            raise
+        return ex
     except IndexError:
         if not args and knows_function(name):
             # Octave fails when the call is made
@@ -3314,6 +3329,16 @@ def _ellipke_scalar(self, x, nout):
 
 
 def builtin_multi(self, name: str, args: list, nout: int):
+    try:
+        return _builtin_multi(self, name, args, nout)
+    except TranslateError:
+        ex = _undefined_call(self, name)
+        if ex is None:
+            raise
+        return ("exprs", [ex] * nout)
+
+
+def _builtin_multi(self, name: str, args: list, nout: int):
     from .translator import Ex, unknown
     if name == "gmres" and nout >= 2:
         return _gmres_call(self, args, nout)
