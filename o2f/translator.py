@@ -895,6 +895,8 @@ class Translator:
         Octave has (so the program stops there)."""
         from .builtins import knows_function
         e = st.expr if isinstance(st, (A.ExprStmt, A.Assign)) else None
+        if isinstance(e, (A.Index, A.Field)) and self.undefined_package(e) is not None:
+            return True                 # netcdf.open(...) without the package
         if not isinstance(e, (A.Index, A.Id)):
             return False
         name = e.base.name if isinstance(e, A.Index) and isinstance(e.base, A.Id) \
