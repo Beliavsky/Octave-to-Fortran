@@ -207,7 +207,7 @@ def load_target(st):
 COMMAND_WORDS_IGNORED = {"clc", "clear", "close", "hold", "more", "pkg", "figure", "view",
                          "graphics_toolkit", "clearvars", "echo", "diary", "page_screen_output",
                          "page_output_immediately", "grid", "axis", "drawnow", "beep", "warning",
-                         "addpath", "rmpath", "syms", "shading", "colormap", "clf", "format"}
+                         "addpath", "rmpath", "shading", "colormap", "clf", "format"}
 
 
 def collect_assigned(stmts: list, out: set):
