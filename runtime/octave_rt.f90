@@ -162,6 +162,12 @@ abstract interface
       complex(dp), intent(in) :: y(:)
       complex(dp), allocatable :: dy(:)
    end function fun_sv_z
+   function fun_ss_z(t, y) result(dy)
+      import :: dp
+      real(dp), intent(in) :: t
+      complex(dp), intent(in) :: y
+      complex(dp) :: dy
+   end function fun_ss_z
    function fun_ss_s(t, y) result(dy)
       import :: dp
       real(dp), intent(in) :: t
@@ -580,7 +586,7 @@ interface fsolve
 end interface fsolve
 
 interface ode_solve
-   module procedure ode_solve_v, ode_solve_s, ode_solve_z
+   module procedure ode_solve_v, ode_solve_s, ode_solve_z, ode_solve_zs
 end interface ode_solve
 
 interface is_true
@@ -13864,6 +13870,24 @@ contains
       dy = [f(t, y(1))]
    end function fv
 end subroutine ode_solve_s
+
+subroutine ode_solve_zs(f, tspan, y0, method, tout, yout)
+   ! a complex scalar ODE: yout is a column
+   procedure(fun_ss_z) :: f
+   real(dp), intent(in) :: tspan(:)
+   complex(dp), intent(in) :: y0
+   character(len=*), intent(in) :: method
+   real(dp), allocatable, intent(out) :: tout(:)
+   complex(dp), allocatable, intent(out) :: yout(:,:)
+   call ode_solve_z(fv, tspan, [y0], method, tout, yout)
+contains
+   function fv(t, y) result(dy)
+      real(dp), intent(in) :: t
+      complex(dp), intent(in) :: y(:)
+      complex(dp), allocatable :: dy(:)
+      dy = [f(t, y(1))]
+   end function fv
+end subroutine ode_solve_zs
 
 elemental real(dp) function sind(x)
    ! sine of degrees, exactly zero at multiples of 180 (as in Octave)

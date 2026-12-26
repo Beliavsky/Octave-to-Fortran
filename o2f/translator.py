@@ -4293,6 +4293,7 @@ class Translator:
         else:
             raise TranslateError("expected a function handle")
         code, spec = self.handle_code(uid, argtypes, name, sc)
+        self.last_handle_result = spec.result
         if isinstance(e, A.Str) and re.fullmatch(r"[A-Za-z]\w*", e.value.strip()) \
                 and (result_rank == 0 and spec.result.known and spec.result.rank in (1, 2)
                      or result_rank == 1 and spec.result.known and spec.result.rank == 2):

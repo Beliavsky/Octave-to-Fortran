@@ -3109,13 +3109,25 @@ def _ode_solver(self, name, args, nout):
         return ("exprs", [unknown()] * nout)
     ts = self.to_real(self.to_num(ts))
     y0 = self.to_num(y0)
+    if y0.t.base != "complex" and y0.t.rank <= 1:
+        # a real initial value with a derivative that is complex: complex solutions
+        self.last_handle_result = None
+        proc = self.handle_arg(args[0], (REAL, REAL) if y0.t.rank == 0
+                               else (REAL, vec("real", "col")), result_rank=y0.t.rank)
+        res = self.last_handle_result
+        if proc != "?" and res is not None and res.known and res.base == "complex":
+            y0 = _ex(f"cmplx({self.to_real(y0).code}, kind=dp)", T("complex", y0.t.rank, y0.t.orient))
     if y0.t.base == "complex":
         # a complex initial value: the complex solver (a scalar as a one-element vector)
         if ts.t.rank == 2:
             ts = _ex(f"reshape({ts.code}, [size({ts.code})])", vec("real", "row"))
-        yc = y0.code if y0.t.rank == 1 else f"[{y0.code}]" if y0.t.rank == 0 \
-            else f"reshape({y0.code}, [size({y0.code})])"
-        proc = self.handle_arg(args[0], (REAL, vec("complex", "col")), result_rank=1)
+        if y0.t.rank == 0:
+            # a scalar: the scalar complex solver
+            yc = y0.code
+            proc = self.handle_arg(args[0], (REAL, COMPLEX), result_rank=0)
+        else:
+            yc = y0.code if y0.t.rank == 1 else f"reshape({y0.code}, [size({y0.code})])"
+            proc = self.handle_arg(args[0], (REAL, vec("complex", "col")), result_rank=1)
         if proc == "?":
             return ("exprs", [unknown()] * nout)
         method = "ode45" if name in ("ode45", "ode113") else "ode23"
