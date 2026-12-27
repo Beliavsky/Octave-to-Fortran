@@ -44,6 +44,11 @@ Library
 * Sparse matrices shown as Octave shows them (by name or `disp`); `sum` of a sparse
   matrix is sparse; a sparse nonsymmetric tridiagonal system is solved as LAPACK's
   `dgtsv`, as Octave does.
+* `convhulln` of points in the plane and in space; `gallery('wathen', ...)`; `v =
+  eval(text)` of an expression of numbers; `[breaks, coefs, pieces, order] =
+  unmkpp(spline(x, y))`; `norm(z, p)` of a complex vector; `get` of a graphics object
+  is `[]` (as the reference runs' stand-in); `syms` is undefined, as in an Octave
+  without the symbolic package.
 
 Agreement with Octave
 
@@ -76,6 +81,25 @@ Agreement with Octave
   the time of the call; `rmpath` of the program's own directory hides its functions.
 * `x = []; x.f = ...`; a string option turned into a number by a `switch`; a temporary
   reused for values of different types in a loop.
+* Special functions as Octave's MinGW libraries compute them: `gamma` and `gammaln`
+  (Cephes), `erf` and `erfc` (fdlibm), `cbrt` and `nthroot`, `asinh`, `acosh`,
+  `atanh`, `expm1`, `log1p`, `log2`; `mod` and `rem` as Octave's `lo-mappers.h`;
+  `factorial` and `nchoosek` as Octave's m-files; `dot` of matrices by columns.
+* `[V, D] = eig(A)` of a nonsymmetric matrix with real eigenvalues as LAPACK's
+  `dgeevx` (balancing, Hessenberg form, Schur form and vectors, back-substitution);
+  `eigs` of a nonsymmetric matrix whose results are used through their magnitudes;
+  triangular solves in OpenBLAS's order; `svd` and `norm` of large or tiny matrices
+  (LAPACK's rescaling in `dlarfg`, singular values without vectors).
+* `spline` and `interp1(..., 'spline')` as Octave's `spline.m` and `ppval.m`; `interp1`
+  gives NA (printed as `NA`) outside the data; linear `interp1` in `ppval`'s form.
+* A complex value whose imaginary part is zero becomes real as in Octave (`sqrt` of a
+  discriminant whose caller takes `imag` of the result); `ode45` with a real initial
+  value and a complex derivative.
+* A call of a function Octave lacks stops there, even through a package
+  (`netcdf.open`) or with arguments that cannot be translated; anonymous functions in
+  `[...]` and `{...}` with a space after their parameters; a function given different
+  string literals as a function name by its callers is copied for each one; `x =
+  sprintf(..., x)` and a `switch` that recodes an option start new variables.
 
 Tools
 
@@ -83,6 +107,9 @@ Tools
   `gfortran` that ships with Octave 6.2 on Windows, whose math library makes results
   agree with Octave's to the last bit.
 * A value whose type cannot be determined is a translation error, not a compile error.
+* `tools/burkardt_corpus.py` runs the MATLAB collection (`m_src`), compares with a
+  newer Octave (`--octave-alt`) where the older lacks a function, and reports
+  random output, Octave time-outs and errors separately.
 
 ## 0.1.0 (alpha)
 
