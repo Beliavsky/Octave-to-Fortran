@@ -488,13 +488,13 @@ python tools\burkardt_corpus.py --all --no-fetch --compare-with before.json
 
 `--octave-timeout` and `--run-timeout` set the time limits (240 and 120 seconds).
 
-On the whole MATLAB collection (1523 libraries, of which 1489 have a test driver that
-could be downloaded; Octave 6.2 with its own `gfortran`, Octave 11.3 as `--octave-alt`),
-1446 test drivers translate and compile.  Compared with Octave: 807 give identical output
-(9 of them compared with Octave 11, which has `rng`) and 172 more stop with the same
-error after identical output; 19 agree up to a function Octave lacks; 324 print random
+On the whole MATLAB collection (1523 libraries; 1492 test drivers that could be
+downloaded; Octave 6.2 with its own `gfortran`, Octave 11.3 as `--octave-alt`), 1457
+test drivers translate and compile.  Compared with Octave: 810 give identical output
+(9 of them compared with Octave 11, which has `rng`) and 177 more stop with the same
+error after identical output; 19 agree up to a function Octave lacks; 330 print random
 numbers or timings, so Octave's own runs differ; 45 run too long in Octave to compare;
-82 differ, mostly in the last digits of ill-conditioned problems or of results that
+76 differ, mostly in the last digits of ill-conditioned problems or of results that
 depend on the exact rounding of x87 `sin`/`cos` and of OpenBLAS kernels.
 
 ## Numerical code and attribution
