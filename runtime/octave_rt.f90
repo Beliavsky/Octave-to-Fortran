@@ -13975,13 +13975,10 @@ subroutine ode_solve_v(f, tspan, y0, method, tout, yout)
       if (err <= 1.0_dp) then
          ireject = 0
          if (fixed) then
-            f0 = k(:, 1)
-            f1 = k(:, s)
             do while (nq <= size(tspan))
                tq = tspan(nq)
                if (dir * (tq - tnew) > 0.0_dp) exit
-               theta = (tq - t) / (tnew - t)
-               call ode_add(tq, hermite(theta, tnew - t))
+               call ode_add(tq, oct_interp(tq))
                nq = nq + 1
             end do
          else
@@ -14016,6 +14013,35 @@ contains
          r = gemv_n(kk, cf)
       end if
    end function rk_mv
+   function oct_interp(tq) result(yy)
+      ! Octave's runge_kutta_interpolate: hermite_quartic_interpolation for ode45
+      ! (order 5, with the stages k), hermite_cubic_interpolation for ode23
+      real(dp), intent(in) :: tq
+      real(dp), allocatable :: yy(:), uh(:)
+      real(dp), parameter :: cu(7) = [6025192743.0_dp / 30085553152.0_dp, 0.0_dp, &
+         51252292925.0_dp / 65400821598.0_dp, -2691868925.0_dp / 45128329728.0_dp, &
+         187940372067.0_dp / 1594534317056.0_dp, -1776094331.0_dp / 19743644256.0_dp, &
+         11237099.0_dp / 235043384.0_dp]
+      real(dp) :: dt, sq, s2, s3, s4
+      dt = tnew - t
+      sq = (tq - t) / dt
+      s2 = ipow(sq, 2)
+      s3 = ipow(sq, 3)
+      if (s == 7) then
+         s4 = ipow(sq, 4)
+         uh = y + (0.5_dp * dt) * rk_mv(k(:, 1:7), cu)
+         yy = ((1.0_dp - 11.0_dp * s2) + 18.0_dp * s3 - 8.0_dp * s4) * y
+         yy = yy + ((sq - 4.0_dp * s2) + 5.0_dp * s3 - 2.0_dp * s4) * (dt * k(:, 1))
+         yy = yy + ((16.0_dp * s2 - 32.0_dp * s3) + 16.0_dp * s4) * uh
+         yy = yy + ((-5.0_dp * s2 + 14.0_dp * s3) - 8.0_dp * s4) * ynew
+         yy = yy + ((s2 - 3.0_dp * s3) + 2.0_dp * s4) * (dt * k(:, s))
+      else
+         yy = ((1.0_dp + 2.0_dp * sq) * ipow(1.0_dp - sq, 2)) * y
+         yy = yy + ((sq * ipow(1.0_dp - sq, 2)) * dt) * k(:, 1)
+         yy = yy + ((3.0_dp - 2.0_dp * sq) * s2) * ynew
+         yy = yy + (((sq - 1.0_dp) * s2) * dt) * k(:, s)
+      end if
+   end function oct_interp
    function hermite(th, hh) result(yy)
       real(dp), intent(in) :: th, hh
       real(dp), allocatable :: yy(:)
@@ -14176,13 +14202,10 @@ subroutine ode_solve_z(f, tspan, y0, method, tout, yout)
       if (err <= 1.0_dp) then
          ireject = 0
          if (fixed) then
-            f0 = k(:, 1)
-            f1 = k(:, s)
             do while (nq <= size(tspan))
                tq = tspan(nq)
                if (dir * (tq - tnew) > 0.0_dp) exit
-               theta = (tq - t) / (tnew - t)
-               call ode_add(tq, hermite(theta, tnew - t))
+               call ode_add(tq, oct_interp(tq))
                nq = nq + 1
             end do
          else
@@ -14218,6 +14241,34 @@ contains
          r = cmplx(gemv_n(real(kk), cf), gemv_n(aimag(kk), cf), dp)
       end if
    end function rk_mv
+   function oct_interp(tq) result(yy)
+      ! Octave's runge_kutta_interpolate (as in ode_solve_v)
+      real(dp), intent(in) :: tq
+      complex(dp), allocatable :: yy(:), uh(:)
+      real(dp), parameter :: cu(7) = [6025192743.0_dp / 30085553152.0_dp, 0.0_dp, &
+         51252292925.0_dp / 65400821598.0_dp, -2691868925.0_dp / 45128329728.0_dp, &
+         187940372067.0_dp / 1594534317056.0_dp, -1776094331.0_dp / 19743644256.0_dp, &
+         11237099.0_dp / 235043384.0_dp]
+      real(dp) :: dt, sq, s2, s3, s4
+      dt = tnew - t
+      sq = (tq - t) / dt
+      s2 = ipow(sq, 2)
+      s3 = ipow(sq, 3)
+      if (s == 7) then
+         s4 = ipow(sq, 4)
+         uh = y + (0.5_dp * dt) * rk_mv(k(:, 1:7), cu)
+         yy = ((1.0_dp - 11.0_dp * s2) + 18.0_dp * s3 - 8.0_dp * s4) * y
+         yy = yy + ((sq - 4.0_dp * s2) + 5.0_dp * s3 - 2.0_dp * s4) * (dt * k(:, 1))
+         yy = yy + ((16.0_dp * s2 - 32.0_dp * s3) + 16.0_dp * s4) * uh
+         yy = yy + ((-5.0_dp * s2 + 14.0_dp * s3) - 8.0_dp * s4) * ynew
+         yy = yy + ((s2 - 3.0_dp * s3) + 2.0_dp * s4) * (dt * k(:, s))
+      else
+         yy = ((1.0_dp + 2.0_dp * sq) * ipow(1.0_dp - sq, 2)) * y
+         yy = yy + ((sq * ipow(1.0_dp - sq, 2)) * dt) * k(:, 1)
+         yy = yy + ((3.0_dp - 2.0_dp * sq) * s2) * ynew
+         yy = yy + (((sq - 1.0_dp) * s2) * dt) * k(:, s)
+      end if
+   end function oct_interp
    function hermite(th, hh) result(yy)
       real(dp), intent(in) :: th, hh
       complex(dp), allocatable :: yy(:)

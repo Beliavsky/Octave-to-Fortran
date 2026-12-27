@@ -46,6 +46,34 @@ def _called_names(prog: A.Program) -> set[str]:
     for node in walk_nodes([prog.body] + [f.body for f in prog.functions.values()]):
         if isinstance(node, A.Command) and node.words:
             names.add(node.words[0])        # command syntax: f a b
+    return names | _string_function_names(prog)
+
+
+# builtins whose first argument may name a function by a string
+_FUNCTION_ARG_BUILTINS = {"feval", "str2func", "ode45", "ode23", "ode113", "ode15s", "ode23s",
+                          "fzero", "fminsearch", "fminbnd", "fminunc", "fsolve", "lsqnonlin",
+                          "quad", "quadl", "quadv", "quadgk", "integral", "integral2",
+                          "integral3", "dblquad", "triplequad", "arrayfun", "cellfun", "fplot",
+                          "ezplot", "lsode", "deval"}
+
+
+def _string_function_names(prog: A.Program) -> set[str]:
+    """Names given by string literals where a function may be named: the first
+    argument of feval, ode45, fzero, ... and the arguments of the program's own
+    functions (which may feval them)."""
+    names = set()
+    for node in walk_nodes([prog.body] + [f.body for f in prog.functions.values()]):
+        if not (isinstance(node, A.Index) and isinstance(node.base, A.Id)):
+            continue
+        if node.base.name in _FUNCTION_ARG_BUILTINS:
+            args = node.args[:1]
+        elif node.base.name in prog.functions:
+            args = node.args
+        else:
+            continue
+        for a in args:
+            if isinstance(a, A.Str) and re.fullmatch(r"[A-Za-z]\w*", a.value.strip()):
+                names.add(a.value.strip())
     return names
 
 
@@ -355,6 +383,9 @@ def load_function_files(prog: A.Program, search_dirs: list[Path]) -> list[Path]:
                     for f_ in sub.functions.values():
                         f_.src_lines = text.splitlines()
                         f_.o2f_dir = d.resolve()
+                    if not sub.functions and name in _string_function_names(prog) \
+                            and name not in (_called_names(prog) - _string_function_names(prog)):
+                        break           # named by a string only: a script is not meant
                     if not sub.functions:
                         # a script (perhaps empty): its statements run where it is
                         # called, in the caller's workspace
