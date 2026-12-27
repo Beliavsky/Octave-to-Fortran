@@ -218,8 +218,8 @@ def run_one(d: Path, name: str, octave: str, obj: Path, fc: str = "gfortran",
     if a == b and ea == eb:
         return "ERROR-MATCH" if ea else "MATCH"
     m = re.search(r"error: '(\w+)' undefined", oo.replace("\r", ""))
-    if ea and not eb and m and (a == b[:len(a)] or a and a[:-1] == b[:len(a) - 1]
-                                and len(b) >= len(a) and b[len(a) - 1].startswith(a[-1])):
+    if ea and m and (a == b[:len(a)] and (len(b) > len(a) or not eb) or a and a[:-1] == b[:len(a) - 1]
+                 and len(b) >= len(a) and b[len(a) - 1].startswith(a[-1])):
         # Octave lacks a function (rng, ...) that the translation provides: compare
         # with a newer Octave when one is given
         if OCTAVE_ALT:
