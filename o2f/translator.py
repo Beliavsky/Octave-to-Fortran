@@ -1547,6 +1547,12 @@ class Translator:
         if target.rank == 2 and t.rank == 0:
             return f"reshape([{code}], [1, 1])"
         if target.rank == 2 and t.rank == 1:
+            if getattr(ex, "flex", False) and code is ex.code and t.base == "real" \
+                    and code.startswith("get_linear(") and code.endswith(")"):
+                # v(idx) of a matrix variable: a v that is one row or one column at run
+                # time keeps its orientation (else the index's shape)
+                col = ".true." if t.orient == "col" else ".false."
+                return f"get_linear_vec({code[len('get_linear('):-1]}, {col})"
             if t.orient == "col":
                 return f"col_mat({code})"
             return f"row_mat({code})"
