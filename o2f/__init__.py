@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import ast as A
 from .fortran_lines import wrap_source
-from .rewrite import literal_rewrites, propagate_string_params, split_program
+from .rewrite import clone_string_params, literal_rewrites, propagate_string_params, split_program
 from .lexer import OctaveSyntaxError
 from .parser import parse
 from .translator import TranslateError, Translator, walk_nodes
@@ -871,6 +871,10 @@ def translate_source(src: str, name: str = "main", search_dirs=None) -> tuple[st
     if search_dirs:
         load_function_files(prog, [Path(d) for d in search_dirs])
     if propagate_string_params(prog):
+        literal_rewrites(prog)
+        if search_dirs:
+            load_function_files(prog, [Path(d) for d in search_dirs])
+    if clone_string_params(prog):
         literal_rewrites(prog)
         if search_dirs:
             load_function_files(prog, [Path(d) for d in search_dirs])

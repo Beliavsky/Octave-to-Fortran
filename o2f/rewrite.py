@@ -162,6 +162,13 @@ def spline_pp_rewrite(body: list) -> None:
                     and len(n.args) == 2 and isinstance(n.args[0], A.Id) and n.args[0].name == name:
                 n.base = A.Id("spline", n.line)
                 n.args = [copy.deepcopy(st.expr.args[0]), copy.deepcopy(st.expr.args[1]), n.args[1]]
+            if isinstance(n, A.Assign) and isinstance(n.expr, A.Index) \
+                    and isinstance(n.expr.base, A.Id) and n.expr.base.name == "unmkpp" \
+                    and len(n.expr.args) == 1 and isinstance(n.expr.args[0], A.Id) \
+                    and n.expr.args[0].name == name:
+                # [breaks, coefs, pieces, order] = unmkpp(pp)
+                n.expr = A.Index(A.Id("o2f_spline_unmkpp", n.line),
+                                 [copy.deepcopy(st.expr.args[0]), copy.deepcopy(st.expr.args[1])], n.line)
         for n in _walk(rest):
             if isinstance(n, A.Id) and n.name == name:
                 other = True
@@ -2093,8 +2100,111 @@ def propagate_string_params(prog) -> bool:
     return changed
 
 
-def _transform_reads(stmts, pname, lit):
-    """Replace reads of variable pname (not assignment targets) by the literal."""
+def _names_function(f, pname, functions) -> bool:
+    """Parameter pname of f is used as the name of a function: feval(pname, ...),
+    str2func(pname), or passed on to a function of the program."""
+    for n in _walk(f.body):
+        if isinstance(n, A.Index) and isinstance(n.base, A.Id) and n.args:
+            if n.base.name in ("feval", "str2func") and isinstance(n.args[0], A.Id) \
+                    and n.args[0].name == pname:
+                return True
+            if n.base.name in functions and any(isinstance(a, A.Id) and a.name == pname
+                                                for a in n.args):
+                return True
+    return False
+
+
+def clone_string_params(prog) -> bool:
+    """f(..., 'name', ...) from several places with different literals for a
+    parameter that f uses as a function name (feval(fname, x)) and never assigns:
+    a copy of f for each literal, with the literal in place of the parameter (a
+    recursive call passing the parameter on goes to the same copy)."""
+    import copy
+    from . import parser as P
+    changed_any = False
+    for _round in range(20):
+        changed = False
+        owners = [(None, prog.body)] + [(fn, f.body) for fn, f in prog.functions.items()]
+        bases = {id(n.base) for _, b in owners for n in _walk(b) if isinstance(n, A.Index)}
+        calls, handles, bare = {}, set(), set()
+        for owner, body in owners:
+            for n in _walk(body):
+                if id(n) in bases:
+                    continue
+                if isinstance(n, A.Index) and isinstance(n.base, A.Id) \
+                        and n.base.name in prog.functions:
+                    calls.setdefault(n.base.name, []).append((owner, n))
+                elif isinstance(n, A.FuncHandle):
+                    handles.add(n.name)
+                elif isinstance(n, A.Id) and n.name in prog.functions:
+                    bare.add(n.name)
+        for fname, cl in list(calls.items()):
+            if fname in handles or fname in bare:
+                continue
+            f = prog.functions[fname]
+            if "varargin" in f.params:
+                continue
+            for k, pname in enumerate(f.params):
+                if not _names_function(f, pname, prog.functions):
+                    continue
+                if any(_assigns_name(st, pname) for st in f.body):
+                    continue
+                if any(isinstance(n, (A.Index, A.CellIndex)) and isinstance(n.base, A.Id)
+                       and n.base.name == pname for n in _walk(f.body)):
+                    continue
+                def key(a):
+                    if isinstance(a, A.Str):
+                        return ("s", a.value)
+                    if isinstance(a, A.FuncHandle):
+                        return ("h", a.name)
+                    return None
+                lits, ok = set(), True
+                for owner, call in cl:
+                    a = call.args[k] if k < len(call.args) else None
+                    if key(a) is not None:
+                        lits.add(key(a))
+                    elif not (owner == fname and isinstance(a, A.Id) and a.name == pname):
+                        ok = False
+                        break
+                if not ok or not lits or all(kind == "h" for kind, _ in lits):
+                    continue
+                for kind, lit in sorted(lits):
+                    stem = re.sub(r"\W", "_", lit)[:20] or "s"
+                    cname = f"{fname}_{stem}"
+                    while cname in prog.functions:
+                        cname += "_"
+                    clone = copy.deepcopy(f)
+                    clone.name = cname
+                    for n in _walk(clone.body):
+                        if isinstance(n, A.AnonFunc):
+                            P._ANON_IDS += 1
+                            n.uid = P._ANON_IDS
+                        if isinstance(n, A.Index) and isinstance(n.base, A.Id) \
+                                and n.base.name == fname and k < len(n.args) \
+                                and isinstance(n.args[k], A.Id) and n.args[k].name == pname:
+                            n.base = A.Id(cname, n.base.line)
+                    if kind == "s":
+                        clone.body = _transform_reads(clone.body, pname, lit)
+                    else:
+                        clone.body = _transform_reads(clone.body, pname, lit, handle=True)
+                    prog.functions[cname] = clone
+                    for owner, call in cl:
+                        a = call.args[k]
+                        if owner != fname and key(a) == (kind, lit):
+                            call.base = A.Id(cname, call.base.line)
+                changed = True
+                break
+            if changed:
+                break
+        if not changed:
+            break
+        changed_any = True
+    return changed_any
+
+
+def _transform_reads(stmts, pname, lit, handle=False):
+    """Replace reads of variable pname (not assignment targets) by the literal (by
+    the function handle @lit if handle)."""
     def fix(node):
         if isinstance(node, list):
             return [fix(x) for x in node]
@@ -2103,7 +2213,7 @@ def _transform_reads(stmts, pname, lit):
         if not isinstance(node, A.Node):
             return node
         if isinstance(node, A.Id) and node.name == pname:
-            return A.Str(lit, node.line)
+            return A.FuncHandle(name=lit, line=node.line) if handle else A.Str(lit, node.line)
         for k, v in vars(node).items():
             if k == "targets":
                 continue

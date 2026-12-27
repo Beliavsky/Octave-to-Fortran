@@ -249,7 +249,7 @@ public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
 public :: get_linear_vec, quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87, gamma_oct
-public :: narrow_z, convhulln_m, eval_num, erf_oct, lgamma_oct, dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
+public :: spline_unmkpp, na_value, is_na_e, interp1_spline, narrow_z, convhulln_m, eval_num, erf_oct, lgamma_oct, dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -825,11 +825,23 @@ function i2s(i) result(s)
    s = itoa(int(i, int64))
 end function i2s
 
+real(dp) function na_value()
+   ! Octave's NA: a NaN with its own bit pattern (lo-ieee.h)
+   na_value = transfer(int(z'7FF840F440000000', int64), 1.0_dp)
+end function na_value
+
+elemental logical function is_na_e(x)
+   real(dp), intent(in) :: x
+   is_na_e = transfer(x, 1_int64) == int(z'7FF840F440000000', int64)
+end function is_na_e
+
 function special_str(x) result(s)
-   ! "NaN", "Inf", "-Inf"
+   ! "NaN", "NA", "Inf", "-Inf"
    real(dp), intent(in) :: x
    character(len=:), allocatable :: s
-   if (isnan_e(x)) then
+   if (is_na_e(x)) then
+      s = "NA"
+   else if (isnan_e(x)) then
       s = "NaN"
    else if (x > 0) then
       s = "Inf"
@@ -6825,12 +6837,16 @@ function interp1_m1(x, y, xi) result(yi)
 end function interp1_m1
 
 recursive real(dp) function interp1_0(x, y, xi) result(yi)
-   ! linear interpolation; NaN outside the data range (like Octave)
+   ! linear interpolation; NA outside the data range (like Octave)
    real(dp), intent(in) :: x(:), y(:), xi
    integer :: lo, hi, mid, n
    n = size(x)
-   if (isnan_e(xi) .or. xi < min(x(1), x(n)) .or. xi > max(x(1), x(n))) then
+   if (isnan_e(xi)) then
       yi = nan
+      return
+   end if
+   if (xi < min(x(1), x(n)) .or. xi > max(x(1), x(n))) then
+      yi = na_value()
       return
    end if
    if (x(n) < x(1)) then
@@ -16743,66 +16759,235 @@ subroutine unique_rows_sub(a, u, i, j)
 end subroutine unique_rows_sub
 
 function spline_eval(x, y, xi) result(yi)
-   ! cubic spline through (x, y) at xi: not-a-knot ends, or a clamped spline when
-   ! y has two more values than x (its first and last values are the end slopes)
+   ! spline(x, y, xi) as Octave 6's spline.m and ppval.m compute it: not-a-knot
+   ! ends, or a complete spline when y has two more values than x (its first and
+   ! last values are the end slopes)
    real(dp), intent(in) :: x(:), y(:), xi(:)
-   real(dp), allocatable :: yi(:), a(:,:), rhs(:), m(:), h(:), yy(:)
-   real(dp) :: s0, sn, t
-   integer :: n, i, k
-   logical :: clamped
-   n = size(x)
-   clamped = size(y) == n + 2
-   if (clamped) then
-      s0 = y(1)
-      sn = y(n + 2)
-      yy = y(2:n + 1)
-   else
-      yy = y
-   end if
+   real(dp), allocatable :: yi(:), brk(:), coef(:,:)
+   call spline_pp(x, y, brk, coef)
+   yi = ppval_v(brk, coef, xi)
+end function spline_eval
+
+subroutine spline_unmkpp(x, y, brk, coef, pieces, order)
+   ! [breaks, coefs, pieces, order] = unmkpp(spline(x, y))
+   real(dp), intent(in) :: x(:), y(:)
+   real(dp), allocatable, intent(out) :: brk(:), coef(:,:)
+   integer, intent(out), optional :: pieces, order
+   call spline_pp(x, y, brk, coef)
+   if (present(pieces)) pieces = size(coef, 1)
+   if (present(order)) order = size(coef, 2)
+end subroutine spline_unmkpp
+
+function interp1_spline(x, y, xi) result(yi)
+   ! interp1(x, y, xi, 'spline'): the spline, NA outside the data range
+   real(dp), intent(in) :: x(:), y(:), xi(:)
+   real(dp), allocatable :: yi(:)
+   yi = spline_eval(x, y, xi)
+   where (xi < minval(x) .or. xi > maxval(x)) yi = na_value()
+end function interp1_spline
+
+function ppval_v(brk, coef, xi) result(yi)
+   ! ppval of a scalar piecewise polynomial (Octave's ppval.m: the interval by
+   ! lookup(breaks, xi, "lr"), then Horner's rule in xi - breaks(i))
+   real(dp), intent(in) :: brk(:), coef(:,:), xi(:)
+   real(dp), allocatable :: yi(:)
+   real(dp) :: dx
+   integer :: i, j, k, nb
+   nb = size(brk)
    allocate(yi(size(xi)))
-   if (n < 2) then
-      yi = yy(1)
-      return
+   do i = 1, size(xi)
+      if (xi(i) /= xi(i)) then
+         yi(i) = xi(i)
+         cycle
+      end if
+      j = 1
+      do k = 2, nb - 1
+         if (xi(i) >= brk(k)) j = k
+      end do
+      dx = xi(i) - brk(j)
+      yi(i) = coef(j, 1)
+      do k = 2, size(coef, 2)
+         yi(i) = yi(i) * dx
+         yi(i) = yi(i) + coef(j, k)
+      end do
+   end do
+end function ppval_v
+
+subroutine spline_pp(x_in, y_in, brk, coef)
+   ! the pp form of Octave 6's spline.m (breaks; coefficients d c b a by columns,
+   ! fewer for 2 or 3 points)
+   real(dp), intent(in) :: x_in(:), y_in(:)
+   real(dp), allocatable, intent(out) :: brk(:), coef(:,:)
+   real(dp), allocatable :: x(:), a(:), b(:), c(:), d(:), h(:), g(:), dg(:), ldg(:), &
+                            udg(:), sol(:), xs(:)
+   integer, allocatable :: idx(:)
+   real(dp) :: dfs, dfe, dd, cc, bb
+   integer :: n, i
+   logical :: complete
+   x = x_in
+   n = size(x)
+   if (n < 2) call error_stop("spline: requires at least 2 points")
+   complete = size(y_in) == n + 2
+   if (complete) then
+      dfs = y_in(1)
+      dfe = y_in(n + 2)
+      a = y_in(2:n + 1)
+   else
+      a = y_in
+   end if
+   if (any(x(2:n) < x(1:n-1))) then
+      call sort_index(x, .false., xs, idx)
+      x = xs
+      a = a(idx)
    end if
    h = x(2:n) - x(1:n-1)
-   allocate(a(n, n), source=0.0_dp)
-   allocate(rhs(n), source=0.0_dp)
-   do i = 2, n - 1
-      a(i, i-1) = h(i-1)
-      a(i, i) = 2.0_dp * (h(i-1) + h(i))
-      a(i, i+1) = h(i)
-      rhs(i) = 6.0_dp * ((yy(i+1) - yy(i)) / h(i) - (yy(i) - yy(i-1)) / h(i-1))
-   end do
-   if (clamped) then
-      a(1, 1:2) = [2.0_dp * h(1), h(1)]
-      rhs(1) = 6.0_dp * ((yy(2) - yy(1)) / h(1) - s0)
-      a(n, n-1:n) = [h(n-1), 2.0_dp * h(n-1)]
-      rhs(n) = 6.0_dp * (sn - (yy(n) - yy(n-1)) / h(n-1))
-   else if (n == 2) then
-      ! a straight line
-      a(1, 1) = 1.0_dp
-      a(2, 2) = 1.0_dp
-   else if (n == 3) then
-      ! not-a-knot with three points: the parabola through them
-      a(1, 1:3) = [1.0_dp, -1.0_dp, 0.0_dp]
-      a(3, 1:3) = [0.0_dp, 1.0_dp, -1.0_dp]
-   else
-      a(1, 1:3) = [h(2), -(h(1) + h(2)), h(1)]
-      a(n, n-2:n) = [h(n-1), -(h(n-2) + h(n-1)), h(n-2)]
-   end if
-   m = solve(a, rhs)
-   do k = 1, size(xi)
-      t = xi(k)
-      i = 1
-      do while (i < n - 1)
-         if (t < x(i + 1)) exit
-         i = i + 1
+   if (complete) then
+      if (n == 2) then
+         dd = (dfs + dfe) / ipow(x(2) - x(1), 2) + 2.0_dp * (a(1) - a(2)) / ipow(x(2) - x(1), 3)
+         cc = (-2.0_dp * dfs - dfe) / (x(2) - x(1)) - 3.0_dp * (a(1) - a(2)) / ipow(x(2) - x(1), 2)
+         brk = x
+         allocate(coef(1, 4))
+         coef(1, :) = [dd, cc, dfs, a(1)]
+         return
+      end if
+      allocate(g(n))
+      g(1) = (a(2) - a(1)) / h(1) - dfs
+      do i = 2, n - 1
+         g(i) = (a(i + 1) - a(i)) / h(i) - (a(i) - a(i - 1)) / h(i - 1)
       end do
-      yi(k) = m(i) * (x(i+1) - t)**3 / (6.0_dp * h(i)) + m(i+1) * (t - x(i))**3 / (6.0_dp * h(i)) &
-         + (yy(i) / h(i) - m(i) * h(i) / 6.0_dp) * (x(i+1) - t) &
-         + (yy(i+1) / h(i) - m(i+1) * h(i) / 6.0_dp) * (t - x(i))
+      g(n) = dfe - (a(n) - a(n - 1)) / h(n - 1)
+      allocate(dg(n))
+      dg(1) = h(1) / 3.0_dp
+      do i = 2, n - 1
+         dg(i) = (h(i - 1) + h(i)) / 3.0_dp
+      end do
+      dg(n) = h(n - 1) / 3.0_dp
+      c = tridiag_solve_oct(h / 6.0_dp, dg, h / 6.0_dp, g / 2.0_dp)
+   else if (n == 2) then
+      bb = (a(2) - a(1)) / (x(2) - x(1))
+      brk = x
+      allocate(coef(1, 2))
+      coef(1, :) = [bb, a(1)]
+      return
+   else if (n == 3) then
+      cc = (a(1) - a(3)) / ((x(3) - x(1)) * (x(2) - x(3))) &
+           + (a(2) - a(1)) / ((x(2) - x(1)) * (x(2) - x(3)))
+      bb = (a(2) - a(1)) * (x(3) - x(1)) / ((x(2) - x(1)) * (x(3) - x(2))) &
+           + (a(1) - a(3)) * (x(2) - x(1)) / ((x(3) - x(1)) * (x(3) - x(2)))
+      brk = [minval(x), maxval(x)]
+      allocate(coef(1, 3))
+      coef(1, :) = [cc, bb, a(1)]
+      return
+   else
+      allocate(g(n - 2), source=0.0_dp)
+      g(1) = 3.0_dp / (h(1) + h(2)) * (a(3) - a(2) - h(2) / h(1) * (a(2) - a(1)))
+      g(n - 2) = 3.0_dp / (h(n - 1) + h(n - 2)) &
+                 * (h(n - 2) / h(n - 1) * (a(n) - a(n - 1)) - (a(n - 1) - a(n - 2)))
+      if (n > 4) then
+         do i = 2, n - 3
+            g(i) = 3.0_dp * (a(i + 2) - a(i + 1)) / h(i + 1) - 3.0_dp * (a(i + 1) - a(i)) / h(i)
+         end do
+         dg = 2.0_dp * (h(1:n - 2) + h(2:n - 1))
+         dg(1) = dg(1) - h(1)
+         dg(n - 2) = dg(n - 2) - h(n - 1)
+         ldg = h(2:n - 2)
+         udg = h(2:n - 2)
+         udg(1) = udg(1) - h(1)
+         ldg(n - 3) = ldg(n - 3) - h(n - 1)
+      else
+         dg = [h(1) + 2.0_dp * h(2), 2.0_dp * h(2) + h(3)]
+         ldg = [h(2) - h(3)]
+         udg = [h(2) - h(1)]
+      end if
+      sol = tridiag_solve_oct(ldg, dg, udg, g)
+      allocate(c(n))
+      c(2:n - 1) = sol
+      c(1) = c(2) + h(1) / h(2) * (c(2) - c(3))
+      c(n) = c(n - 1) + h(n - 1) / h(n - 2) * (c(n - 1) - c(n - 2))
+   end if
+   b = (a(2:n) - a(1:n - 1)) / h - h / 3.0_dp * (c(2:n) + 2.0_dp * c(1:n - 1))
+   d = (c(2:n) - c(1:n - 1)) / (3.0_dp * h)
+   brk = x
+   allocate(coef(n - 1, 4))
+   coef(:, 1) = d
+   coef(:, 2) = c(1:n - 1)
+   coef(:, 3) = b
+   coef(:, 4) = a(1:n - 1)
+end subroutine spline_pp
+
+function tridiag_solve_oct(dl_in, d_in, du_in, b) result(x)
+   ! Octave's \ for a sparse tridiagonal matrix (sub-, main and super-diagonal):
+   ! LAPACK's dptsv when it is symmetric with a positive diagonal (dgtsv if that
+   ! fails), else dgtsv
+   real(dp), intent(in) :: dl_in(:), d_in(:), du_in(:), b(:)
+   real(dp), allocatable :: x(:), dl(:), d(:), du(:), e(:)
+   real(dp) :: fact, temp, ei
+   integer :: n, i
+   logical :: pd
+   n = size(d_in)
+   x = b
+   if (n == 1) then
+      x(1) = b(1) / d_in(1)
+      return
+   end if
+   if (all(dl_in == du_in) .and. all(d_in > 0.0_dp)) then
+      ! dpttrf and dptts2
+      d = d_in
+      e = dl_in
+      pd = .true.
+      do i = 1, n - 1
+         if (d(i) <= 0.0_dp) then
+            pd = .false.
+            exit
+         end if
+         ei = e(i)
+         e(i) = ei / d(i)
+         d(i + 1) = d(i + 1) - e(i) * ei
+      end do
+      if (pd .and. d(n) > 0.0_dp) then
+         do i = 2, n
+            x(i) = x(i) - x(i - 1) * e(i - 1)
+         end do
+         x(n) = x(n) / d(n)
+         do i = n - 1, 1, -1
+            x(i) = x(i) / d(i) - x(i + 1) * e(i)
+         end do
+         return
+      end if
+      x = b
+   end if
+   ! dgtsv (one right-hand side)
+   dl = dl_in
+   d = d_in
+   du = du_in
+   do i = 1, n - 1
+      if (abs(d(i)) >= abs(dl(i))) then
+         if (d(i) == 0.0_dp) call error_stop("spline: singular system")
+         fact = dl(i) / d(i)
+         d(i + 1) = d(i + 1) - fact * du(i)
+         x(i + 1) = x(i + 1) - fact * x(i)
+         dl(i) = 0.0_dp
+      else
+         fact = d(i) / dl(i)
+         d(i) = dl(i)
+         temp = d(i + 1)
+         d(i + 1) = du(i) - fact * temp
+         if (i < n - 1) then
+            dl(i) = du(i + 1)
+            du(i + 1) = -fact * dl(i)
+         end if
+         du(i) = temp
+         temp = x(i)
+         x(i) = x(i + 1)
+         x(i + 1) = temp - fact * x(i + 1)
+      end if
    end do
-end function spline_eval
+   x(n) = x(n) / d(n)
+   x(n - 1) = (x(n - 1) - du(n - 1) * x(n)) / d(n - 1)
+   do i = n - 2, 1, -1
+      x(i) = (x(i) - du(i) * x(i + 1) - dl(i) * x(i + 2)) / d(i)
+   end do
+end function tridiag_solve_oct
 
 function mat2str_bool(x, sep) result(s)
    ! mat2str of a logical vector: [true false ...]
