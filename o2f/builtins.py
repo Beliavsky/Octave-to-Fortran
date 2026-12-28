@@ -1072,6 +1072,10 @@ def _builtin(self, name: str, args: list):
         x, y = (_ex(f"reshape({e.code}, [size({e.code})])", vec("real", "col"))
                 if e.t.rank == 2 else e for e in (x, y))
         return _ex(f"delaunay2({x.code}, {y.code})", mat("real"))
+    if name in ("delaunay", "delaunayn") and nargs == 2 and exs[0].t.rank == 2 \
+            and exs[1].t.base in ("cell", "char"):
+        # Qhull options (a cell of strings, or a string) are ignored
+        return builtin(self, name, args[:1])
     if name in ("delaunay", "delaunayn") and nargs == 1:
         p = self.to_real(self.to_num(exs[0]))
         if p.t.rank != 2:
@@ -1718,6 +1722,8 @@ def _builtin(self, name: str, args: list):
         if e.t.rank == 0:
             code = f"datevec({code})"
         return _ex(f"datestr({code})", CHAR)
+    if name == "version" and nargs == 1 and _is_str(args[0]) and args[0].value == "-release":
+        return _ex('""', CHAR)          # Octave has no MATLAB release name
     if name == "version" and nargs == 0:
         return _ex('"6.2.0"', CHAR)
     if name == "nargin" or name == "nargout":
@@ -2687,6 +2693,14 @@ def _builtin(self, name: str, args: list):
         if nargs == 2 and x.t.rank == 1:
             k = self.to_int(self.to_num(exs[1])).code
             return _ex(f"diff_k({self.to_real(x).code}, {k})", T("real", 1, x.t.orient))
+        if nargs == 2 and x.t.rank == 2 and isinstance(args[1], A.Num) \
+                and args[1].text.isdigit() and 1 <= int(args[1].text) <= 4:
+            # diff(X, k) of a matrix: k differences along its first dimension
+            y = self.to_real(x) if x.t.base in ("int", "bool") else x
+            code = y.code
+            for _ in range(int(args[1].text)):
+                code = f"diff({code})"
+            return _ex(code, y.t)
         if nargs > 1:
             raise TranslateError("diff with an order argument is not supported")
         if x.t.rank == 0:

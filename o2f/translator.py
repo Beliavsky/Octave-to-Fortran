@@ -2469,6 +2469,10 @@ class Translator:
             x = self.expr(e.args[0])
             if x.t.known and x.t.base != "struct":
                 return False
+            if x.t.known and x.t.base == "struct" and len(e.args) == 2 \
+                    and isinstance(e.args[1], A.Str) and x.t.target is not None \
+                    and e.args[1].value not in self.sdef(x.t.target).fields:
+                return False      # a field the program never sets on this struct
         v = self.const_type_test(e)
         if v is not None:
             return v
