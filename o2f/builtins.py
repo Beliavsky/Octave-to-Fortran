@@ -853,6 +853,15 @@ def _undefined_call(self, name: str):
 
 
 def builtin(self, name: str, args: list):
+    # functions that are not translated: a call stops the program (their arguments
+    # are not translated either)
+    if name in _UNTRANSLATED_SOLVERS and self.lookup_var(name)[0] is None:
+        return _untranslated_solver(self, name, 1)[0]
+    if name in ("ilu", "ichol") and self.lookup_var(name)[0] is None:
+        return _untranslated_factor(self, name)
+    if name in ("symamd", "colamd", "amd", "symrcm", "colperm") and self.lookup_var(name)[0] is None:
+        self.warn(f"{name} is not translated: the program stops if it is called")
+        return _ex(f'[error_value("{name}: not supported by the translation")]', vec("real", "row"))
     try:
         return _builtin(self, name, args)
     except TranslateError:
@@ -3376,8 +3385,29 @@ def builtin_multi(self, name: str, args: list, nout: int):
         return ("exprs", [ex] * nout)
 
 
+# Krylov solvers that are not translated: a call stops the program (with a message)
+_UNTRANSLATED_SOLVERS = {"pcg", "bicg", "bicgstab", "cgs", "pcr", "qmr", "tfqmr"}
+
+
+def _untranslated_solver(self, name: str, nout: int):
+    self.warn(f"{name} is not translated: the program stops if it is called")
+    stop = f'error_value("{name}: not supported by the translation")'
+    types = [vec("real", "col"), REAL, REAL, REAL, vec("real", "col")]
+    return [_ex(f"[{stop}]" if t.rank else stop, t) for t in types[:nout]]
+
+
+def _untranslated_factor(self, name: str):
+    self.warn(f"{name} is not translated: the program stops if it is called")
+    return _ex(f'reshape([error_value("{name}: not supported by the translation")], [1, 1])',
+               mat("real"))
+
+
 def _builtin_multi(self, name: str, args: list, nout: int):
     from .translator import Ex, unknown
+    if name in _UNTRANSLATED_SOLVERS and 1 <= nout <= 5:
+        return ("exprs", _untranslated_solver(self, name, nout))
+    if name in ("ilu", "ichol") and 1 <= nout <= 3:
+        return ("exprs", [_untranslated_factor(self, name)] * nout)
     if name == "o2f_spline_unmkpp" and 1 <= nout <= 4:
         # [breaks, coefs, pieces, order] = unmkpp(spline(x, y))
         x, y = (self.to_real(self.to_num(self.expr(a))) for a in args)
