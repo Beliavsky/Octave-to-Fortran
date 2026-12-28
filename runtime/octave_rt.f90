@@ -801,6 +801,7 @@ subroutine error_stop(msg)
    if (len(msg) == 0) return        ! error('') does nothing in Octave
    flush(output_unit)
    write(error_unit, '(a)') "error: " // msg
+   flush(error_unit)       ! before the run time's own messages (stderr may be a file)
    error stop 1
 end subroutine error_stop
 
@@ -808,6 +809,7 @@ subroutine warning(msg)
    character(len=*), intent(in) :: msg
    flush(output_unit)
    write(error_unit, '(a)') "warning: " // msg
+   flush(error_unit)
 end subroutine warning
 
 ! ====================================================================== number formatting
@@ -13124,6 +13126,7 @@ real(dp) function scalar_product(a, b)
    end if
    if (size(a) /= 1 .or. size(b) /= 1) then
       write(error_unit, '(a)') "error: operator *: nonconformant arguments"
+      flush(error_unit)
       error stop 1
    end if
    scalar_product = a(1) * b(1)
@@ -13142,6 +13145,7 @@ complex(dp) function scalar_product_z(a, b)
    end if
    if (size(a) /= 1 .or. size(b) /= 1) then
       write(error_unit, '(a)') "error: operator *: nonconformant arguments"
+      flush(error_unit)
       error stop 1
    end if
    scalar_product_z = a(1) * b(1)
@@ -17574,6 +17578,7 @@ function rcond_m(a) result(rc)
    real(dp) :: na, nb
    if (size(a, 1) /= size(a, 2)) then
       write(error_unit, '(a)') "error: rcond: A must be a square matrix"
+      flush(error_unit)
       error stop 1
    end if
    if (size(a) == 0) then
@@ -18532,6 +18537,7 @@ function delaunay2(x, y) result(t)
    n = size(x)
    if (size(y) /= n) then
       write(error_unit, '(a)') "error: delaunay: X and Y must be the same size"
+      flush(error_unit)
       error stop 1
    end if
    if (n < 3) then
@@ -18648,6 +18654,7 @@ function delaunayn_m(p) result(t)
    real(dp), allocatable :: t(:,:)
    if (size(p, 2) /= 2) then
       write(error_unit, '(a)') "error: delaunayn: only points in the plane are supported"
+      flush(error_unit)
       error stop 1
    end if
    t = delaunay2(p(:, 1), p(:, 2))
@@ -18682,6 +18689,7 @@ function accum_sum(k, v, n) result(a)
    integer :: j, m
    if (size(v) /= 1 .and. size(v) /= size(k)) then
       write(error_unit, '(a)') "error: accumarray: dimension mismatch"
+      flush(error_unit)
       error stop 1
    end if
    m = n
@@ -18693,10 +18701,12 @@ function accum_sum(k, v, n) result(a)
    do j = 1, size(k)
       if (k(j) < 1.0_dp .or. k(j) /= aint(k(j))) then
          write(error_unit, '(a)') "error: accumarray: subscripts must be positive integers"
+         flush(error_unit)
          error stop 1
       end if
       if (nint(k(j)) > m) then
          write(error_unit, '(a)') "error: accumarray: dimensions mismatch"
+         flush(error_unit)
          error stop 1
       end if
       if (size(v) == 1) then
@@ -18717,6 +18727,7 @@ subroutine ismember_rows(a, s, tf, loc)
    allocate(loc(size(a, 1)), source=0.0_dp)
    if (size(a, 2) /= size(s, 2)) then
       write(error_unit, '(a)') "error: ismember: number of columns in A and S must match"
+      flush(error_unit)
       error stop 1
    end if
    do i = 1, size(a, 1)
@@ -18772,6 +18783,7 @@ real(dp) function norm_p(x, p)
       norm_p = maxval(sum(abs(x), 2))
    else
       write(error_unit, '(a)') "error: norm: only P = 1, 2 or Inf is supported for a matrix"
+      flush(error_unit)
       error stop 1
    end if
 end function norm_p
@@ -18790,10 +18802,12 @@ real(dp) function norm_s(x, p)
          norm_s = minval(abs(x))
       else
          write(error_unit, '(a)') "error: norm: unrecognized option: -inf"
+         flush(error_unit)
          error stop 1
       end if
    case default
       write(error_unit, '(a)') "error: norm: unrecognized option: " // p
+      flush(error_unit)
       error stop 1
    end select
 end function norm_s
@@ -19038,6 +19052,7 @@ function expm_m(a) result(e)
    n = size(a, 1)
    if (n /= size(a, 2)) then
       write(error_unit, '(a)') "error: expm: A must be a square matrix"
+      flush(error_unit)
       error stop 1
    end if
    if (n == 0) then
@@ -19103,6 +19118,7 @@ function expm_z(a) result(e)
    n = size(a, 1)
    if (n /= size(a, 2)) then
       write(error_unit, '(a)') "error: expm: A must be a square matrix"
+      flush(error_unit)
       error stop 1
    end if
    if (n == 0) then
@@ -19401,6 +19417,7 @@ function gemm_o(a, b) result(c)
    real(dp) :: s
    if (size(a, 2) /= size(b, 1)) then
       write(error_unit, '(a)') "error: operator *: nonconformant arguments"
+      flush(error_unit)
       error stop 1
    end if
    if (real(size(a, 1), dp) * size(b, 2) * size(a, 2) > 2.0e7_dp) then
@@ -19599,8 +19616,11 @@ subroutine addpath_warn(dir, fname, line, col)
    if (there) return
    flush(output_unit)
    write(error_unit, '(a)') "warning: addpath: " // dir // ": No such file or directory"
+   flush(error_unit)
    write(error_unit, '(a)') "warning: called from"
+   flush(error_unit)
    write(error_unit, '(a)') "    " // fname // " at line " // i2s(line) // " column " // i2s(col)
+   flush(error_unit)
    write(error_unit, '(a)') ""
    flush(error_unit)
 end subroutine addpath_warn
