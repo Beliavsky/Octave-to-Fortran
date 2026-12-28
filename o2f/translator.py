@@ -3651,6 +3651,20 @@ class Translator:
                     code = f"char_vcat({code}, {pc})"
                 return Ex(code, CHARMAT)
             return self.char_matrix([self.char_row(r) for r in rows], e.rows)
+        if any(x.t.base == "cell" for x in allx) and len(rows) == 1 \
+                and all(x.t.base in ("cell", "char") for x in allx):
+            # [c, 'text']: the text is one more element of the cell array
+            t0 = None
+            codes = []
+            for x in allx:
+                if x.t.base == "char":
+                    codes.append(f"[{self.cell_values([x], CHAR)[0]}]")
+                    xt = T("cell", 1, "row", None, CHAR)
+                else:
+                    codes.append(x.code)
+                    xt = x.t
+                t0 = xt if t0 is None else self.join_t(t0, xt)
+            return Ex(self.nest("cell_cat", codes), t0)
         if any(x.t.base == "char" for x in allx):
             parts = []
             for x in allx:
@@ -4050,6 +4064,11 @@ class Translator:
                 # v(:) is a column; v(1, :) of a row (v(:, 1) of a column) is v itself
                 return Ex(v, T(t.base, 1, "col" if nd == 1 else t.orient))
             if k == "mask":
+                mt = getattr(self, "last_mask_type", None)
+                if mt is not None and mt.rank == 2:
+                    # a logical matrix (one row or column at run time) picks elements
+                    # of a vector: its elements in column order
+                    return Ex(f"pack({v}, reshape({subs[0]}, [size({subs[0]})]))", t)
                 return Ex(f"pack({v}, {subs[0]})", t)
             m = _matrix_subscript(subs[0]) if k == "vector" and nd == 1 else None
             if m is not None and t.base in ("int", "real", "bool", "complex"):

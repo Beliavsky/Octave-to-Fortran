@@ -465,6 +465,8 @@ def statement_builtin(self, name: str, args: list, printed: bool):
         return
     if name == "delete":
         f = self.expr(args[0])
+        if f.t.base != "char":
+            return                      # a graphics object: drawing is not translated
         self.flush_pre()
         self.emit(f"call delete_file({f.code})")
         return
@@ -2471,6 +2473,27 @@ def _builtin(self, name: str, args: list):
         return _ex(f"hilb_m({self.to_int(exs[0]).code})", mat("real"))
     if name == "magic" and nargs == 1:
         return _ex(f"magic({self.to_int(exs[0]).code})", mat("real"))
+    if name == "pow2" and nargs in (1, 2):
+        # pow2(x) = 2.^x, pow2(f, e) = f .* 2.^e
+        line = getattr(args[0], "line", 0)
+        if nargs == 1:
+            return self.expr(A.BinOp(op=".^", left=A.Num("2", line), right=args[0], line=line))
+        # pow2(f, e): ldexp (std::ldexp(f, int(e)) in Octave)
+        f_, e_ = (self.to_real(self.to_num(e)) for e in exs[:2])
+        rank = max(f_.t.rank, e_.t.rank)
+        rt = f_.t if f_.t.rank == rank else e_.t
+        return _ex(f"scale({f_.code}, int({e_.code}))", T("real", rank, rt.orient))
+    if name == "bitshift" and nargs == 3:
+        # bitshift(a, n, N): the result keeps its low N bits
+        if _is_str(args[2]):
+            self.warn("bitshift with a class name: Octave stops at the call")
+            return _ex('error_value("bitshift: N must be a scalar integer")', REAL)
+        a, b, nb = (self.to_num(e) for e in exs[:3])
+        rank = max(a.t.rank, b.t.rank)
+        rt = a.t if a.t.rank == rank else b.t
+        code = (f"real(iand(ishft(int({a.code}, int64), int({b.code})), "
+                f"ishft(1_int64, int({nb.code})) - 1_int64), dp)")
+        return _ex(code, T("real", rank, rt.orient))
     if name in ("bitget", "bitand", "bitor", "bitxor", "bitshift") and nargs == 2:
         a, b = (self.to_num(e) for e in exs[:2])
         if "complex" in (a.t.base, b.t.base):
@@ -2649,6 +2672,8 @@ def _builtin(self, name: str, args: list):
             raise TranslateError("diff with an order argument is not supported")
         if x.t.rank == 0:
             return _ex("[real(dp) ::]", vec("real"))
+        if x.t.rank == 2 and x.t.base in ("int", "bool"):
+            x = self.to_real(x)         # (the matrix difference is of reals)
         return _ex(f"diff({x.code})", x.t)
     if name == "unique" and any(_is_str(a) and a.value == "rows" for a in args[1:]) \
             and exs[0].t.rank == 2:
