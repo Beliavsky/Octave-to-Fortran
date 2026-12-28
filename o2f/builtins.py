@@ -1447,7 +1447,7 @@ def _builtin(self, name: str, args: list):
         # x = gmres(...): the other outputs go to temporaries
         outs = _gmres_call(self, args, 1)
         if outs[0] == "exprs":
-            return unknown()
+            return outs[1][0]
         _, fn, argc, types = outs
         tmps = [self.temp_for(t) for t in types]
         self.pre.append(f"call {fn}({', '.join(argc + tmps)}, verbose=.true.)")
@@ -3344,8 +3344,11 @@ def _gmres_call(self, args, nout):
     from .translator import unknown
     def empty(i):
         return i >= len(args) or isinstance(args[i], A.Matrix) and not args[i].rows
-    if not 2 <= len(args) <= 8 or not (empty(5) and empty(6)):
-        raise TranslateError("gmres is supported without preconditioners (M1, M2 = [])")
+    if 2 <= len(args) <= 8 and not (empty(5) and empty(6)):
+        # preconditioned gmres is not translated: a call stops the program
+        return ("exprs", _untranslated_solver(self, "gmres", nout))
+    if not 2 <= len(args) <= 8:
+        raise TranslateError("gmres needs between 2 and 8 arguments")
     self.sparse_ok(args[0])
     a = self.expr(args[0])
     bx = self.expr(args[1])
