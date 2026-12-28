@@ -552,6 +552,15 @@ def assign_path(self, tgt, rhs, line: int, printed: bool):
     if ex.t.base == "func":
         raise _err("function handles in structs or cells are not supported", line)
     cur = owner.vars.get(root, UNKNOWN)
+    c0 = self.canon(cur)
+    if path[0][0] == "field" and c0.base in ("real", "int", "bool", "complex"):
+        # x.f = ... of a number: Octave stops (a graphics handle here, often)
+        what = "scalar" if c0.rank == 0 else "matrix"
+        if self.mode == "emit":
+            self.flush_pre()
+            self.emit(f'call error_stop("{what} cannot be indexed with .")')
+        self.stmt_stops = True
+        return
     new = self.path_type(cur, path, ex.t, ("var", id(owner), root), line)
     self.set_var(owner, root, new, line)
     t = self.canon(owner.vars.get(root, UNKNOWN))
