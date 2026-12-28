@@ -249,7 +249,7 @@ public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
 public :: get_linear_vec, quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87, gamma_oct
-public :: load_mat, spline_unmkpp, na_value, is_na_e, interp1_spline, narrow_z, convhulln_m, eval_num, erf_oct, lgamma_oct, dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
+public :: tsearch_m, tsearchn_m, load_mat, spline_unmkpp, na_value, is_na_e, interp1_spline, narrow_z, convhulln_m, eval_num, erf_oct, lgamma_oct, dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -16818,6 +16818,113 @@ function spline_eval(x, y, xi) result(yi)
    call spline_pp(x, y, brk, coef)
    yi = ppval_v(brk, coef, xi)
 end function spline_eval
+
+function tsearch_m(x, y, t, xi, yi) result(values)
+   ! tsearch(x, y, t, xi, yi) as Octave's tsearch.cc: the last triangle found is
+   ! tried first, then each triangle in turn (bounding boxes, then barycentric
+   ! coordinates with tolerance 1e-12)
+   real(dp), intent(in) :: x(:), y(:), t(:,:), xi(:), yi(:)
+   real(dp), allocatable :: values(:)
+   real(dp), parameter :: eps = 1.0e-12_dp
+   real(dp), allocatable :: minx(:), maxx(:), miny(:), maxy(:)
+   real(dp) :: x0, y0, a11, a12, a21, a22, det, xt, yt, dx1, dx2, c1, c2
+   integer :: nelem, k, kp, e(3)
+   nelem = size(t, 1)
+   allocate(minx(nelem), maxx(nelem), miny(nelem), maxy(nelem), values(size(xi)))
+   do k = 1, nelem
+      e = nint(t(k, 1:3))
+      minx(k) = min(x(e(1)), x(e(2)), x(e(3))) - eps
+      maxx(k) = max(x(e(1)), x(e(2)), x(e(3))) + eps
+      miny(k) = min(y(e(1)), y(e(2)), y(e(3))) - eps
+      maxy(k) = max(y(e(1)), y(e(2)), y(e(3))) + eps
+   end do
+   x0 = 0; y0 = 0; a11 = 0; a12 = 0; a21 = 0; a22 = 0; det = 0
+   k = nelem + 1
+   do kp = 1, size(xi)
+      xt = xi(kp)
+      yt = yi(kp)
+      if (k <= nelem) then
+         dx1 = xt - x0
+         dx2 = yt - y0
+         c1 = (a22 * dx1 - a21 * dx2) / det
+         c2 = (-a12 * dx1 + a11 * dx2) / det
+         if (c1 >= -eps .and. c2 >= -eps .and. (c1 + c2) <= (1 + eps)) then
+            values(kp) = k
+            cycle
+         end if
+      end if
+      do k = 1, nelem
+         if (xt >= minx(k) .and. xt <= maxx(k) .and. yt >= miny(k) .and. yt <= maxy(k)) then
+            e = nint(t(k, 1:3))
+            x0 = x(e(1))
+            y0 = y(e(1))
+            a11 = x(e(2)) - x0
+            a12 = y(e(2)) - y0
+            a21 = x(e(3)) - x0
+            a22 = y(e(3)) - y0
+            det = a11 * a22 - a21 * a12
+            dx1 = xt - x0
+            dx2 = yt - y0
+            c1 = (a22 * dx1 - a21 * dx2) / det
+            c2 = (-a12 * dx1 + a11 * dx2) / det
+            if (c1 >= -eps .and. c2 >= -eps .and. (c1 + c2) <= (1 + eps)) then
+               values(kp) = k
+               exit
+            end if
+         end if
+      end do
+      if (k > nelem) values(kp) = nan
+   end do
+end function tsearch_m
+
+function tsearchn_m(x, t, xi) result(idx)
+   ! tsearchn(x, t, xi) in the plane as Octave's tsearchn.m: for each triangle in
+   ! turn, the points not yet placed whose barycentric coordinates (cart2bary: a
+   ! right division, LU with partial pivoting) are all >= -1e-12; NaN for none
+   real(dp), intent(in) :: x(:,:), t(:,:), xi(:,:)
+   real(dp), allocatable :: idx(:)
+   logical, allocatable :: done(:)
+   real(dp) :: a11, a12, a21, a22, b1, b2, l, u22, y1, y2, c(3)
+   integer :: i, k, v(3)
+   logical :: swap
+   if (size(x, 2) /= 2) call error_stop("tsearchn: only points in the plane are supported")
+   allocate(idx(size(xi, 1)), done(size(xi, 1)))
+   idx = nan
+   done = .false.
+   do i = 1, size(t, 1)
+      v = nint(t(i, 1:3))
+      ! A' (columns T1 - T3 and T2 - T3); the system A' y = (P - T3)'
+      a11 = x(v(1), 1) - x(v(3), 1)
+      a21 = x(v(1), 2) - x(v(3), 2)
+      a12 = x(v(2), 1) - x(v(3), 1)
+      a22 = x(v(2), 2) - x(v(3), 2)
+      swap = abs(a21) > abs(a11)
+      if (swap) then
+         l = a11 / a21
+         u22 = a12 - l * a22
+      else
+         l = a21 / a11
+         u22 = a22 - l * a12
+      end if
+      do k = 1, size(xi, 1)
+         if (done(k)) cycle
+         b1 = xi(k, 1) - x(v(3), 1)
+         b2 = xi(k, 2) - x(v(3), 2)
+         if (swap) then
+            y2 = (b1 - l * b2) / u22
+            y1 = (b2 - a22 * y2) / a21
+         else
+            y2 = (b2 - l * b1) / u22
+            y1 = (b1 - a12 * y2) / a11
+         end if
+         c = [y1, y2, 1.0_dp - (y1 + y2)]
+         if (all(c >= -1.0e-12_dp)) then
+            idx(k) = i
+            done(k) = .true.
+         end if
+      end do
+   end do
+end function tsearchn_m
 
 subroutine load_mat(name)
    ! load of a .mat file: Octave's error when the file is missing; reading MAT files

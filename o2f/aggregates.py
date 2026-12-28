@@ -692,6 +692,10 @@ def aggregate_builtin(self, name: str, args: list, node):
             return Ex(".true." if ok else ".false.", T("bool"))
         if x.t.base != "struct" and name == "isfield":
             return Ex(".false.", T("bool"))       # isfield of a non-struct is false
+        if x.t.base != "struct" and name == "fieldnames":
+            # Octave stops if the call is made (often guarded by isstruct/isempty)
+            self.pre.append('call error_stop("fieldnames: Invalid input argument")')
+            return Ex("[cell_t ::]", T("cell", 1, "col", None, T("char")))
         if x.t.base != "struct":
             raise _err(f"{name} of a value that is not a struct")
         fields = list(self.sdef(x.t.target).fields)
