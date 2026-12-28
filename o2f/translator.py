@@ -1716,7 +1716,8 @@ class Translator:
             raise TranslateError("assignment inside an anonymous function")
         nargs = len(tgt.args)
         t3 = self.canon(scope.vars.get(name, UNKNOWN))
-        if nargs == 2 and t3.rank == 3 and t3.base == "real":
+        if nargs == 2 and t3.rank == 3 and t3.base == "real" \
+                and isinstance(tgt.args[1], (A.Id, A.Index, A.UnOp, A.BinOp)):
             # a(i, M) = v with a logical matrix M over the folded dimensions 2 and 3
             m = self.expr(tgt.args[1])
             rv = self.expr(rhs) if m.t.known and m.t.base == "bool" and m.t.rank == 2 else None
@@ -2084,6 +2085,11 @@ class Translator:
                 lines.append(f"call ensure_size({v}, {', '.join(bounds)})")
         if nd == 1 and kinds[0] == "mask":
             mask = subs[0]
+            mt = getattr(self, "last_mask_type", None)
+            if t.rank == 1 and mt is not None and mt.rank == 2:
+                # a logical matrix (one row or column at run time) picks elements of
+                # a vector: its elements in column order
+                mask = f"reshape({mask}, [size({mask})])"
             if rhs.t.rank == 0:
                 return lines + [f"where ({mask}) {v} = {val.code}"]
             return lines + [f"{v} = unpack({val.code}, {mask}, {v})"]

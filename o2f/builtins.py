@@ -2596,7 +2596,8 @@ def _builtin(self, name: str, args: list):
         dc = ", ".join(self.to_int(self.expr(d)).code for d in dims)
         return _ex(f"reshape({src}, [{dc}])", T("real", 3))
     if name == "reshape":
-        x = self.to_num(exs[0])
+        # (a logical array stays logical, as in Octave)
+        x = exs[0] if exs[0].t.base == "bool" else self.to_num(exs[0])
         if nargs == 2:
             a = args[1]
             inner = a.args[0] if isinstance(a, A.Index) and isinstance(a.base, A.Id) \
