@@ -39,6 +39,7 @@ import argparse
 import collections
 import difflib
 import re
+import os
 import subprocess
 import sys
 import urllib.request
@@ -212,7 +213,9 @@ def run_one(d: Path, name: str, octave: str, obj: Path, fc: str = "gfortran",
     if r.returncode:
         first = next((ln for ln in r.stderr.splitlines() if "Error" in ln), "")
         return f"COMPILE {first[:150]}"
-    fo = run_tree([str(exe)], d, run_timeout) or "<timeout>"
+    # unbuffered output: a run-time error message stays in its place among the lines
+    fenv = dict(os.environ, GFORTRAN_UNBUFFERED_PRECONNECTED="y")
+    fo = run_tree([str(exe)], d, run_timeout, fenv) or "<timeout>"
     (d / "fortran.out").write_text(fo)
     cache = d / "octave.out"
     if cache.exists():
