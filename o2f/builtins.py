@@ -1147,6 +1147,12 @@ def _builtin(self, name: str, args: list):
             return _ex(f"{name}3({', '.join(parts)})", T("real", 3))
     if name in ("zeros", "ones"):
         return _array_ctor(self, name, args, "real", "0.0_dp" if name == "zeros" else "1.0_dp")
+    if name in ("rand", "randn") and len(args) == 3 and not any(_is_str(a) for a in args):
+        # a 3-D array: Octave fills it in column order, as the reshaped matrix
+        self.uses_rng = True
+        d3 = [self.to_int(self.to_num(self.expr(a))).code for a in args]
+        return _ex(f"reshape({name}({d3[0]}, ({d3[1]}) * ({d3[2]})), [{', '.join(d3)}])",
+                   T("real", 3))
     if name in ("rand", "randn"):
         if args and _is_str(args[0]):
             raise TranslateError(f"{name}('{args[0].value}', ...) used as a value")
