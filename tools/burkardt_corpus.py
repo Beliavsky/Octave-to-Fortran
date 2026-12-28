@@ -111,28 +111,38 @@ OCTAVE_ENV = None          # environment of the Octave runs (set in main)
 OCTAVE_ALT = None          # a newer Octave for programs the first one cannot run
 
 
+MAX_OUTPUT = 20_000_000     # characters of a run's output kept (a runaway program is cut)
+
+
 def run_tree(cmd, cwd, timeout, env=None):
-    """Run cmd; on timeout kill its whole process tree (Octave's launcher has children)."""
-    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         stdin=subprocess.DEVNULL, text=True, errors="replace", env=env)
-    try:
-        return p.communicate(timeout=timeout)[0]
-    except subprocess.TimeoutExpired:
-        if sys.platform == "win32":
-            try:
-                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True,
-                               timeout=60)
-            except subprocess.TimeoutExpired:
-                pass                # taskkill itself can hang on a process
-            p.kill()
-        else:
-            p.kill()
+    """Run cmd; on timeout kill its whole process tree (Octave's launcher has children).
+    The output goes to a temporary file, of which at most MAX_OUTPUT characters are
+    read back (a program printing without end does not fill the memory)."""
+    import tempfile
+    with tempfile.TemporaryFile() as out:
+        p = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
+                             stdin=subprocess.DEVNULL, env=env)
         try:
-            # a child that outlived the kill may hold the pipe open: do not wait for it
-            p.communicate(timeout=30)
+            p.wait(timeout=timeout)
+            timed_out = False
         except subprocess.TimeoutExpired:
+            timed_out = True
+            if sys.platform == "win32":
+                try:
+                    subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
+                                   capture_output=True, timeout=60)
+                except subprocess.TimeoutExpired:
+                    pass            # taskkill itself can hang on a process
             p.kill()
-        return None
+            try:
+                p.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                pass
+        if timed_out:
+            return None
+        out.seek(0)
+        data = out.read(MAX_OUTPUT)
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def clean(text: str):
