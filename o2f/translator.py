@@ -3157,6 +3157,14 @@ class Translator:
         lt, rt = l.t, r.t
         if lt.rank == 0 or rt.rank == 0:
             return l, r, (lt if lt.rank else rt)
+        if {lt.rank, rt.rank} == {1, 3}:
+            # a 3-D array of one row and column (1 x 1 x n) with a slice a(i, j, :):
+            # element by element, as vectors
+            if lt.rank == 3:
+                l = Ex(f"reshape({l.code}, [size({l.code})])", T(lt.base, 1, rt.orient))
+            else:
+                r = Ex(f"reshape({r.code}, [size({r.code})])", T(rt.base, 1, lt.orient))
+            return l, r, (l.t if lt.rank == 3 else lt)
         if lt.rank == rt.rank == 1:
             if lt.orient == rt.orient:
                 return l, r, lt
