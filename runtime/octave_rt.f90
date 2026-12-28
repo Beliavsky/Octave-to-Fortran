@@ -249,7 +249,7 @@ public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
 public :: get_linear_vec, quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87, gamma_oct
-public :: tsearch_m, tsearchn_m, load_mat, spline_unmkpp, na_value, is_na_e, interp1_spline, narrow_z, convhulln_m, eval_num, erf_oct, lgamma_oct, dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
+public :: set3_fold, tsearch_m, tsearchn_m, load_mat, spline_unmkpp, na_value, is_na_e, interp1_spline, narrow_z, convhulln_m, eval_num, erf_oct, lgamma_oct, dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -16822,6 +16822,23 @@ function spline_eval(x, y, xi) result(yi)
    call spline_pp(x, y, brk, coef)
    yi = ppval_v(brk, coef, xi)
 end function spline_eval
+
+subroutine set3_fold(a, ii, jj, v)
+   ! a(ii, jj) = v of a 3-D array with two subscripts: the second runs over the
+   ! second and third dimensions together (column-major), as in Octave
+   real(dp), intent(inout) :: a(:,:,:)
+   integer, intent(in) :: ii(:), jj(:)
+   real(dp), intent(in) :: v
+   integer :: k, j, p, n2
+   n2 = size(a, 2)
+   if (any(jj < 1) .or. any(jj > n2 * size(a, 3)) .or. any(ii < 1) .or. any(ii > size(a, 1))) &
+      call error_stop("A(I,J,...) = X: dimensions mismatch")
+   do k = 1, size(jj)
+      j = mod(jj(k) - 1, n2) + 1
+      p = (jj(k) - 1) / n2 + 1
+      a(ii, j, p) = v
+   end do
+end subroutine set3_fold
 
 function tsearch_m(x, y, t, xi, yi) result(values)
    ! tsearch(x, y, t, xi, yi) as Octave's tsearch.cc: the last triangle found is

@@ -1715,6 +1715,25 @@ class Translator:
         if scope.kind == "anon":
             raise TranslateError("assignment inside an anonymous function")
         nargs = len(tgt.args)
+        t3 = self.canon(scope.vars.get(name, UNKNOWN))
+        if nargs == 2 and t3.rank == 3 and t3.base == "real":
+            # a(i, M) = v with a logical matrix M over the folded dimensions 2 and 3
+            m = self.expr(tgt.args[1])
+            rv = self.expr(rhs) if m.t.known and m.t.base == "bool" and m.t.rank == 2 else None
+            if rv is not None and rv.t.known and rv.t.rank == 0:
+                v = scope.fname(name)
+                self.end_ctx.append((v, t3, 0, 2))
+                try:
+                    c0, k0 = self.subscript(tgt.args[0])
+                finally:
+                    self.end_ctx.pop()
+                ii = {"scalar": f"[{c0}]", "colon": f"colon(1, size({v}, 1))",
+                      "mask": f"find({c0})"}.get(k0, range_to_vector(c0, k0) if k0 == "range" else c0)
+                if self.mode == "emit":
+                    self.flush_pre()
+                    self.emit(f"call set3_fold({v}, {ii}, find(reshape({m.code}, [size({m.code})])), "
+                              f"{self.to_real(rv).code})")
+                return
         if nargs == 2 and self.canon(scope.vars.get(name, UNKNOWN)).rank == 3:
             # a(i, j) = v of a 3-D array: the first page (a trailing 1 was dropped)
             tgt = A.Index(base=tgt.base, args=list(tgt.args) + [A.Num("1")], line=tgt.line)
@@ -3836,7 +3855,14 @@ class Translator:
             finally:
                 self.end_ctx.pop()
             if kind == "mask":
-                raise TranslateError("logical subscripts of a 3-D array are not supported")
+                mt = getattr(self, "last_mask_type", None)
+                if mt is not None and (mt.rank == 1 or len(args) == 2 and d == 1):
+                    # a logical vector (or, last of two subscripts, a logical matrix
+                    # over the folded dimensions): the positions of its true elements
+                    code, kind = (f"find({code})" if mt.rank == 1 else
+                                  f"find(reshape({code}, [size({code})]))"), "vector"
+                else:
+                    raise TranslateError("logical subscripts of a 3-D array are not supported")
             subs.append(code)
             kinds.append(kind)
         return subs, kinds
