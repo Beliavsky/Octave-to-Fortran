@@ -117,6 +117,8 @@ class FuncSpec:
     last_pass: int = -1
     in_progress: bool = False
     callees: set = field(default_factory=set)
+    live_callees: set = field(default_factory=set)   # called from reachable code
+    root: bool = False           # called from the main program's reachable code
     is_function: bool = True     # Fortran function (vs subroutine)
 
 
@@ -4455,19 +4457,27 @@ class Translator:
             f = self.pruned_for_args(f, argtypes, dict(lits or ()))
             spec = FuncSpec(func=f, argtypes=argtypes, nargout=nargout if uses_nargout else None)
             spec.is_function = len(f.outputs) == 1
-            spec.dead_only = bool(getattr(self, "in_dead", 0))
             self.specs[key] = spec
             self.mark_changed()
-        elif not getattr(self, "in_dead", 0):
-            spec.dead_only = False      # also called where the program gets to
+        # calls from code the program gets to (not after a stop): the specializations
+        # emitted are those such calls reach from the main program
+        live = not getattr(self, "in_dead", 0)
         if self.scope is not None and self.scope.spec is not None:
             self.scope.spec.callees.add(key)
+            if live:
+                self.scope.spec.live_callees.add(key)
         elif self.scope is not None and self.scope.kind == "anon":
             s = self.scope
             while s is not None and s.kind == "anon":
                 s = s.host
             if s is not None and s.spec is not None:
                 s.spec.callees.add(key)
+                if live:
+                    s.spec.live_callees.add(key)
+            elif live:
+                spec.root = True
+        elif live:
+            spec.root = True
         if self.mode == "infer" and spec.last_pass != self.pass_no and not spec.in_progress:
             self.analyze_spec(spec, nargout)
         return spec
@@ -4601,6 +4611,16 @@ class Translator:
         return g
 
     def analyze_spec(self, spec: FuncSpec, nargout: int):
+        # a function's body is reachable code even when the call is not (which
+        # decides only whether its specialization is emitted)
+        saved_dead = getattr(self, "in_dead", 0)
+        self.in_dead = 0
+        try:
+            return self._analyze_spec(spec, nargout)
+        finally:
+            self.in_dead = saved_dead
+
+    def _analyze_spec(self, spec: FuncSpec, nargout: int):
         spec.last_pass = self.pass_no
         spec.in_progress = True
         f = spec.func
@@ -4858,8 +4878,16 @@ class Translator:
     # ================================================================ naming and emission
     def assign_names(self):
         # (a specialization asked for only by code after a stop is not needed)
-        live = [s for s in self.specs.values() if s.last_pass == self.final_pass
-                and not getattr(s, "dead_only", False)]
+        cands = {k: s for k, s in self.specs.items() if s.last_pass == self.final_pass}
+        reach = set()
+        stack = [k for k, s in cands.items() if s.root]
+        while stack:
+            k = stack.pop()
+            if k in reach or k not in cands:
+                continue
+            reach.add(k)
+            stack.extend(cands[k].live_callees)
+        live = [s for k, s in cands.items() if k in reach]
         self.live_specs = live
         by_name: dict[str, list] = {}
         for s in live:
