@@ -249,7 +249,7 @@ public :: cells_2, cell_lin2, show_cell2, disp_cell2, cell2mat_col, cell_flat2
 public :: colon_count, colon_elem, cross_m, regexp_group1, narrow_real, sqdist_m, delete_lin_m, &
    cell2mat_hcols, cell2mat_vrows
 public :: get_linear_vec, quad2d_h, rand_state, randi_v, fsolve_sub_v, givens_m, planerot_sub, optim_options, invhilb_m, ellipke_sub, ellipj_one, ellipj_sn, charmat_elem, char_eq_v, tic_id, toc_id, sin_x87, cos_x87, tan_x87, gamma_oct
-public :: spline_unmkpp, na_value, is_na_e, interp1_spline, narrow_z, convhulln_m, eval_num, erf_oct, lgamma_oct, dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
+public :: load_mat, spline_unmkpp, na_value, is_na_e, interp1_spline, narrow_z, convhulln_m, eval_num, erf_oct, lgamma_oct, dot_cols, mod_oct, rem_oct, log1p_oct, log2_oct, asinh_oct, acosh_oct, atanh_oct, expm1_oct, erfc_oct
 public :: sp_sum
 public :: sp_zeros, sp_zeros_r, sp_set, sp_add_to, sp_get, sp_build, sp_build_r, &
    sp_from_full, sp_eye, sp_full, sp_nnz, sp_size, sp_matvec, sp_matmat, sp_transpose, &
@@ -16818,6 +16818,16 @@ function spline_eval(x, y, xi) result(yi)
    call spline_pp(x, y, brk, coef)
    yi = ppval_v(brk, coef, xi)
 end function spline_eval
+
+subroutine load_mat(name)
+   ! load of a .mat file: Octave's error when the file is missing; reading MAT files
+   ! is not translated
+   character(len=*), intent(in) :: name
+   logical :: there
+   inquire(file=name, exist=there)
+   if (.not. there) call error_stop("load: unable to find file " // name)
+   call error_stop("load: reading the MAT file " // name // " is not supported by the translation")
+end subroutine load_mat
 
 subroutine spline_unmkpp(x, y, brk, coef, pieces, order)
    ! [breaks, coefs, pieces, order] = unmkpp(spline(x, y))

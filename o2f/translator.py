@@ -818,13 +818,20 @@ class Translator:
                 # there does not matter
                 if self.mode == "emit":
                     break
+                self.in_dead = getattr(self, "in_dead", 0) + 1
                 try:
                     self.stmt(st)
                 except TranslateError:
                     pass
+                finally:
+                    self.in_dead -= 1
                 continue
             n0 = len(self.lines)
+            self.stmt_stops = False
             self.stmt(st)
+            if self.stmt_stops:
+                dead = True     # a statement that always stops the program (load of a .mat)
+                self.stmt_stops = False
             if isinstance(st, (A.Return, A.Break, A.Continue)):
                 dead = True     # the rest of the block never runs
             if isinstance(st, (A.ExprStmt, A.Assign)) and self.calls_undefined(st) and any(
@@ -1047,7 +1054,11 @@ class Translator:
 
     def load_statement(self, fname: str, st):
         if fname.lower().endswith(".mat"):
-            raise TranslateError("loading .mat files is not supported (use a text file)")
+            # Octave stops if the file is missing; reading one is not translated
+            self.flush_pre()
+            self.emit(f'call load_mat("{fname}")')
+            self.stmt_stops = True
+            return
         var = load_target(st)
         self.assign_whole(var, A.Index(base=A.Id(name="load"), args=[A.Str(value=fname)]),
                           st.line)
@@ -4177,13 +4188,14 @@ class Translator:
                     sc.param_types[p] = t
                 spec.scope = sc
             sc = spec.scope
-            saved = (self.scope, self.end_ctx)
+            saved = (self.scope, self.end_ctx, getattr(self, "in_dead", 0))
             self.scope = sc
             self.end_ctx = []
+            self.in_dead = 0        # anonymous functions are emitted wherever defined
             try:
                 ex = self.expr(spec.node.body)
             finally:
-                self.scope, self.end_ctx = saved
+                self.scope, self.end_ctx, self.in_dead = saved
             if ex.t.known:
                 res = normalize_result(ex.t)
                 if res.base == "func":
@@ -4424,8 +4436,11 @@ class Translator:
             f = self.pruned_for_args(f, argtypes, dict(lits or ()))
             spec = FuncSpec(func=f, argtypes=argtypes, nargout=nargout if uses_nargout else None)
             spec.is_function = len(f.outputs) == 1
+            spec.dead_only = bool(getattr(self, "in_dead", 0))
             self.specs[key] = spec
             self.mark_changed()
+        elif not getattr(self, "in_dead", 0):
+            spec.dead_only = False      # also called where the program gets to
         if self.scope is not None and self.scope.spec is not None:
             self.scope.spec.callees.add(key)
         elif self.scope is not None and self.scope.kind == "anon":
@@ -4823,7 +4838,9 @@ class Translator:
 
     # ================================================================ naming and emission
     def assign_names(self):
-        live = [s for s in self.specs.values() if s.last_pass == self.final_pass]
+        # (a specialization asked for only by code after a stop is not needed)
+        live = [s for s in self.specs.values() if s.last_pass == self.final_pass
+                and not getattr(s, "dead_only", False)]
         self.live_specs = live
         by_name: dict[str, list] = {}
         for s in live:

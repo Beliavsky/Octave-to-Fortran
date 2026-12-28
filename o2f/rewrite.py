@@ -2171,6 +2171,12 @@ def clone_string_params(prog) -> bool:
                 for kind, lit in sorted(lits):
                     stem = re.sub(r"\W", "_", lit)[:20] or "s"
                     cname = f"{fname}_{stem}"
+                    if len(cname) > 40:
+                        # within Fortran's 63 characters, leaving room for suffixes
+                        k_ = 1
+                        while f"{fname[:30]}_{k_}" in prog.functions:
+                            k_ += 1
+                        cname = f"{fname[:30]}_{k_}"
                     while cname in prog.functions:
                         cname += "_"
                     clone = copy.deepcopy(f)

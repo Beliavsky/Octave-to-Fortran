@@ -367,7 +367,6 @@ def test_sparse_and_sortrows():
     ("c = {1, 'a'};\nk = 1;\nx = c{k};", "different types"),
     ("s.a = 1;\nfor k = 1:2\n  s = 'abc';\nend", "struct"),
     ("y = bicg(1);\ndisp(y)", "unsupported function"),
-    ("load data.mat", ".mat"),
     ("fid = fopen('a.txt');\nc = fscanf(fid, '%s');", "numeric conversions"),
     ("x = 1;\nfor k = 1:2\n  x = 'abc';\nend", "character"),
 ])
@@ -427,3 +426,10 @@ def test_inline_argument_p():
     # call stops with its error
     code = tr("h = inline('2*p', 'p');\ndisp(h(3))")
     assert "error_value(" in code and "'p' undefined" in code
+
+
+def test_load_of_a_mat_file_stops_at_run_time():
+    # Octave stops if the file is missing; reading MAT files is not translated
+    code = tr("disp(1)\nload data.mat\ndisp(x)")
+    assert 'call load_mat("data.mat")' in code
+    assert "disp(x)" not in code and "x" not in code.split('load_mat("data.mat")')[1].split("end program")[0]
