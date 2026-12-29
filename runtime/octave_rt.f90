@@ -3089,8 +3089,9 @@ subroutine gmres_core(asp, ad, b, restart_in, tol_in, maxit_in, x0, x_min, flag,
    x_old = x; x_pr = x; x_min = x
    block
       ! gmres.m makes V = zeros(n, restart) and H = zeros(restart + 1, restart): Octave
-      ! fails when they cannot be allocated (only the columns used are kept here)
-      real(dp), allocatable :: probe(:,:)
+      ! fails when they cannot be allocated (only the columns used are kept here);
+      ! volatile, or an optimizing compiler drops the unused allocation
+      real(dp), allocatable, volatile :: probe(:,:)
       integer :: ierr
       allocate(probe(n, restart), stat=ierr)
       if (ierr == 0) then
