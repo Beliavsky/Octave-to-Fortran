@@ -141,9 +141,35 @@ def run_tree(cmd, cwd, timeout, env=None):
                 pass
         if timed_out:
             return None
+        size = out.seek(0, 2)
         out.seek(0)
-        data = out.read(MAX_OUTPUT)
+        if size <= MAX_OUTPUT:
+            data = out.read()
+        else:
+            data = read_without_warnings(out)
     return data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def read_without_warnings(f) -> bytes:
+    """An output too long to keep whole: Octave's warnings and their call stacks (left
+    out of the comparison anyway, and sometimes millions of lines) dropped as it is
+    read, then at most MAX_OUTPUT characters of the rest."""
+    kept, n, in_stack = [], 0, False
+    for ln in f:
+        s = ln.rstrip(b"\r\n")
+        if s.startswith(b"warning: "):
+            in_stack = s.startswith(b"warning: called from")
+            continue
+        if in_stack and (s == b"" or re.match(rb"^\s+\S+( at line \d+ column \d+)?$", s)):
+            if s == b"":
+                in_stack = False
+            continue
+        in_stack = False
+        kept.append(ln)
+        n += len(ln)
+        if n >= MAX_OUTPUT:
+            break
+    return b"".join(kept)[:MAX_OUTPUT]
 
 
 def clean(text: str):
