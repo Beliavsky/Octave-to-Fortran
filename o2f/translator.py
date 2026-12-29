@@ -1500,6 +1500,10 @@ class Translator:
         if t == CHARMAT and "char_vcat(" in ex.code:
             # gfortran's reallocation can lose rows when the row length changes
             self.emit(f"call set_charmat({scope.fname(name)}, {self.convert(ex, t)})")
+        elif t == CHARMAT and ex.t.rank == 0 and ex.t.base == "char":
+            # one string into a character matrix: assigning a scalar to an unallocated
+            # array is invalid (it can hang an optimized program), so as a one-row array
+            self.emit(f"call set_charmat({scope.fname(name)}, [character(len=len({ex.code})) :: {ex.code}])")
         else:
             self.emit(f"{scope.fname(name)} = {self.convert(ex, t)}")
         if name in self.scope.persistents:
@@ -1507,7 +1511,9 @@ class Translator:
 
     def empty_value(self, t: T) -> str:
         if t.base == "char":
-            return '""'
+            # a character matrix (an array of rows) as no rows: a scalar assigned to
+            # an unallocated array is invalid
+            return "[character(len=0) ::]" if t.rank >= 1 else '""'
         if t.base == "cell":
             return "[cell_t ::]"
         if t.base == "struct":
