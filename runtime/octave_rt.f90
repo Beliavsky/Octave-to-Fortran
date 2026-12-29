@@ -12704,13 +12704,14 @@ function load_matrix(name) result(a)
    real(dp), allocatable :: a(:,:)
    character(len=:), allocatable :: buf, line
    integer, allocatable :: lines(:,:)
-   real(dp), allocatable :: row(:), all_vals(:)
-   integer :: nl, k, nrows, ncols, pos
+   real(dp), allocatable :: row(:), all_vals(:), tmp(:)
+   integer :: nl, k, nrows, ncols, pos, nv
    logical :: ok
    buf = read_whole_file(name, ok)
    if (.not. ok) call error_stop("load: unable to find file " // name)
    call split_lines(buf, lines, nl)
-   allocate(all_vals(0))
+   allocate(all_vals(1024))
+   nv = 0
    nrows = 0
    ncols = -1
    do k = 1, nl
@@ -12721,11 +12722,17 @@ function load_matrix(name) result(a)
       call scan_text(strrep(line, ",", " "), pos, "%f", -1, row)
       if (ncols < 0) ncols = size(row)
       if (size(row) /= ncols) call error_stop("load: " // name // ": rows have different lengths")
-      all_vals = [all_vals, row]
+      if (nv + size(row) > size(all_vals)) then
+         allocate(tmp(max(2 * size(all_vals), nv + size(row))))
+         tmp(1:nv) = all_vals(1:nv)
+         call move_alloc(tmp, all_vals)
+      end if
+      all_vals(nv + 1:nv + size(row)) = row
+      nv = nv + size(row)
       nrows = nrows + 1
    end do
    if (ncols < 0) ncols = 0
-   a = transpose(reshape(all_vals, [ncols, nrows]))
+   a = transpose(reshape(all_vals(1:nv), [ncols, nrows]))
 end function load_matrix
 
 function dlmread(name, delim) result(a)
