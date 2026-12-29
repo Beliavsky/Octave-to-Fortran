@@ -309,7 +309,7 @@ def main() -> int:
     if octave is None:
         sys.exit("Octave not found: use --octave")
     names = a.names or (library_names() if a.all else DEFAULT)
-    obj = compile_runtime(a.fc, ["-O0"])
+    obj = compile_runtime(a.fc, ["-O2"])
     counts = collections.Counter()
 
     def one(name):
