@@ -12173,17 +12173,19 @@ function ifft(x) result(y)
    complex(dp), allocatable :: y(:)
    integer :: n, k
    logical :: symmetric
+   real(dp) :: tol
    n = size(x)
    y = dft_rec(x, 1) / n
    if (n == 0) return
+   tol = 1.0e-12_dp * max(1.0_dp, maxval(abs(x)))
    symmetric = .true.
    do k = 1, n - 1
-      if (abs(x(k + 1) - conjg(x(n - k + 1))) > 1.0e-12_dp * max(1.0_dp, maxval(abs(x)))) then
+      if (abs(x(k + 1) - conjg(x(n - k + 1))) > tol) then
          symmetric = .false.
          exit
       end if
    end do
-   if (symmetric .and. abs(aimag(x(1))) <= 1.0e-12_dp * max(1.0_dp, maxval(abs(x)))) then
+   if (symmetric .and. abs(aimag(x(1))) <= tol) then
       y = cmplx(real(y), 0.0_dp, kind=dp)
    end if
 end function ifft
