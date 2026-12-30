@@ -490,9 +490,33 @@ def statement_builtin(self, name: str, args: list, printed: bool):
             self.emit(f'call addpath_warn("{a.value}", "{fname}", {line}, {col})')
         return
     if name in NOOP_FUNCS:
+        _noop_index_checks(self, args)
         self.emit(f"! {name}(...) omitted")
         return
     raise TranslateError(f"unsupported statement function {name}")
+
+
+def _noop_index_checks(self, args):
+    """Octave evaluates the arguments of a call that is not translated (a plot): an
+    argument v(k), k literal, past the end of a vector v stops the program there."""
+    from .translator import walk_nodes
+    for n in walk_nodes(args):
+        if not (isinstance(n, A.Index) and isinstance(n.base, A.Id) and len(n.args) == 1):
+            continue
+        t = self.scope.vars.get(n.base.name)
+        if t is None or not t.known or t.rank != 1 or t.base not in ("real", "int", "bool"):
+            continue
+        a = n.args[0]
+        nums = [a] if isinstance(a, A.Num) else \
+            [x for row in a.rows for x in row] if isinstance(a, A.Matrix) else []
+        if not nums or not all(isinstance(x, A.Num) and x.is_int for x in nums):
+            continue
+        k = max(int(x.text) for x in nums)
+        v = self.scope.fname(n.base.name)
+        dims = f'"1x" // num2str(real(size({v}), dp))' if t.orient != "col" \
+            else f'num2str(real(size({v}), dp)) // "x1"'
+        self.emit(f'if (size({v}) < {k}) call error_stop("index ({k}): out of bound; value {k} '
+                  f'out of bound " // num2str(real(size({v}), dp)) // " (dimensions are " // {dims} // ")")')
 
 
 # ---------------------------------------------------------------- helpers
@@ -1100,6 +1124,9 @@ def _builtin(self, name: str, args: list):
             and args[0].value in ("off", "on", "query"):
         # the saved state: a placeholder, since warnings are not switched here
         return _ex("0.0_dp", REAL)
+    if name == "axis" and not args:
+        # the limits of the reference runs' stand-in axis.m (no plot is drawn)
+        return _ex("[0.0_dp, 1.0_dp, 0.0_dp, 1.0_dp]", T("real", 1, "row"))
     if name in NOOP_FUNCS:
         if name in ("plot", "plot3", "fill", "fill3", "patch", "axes", "figure", "line", "text",
                     "surf", "mesh", "contour", "bar", "scatter", "scatter3", "semilogx", "semilogy",
