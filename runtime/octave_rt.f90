@@ -230,7 +230,7 @@ public :: qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode
 public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m
 public :: accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, rpow, blas_dot, gemv_n, gemv_t
 public :: gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn
-public :: invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, load_text_m, load_text_s, load_text_v
+public :: invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, load_text_m, load_text_s, load_text_v, rot90_m
 public :: log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
 ! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
 logical, public, save :: last_line_ok = .true.
@@ -19754,5 +19754,39 @@ function load_text_v(name, var) result(v)
    a = load_text_m(name, var)
    v = reshape(a, [size(a)])
 end function load_text_v
+
+function rot90_m(a, k) result(r)
+   ! rot90(A, k) with k known only at run time: k quarter turns counterclockwise
+   real(dp), intent(in) :: a(:,:), k
+   real(dp), allocatable :: r(:,:)
+   integer :: m, n, i, j, kk
+   m = size(a, 1); n = size(a, 2)
+   kk = modulo(nint(k), 4)
+   select case (kk)
+   case (0)
+      r = a
+   case (1)
+      allocate(r(n, m))
+      do j = 1, m
+         do i = 1, n
+            r(i, j) = a(j, n - i + 1)
+         end do
+      end do
+   case (2)
+      allocate(r(m, n))
+      do j = 1, n
+         do i = 1, m
+            r(i, j) = a(m - i + 1, n - j + 1)
+         end do
+      end do
+   case default
+      allocate(r(n, m))
+      do j = 1, m
+         do i = 1, n
+            r(i, j) = a(m - j + 1, i)
+         end do
+      end do
+   end select
+end function rot90_m
 
 end module octave_rt
