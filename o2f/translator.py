@@ -678,6 +678,7 @@ class Translator:
         self.loop_depth = 0
         self.warnings: list[str] = []
         self.uses_rng = False
+        self.saved_files = {}       # a .mat file the program saves: its variables and types
         self.main = Scope("main", self.prog_name)
         self.gscope = Scope("global", "globals")
         self.init_aggregates()
@@ -1056,6 +1057,21 @@ class Translator:
 
     def load_statement(self, fname: str, st):
         if fname.lower().endswith(".mat"):
+            saved = self.saved_files.get(fname.lower())
+            if saved and all(t.base in ("real", "int") and t.rank <= 2 for t in saved.values()):
+                # a file in Octave's text format that the program itself saves: its
+                # variables, of the types they had there
+                self.flush_pre()
+                fs = fortran_string(fname)
+                for var, t in saved.items():
+                    self.set_var(self.scope, var, t, st.line)
+                    v = self.scope.fname(var)
+                    fn = {0: "load_text_s", 1: "load_text_v", 2: "load_text_m"}[t.rank]
+                    code = f'{fn}({fs}, "{var}")'
+                    if t.base == "int":
+                        code = f"nint({code})"
+                    self.emit(f"{v} = {code}")
+                return
             # Octave stops if the file is missing; reading one is not translated
             self.flush_pre()
             self.emit(f'call load_mat("{fname}")')
@@ -1083,10 +1099,12 @@ class Translator:
                 return
             fcode = fname_code if fname_code is not None else fortran_string(fname)
             items = []
+            saved = {}
             for var in names:
                 x = self.var_ex(var)
                 if not x.t.known:
                     return
+                saved[var] = x.t
                 if x.t.base == "char" and x.t.rank == 0:
                     items.append(f'call save_text_str({fcode}, "{var}", {x.code})')
                     continue
@@ -1099,6 +1117,13 @@ class Translator:
             self.emit(f"call save_text_begin({fcode})")
             for it in items:
                 self.emit(it)
+            if fname_code is None:
+                # what a load of this file elsewhere in the program defines
+                key = fname.lower()
+                old = self.saved_files.get(key)
+                if old != saved:
+                    self.saved_files[key] = saved if old is None else {}
+                    self.mark_changed()
             return
         if len(rest) != 2:
             raise TranslateError("save -ascii is supported with one file and one variable")

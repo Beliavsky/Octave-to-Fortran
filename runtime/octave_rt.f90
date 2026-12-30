@@ -230,7 +230,7 @@ public :: qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode
 public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m
 public :: accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, rpow, blas_dot, gemv_n, gemv_t
 public :: gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn
-public :: invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows
+public :: invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, load_text_m, load_text_s, load_text_v
 public :: log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
 ! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
 logical, public, save :: last_line_ok = .true.
@@ -19702,5 +19702,57 @@ subroutine save_text_str(name, var, s)
    write(u, '(a)') ""
    close(u)
 end subroutine save_text_str
+
+function load_text_m(name, var) result(a)
+   ! variable VAR of a file in Octave's text format (a scalar or a real matrix), as
+   ! load FILE defines it
+   character(len=*), intent(in) :: name, var
+   real(dp), allocatable :: a(:,:)
+   character(len=:), allocatable :: buf, ln, typ
+   integer, allocatable :: lines(:,:)
+   real(dp), allocatable :: row(:)
+   integer :: nl, k, i, nr, nc, pos
+   logical :: ok
+   buf = read_whole_file(name, ok)
+   if (.not. ok) call error_stop("load: unable to find file " // name)
+   call split_lines(buf, lines, nl)
+   do k = 1, nl
+      if (trim(buf(lines(1, k):lines(2, k))) /= "# name: " // var) cycle
+      typ = trim(buf(lines(1, k + 1):lines(2, k + 1)))
+      if (typ == "# type: scalar") then
+         pos = 1
+         call scan_text(buf(lines(1, k + 2):lines(2, k + 2)), pos, "%f", -1, row)
+         a = reshape(row(1:1), [1, 1])
+         return
+      end if
+      if (typ /= "# type: matrix") exit
+      ln = buf(lines(1, k + 2):lines(2, k + 2))
+      read(ln(9:), *) nr
+      ln = buf(lines(1, k + 3):lines(2, k + 3))
+      read(ln(12:), *) nc
+      allocate(a(nr, nc))
+      do i = 1, nr
+         pos = 1
+         call scan_text(buf(lines(1, k + 3 + i):lines(2, k + 3 + i)), pos, "%f", -1, row)
+         a(i, :) = row(1:nc)
+      end do
+      return
+   end do
+   call error_stop("load: the variable " // var // " is not in " // name)
+end function load_text_m
+
+real(dp) function load_text_s(name, var)
+   character(len=*), intent(in) :: name, var
+   real(dp), allocatable :: a(:,:)
+   a = load_text_m(name, var)
+   load_text_s = a(1, 1)
+end function load_text_s
+
+function load_text_v(name, var) result(v)
+   character(len=*), intent(in) :: name, var
+   real(dp), allocatable :: v(:), a(:,:)
+   a = load_text_m(name, var)
+   v = reshape(a, [size(a)])
+end function load_text_v
 
 end module octave_rt
