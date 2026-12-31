@@ -101,6 +101,14 @@ Agreement with Octave
   string literals as a function name by its callers is copied for each one; `x =
   sprintf(..., x)` and a `switch` that recodes an option start new variables.
 
+Numerics
+
+* `sin`, `cos`, `exp`, `log`, `atan2` and real powers `x^y` are computed in x87
+  extended precision and rounded to double, as MinGW's library does for Octave 6.2 on
+  Windows; `x^-k` is `(1/x)^k`.  These agree with Octave on every one of tens of
+  thousands of test arguments, and 29 more programs of the MATLAB collection now give
+  output identical to Octave's (842 in all).
+
 Tools
 
 * The runtime is compiled once per compiler and version; it builds with GCC 9, the

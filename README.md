@@ -24,9 +24,11 @@ to build the output.  Python needs no extra packages (`pytest` is used for the t
 For output identical to Octave's, the compiled program should use the same math library
 as Octave: functions such as `sin` and `exp` differ in the last bit between libraries
 (`sin(pi)` is 1.2246063538223773e-16 in Octave 6.2 on Windows but 1.2246467991473532e-16
-with a correctly rounded `sin`).  On Windows the `gfortran` that ships with Octave
-(`Octave-6.2.0\mingw64\bin`, first on the `PATH`) gives exactly that; the comparisons in
-`tests/` and `tools/burkardt_corpus.py` are made with it.
+with a correctly rounded `sin`).  The runtime computes `sin`, `cos`, `exp`, `log`,
+`atan2` and real powers in x87 extended precision, rounded to double, as MinGW's library
+does, so that a MinGW `gfortran` on x86-64 (such as the one that ships with Octave, in
+`Octave-6.2.0\mingw64\bin`) reproduces Octave's values; the comparisons in `tests/` and
+`tools/burkardt_corpus.py` are made with MinGW-w64 `gfortran` on Windows.
 
 Install it as the command `o2f` (from a checkout, or from GitHub):
 
@@ -490,12 +492,12 @@ python tools\burkardt_corpus.py --all --no-fetch --compare-with before.json
 
 On the whole MATLAB collection (1523 libraries; 1492 test drivers that could be
 downloaded; Octave 6.2 with its own `gfortran`, Octave 11.3 as `--octave-alt`), 1468
-test drivers translate and compile.  Compared with Octave: 813 give identical output
-(9 of them compared with Octave 11, which has `rng`) and 179 more stop with the same
-error after identical output; 19 agree up to a function Octave lacks; 333 print random
-numbers or timings, so Octave's own runs differ; 44 run too long in Octave to compare;
-80 differ, mostly in the last digits of ill-conditioned problems or of results that
-depend on the exact rounding of x87 `sin`/`cos` and of OpenBLAS kernels.
+test drivers translate and compile.  Compared with Octave: 842 give identical output
+(9 of them compared with Octave 11, which has `rng`) and 181 more stop with the same
+error after identical output; 20 agree up to a function Octave lacks; 340 print random
+numbers or timings, so Octave's own runs differ; 30 run too long in Octave to compare;
+55 differ, mostly in the last digits of ill-conditioned problems or of results that
+depend on the summation order of OpenBLAS and LAPACK kernels.
 
 ## Numerical code and attribution
 
