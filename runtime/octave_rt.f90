@@ -230,7 +230,7 @@ public :: qrp_sub, datenum_ymd, datenum_v, fminbnd_sub3, fminbnd_sub4, ew_v, ode
 public :: toeplitz, wilkinson, rcond_m, poly_v, is_true, delaunay2, delaunayn_m, dsearchn_m
 public :: accum_sum, ismember_rows, gradient2, norm_p, norm_s, ipow, rpow, blas_dot, gemv_n, gemv_t
 public :: gemm_o, norm_oct, perms_m, peaks_m, nargchk_s, etime_v, bwlabel2, bwlabel3, addpath_warn
-public :: invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, load_text_m, load_text_s, load_text_v, rot90_m, x87_log, x87_exp, x87_atan2
+public :: invalid_call, error_value, save_text_begin, save_text_mat, save_text_str, setdiff_rows, load_text_m, load_text_s, load_text_v, rot90_m, x87_log, x87_exp, x87_atan2, exp_z87, log_z87, sin_z87, cos_z87
 public :: log2_sub, imread_stub, input_num, input_str, convhull2, expm_m, fread_sub
 ! did the last fgetl/fgets read a line? (a string compared with -1 asks for this)
 logical, public, save :: last_line_ok = .true.
@@ -17653,6 +17653,28 @@ elemental real(dp) function x87_atan2(y, x)
    real(dp), intent(in) :: y, x
    x87_atan2 = real(atan2(real(y, 10), real(x, 10)), dp)
 end function x87_atan2
+
+! complex exp, log, sin and cos as Octave's (libstdc++ over MinGW's) library forms them
+! from the real x87 functions
+elemental complex(dp) function exp_z87(z)
+   complex(dp), intent(in) :: z
+   exp_z87 = x87_exp(real(z)) * cmplx(cos_x87(aimag(z)), sin_x87(aimag(z)), dp)
+end function exp_z87
+
+elemental complex(dp) function log_z87(z)
+   complex(dp), intent(in) :: z
+   log_z87 = cmplx(x87_log(abs(z)), x87_atan2(aimag(z), real(z)), dp)
+end function log_z87
+
+elemental complex(dp) function sin_z87(z)
+   complex(dp), intent(in) :: z
+   sin_z87 = cmplx(sin_x87(real(z)) * cosh(aimag(z)), cos_x87(real(z)) * sinh(aimag(z)), dp)
+end function sin_z87
+
+elemental complex(dp) function cos_z87(z)
+   complex(dp), intent(in) :: z
+   cos_z87 = cmplx(cos_x87(real(z)) * cosh(aimag(z)), -(sin_x87(real(z)) * sinh(aimag(z))), dp)
+end function cos_z87
 
 elemental real(dp) function x87_sqrt(x)
    real(dp), intent(in) :: x
