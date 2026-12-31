@@ -18286,29 +18286,17 @@ contains
 end function gamma_oct
 
 elemental real(dp) function sin_x87(x)
-   ! sin as Octave's (MinGW's) math library computes it: the x87 fsin instruction,
-   ! which reduces its argument with pi rounded to 66 bits; this is sin(x + k*d), k
-   ! the multiple of pi/2 nearest x and d = (pi - pi66)/2
+   ! sin as Octave's (MinGW's) math library computes it: the x87 fsin instruction
+   ! (its argument reduced with pi rounded to 66 bits), in extended precision and
+   ! rounded to double -- which is what sin of a real(10) argument runs here
    real(dp), intent(in) :: x
-   real(dp), parameter :: hpi = 1.5707963267948966_dp, d = 2.0222662487959507e-21_dp
-   real(dp) :: k
-   sin_x87 = sin(x)
-   if (abs(x) < 9.0e18_dp) then
-      k = anint(x / hpi)
-      if (k /= 0.0_dp) sin_x87 = sin_x87 + cos(x) * (k * d)
-   end if
+   sin_x87 = real(sin(real(x, 10)), dp)
 end function sin_x87
 
 elemental real(dp) function cos_x87(x)
    ! cos as the x87 fcos instruction computes it (see sin_x87)
    real(dp), intent(in) :: x
-   real(dp), parameter :: hpi = 1.5707963267948966_dp, d = 2.0222662487959507e-21_dp
-   real(dp) :: k
-   cos_x87 = cos(x)
-   if (abs(x) < 9.0e18_dp) then
-      k = anint(x / hpi)
-      if (k /= 0.0_dp) cos_x87 = cos_x87 - sin(x) * (k * d)
-   end if
+   cos_x87 = real(cos(real(x, 10)), dp)
 end function cos_x87
 
 elemental real(dp) function tan_x87(x)
@@ -19230,15 +19218,16 @@ end subroutine fread_sub
 
 elemental real(dp) function ipow(x, n)
    ! x^n for an integer n as Octave computes it (std::pow(double, int) of its C++
-   ! library): squares and products from the low bits up; 1/x^|n| for n < 0
+   ! library): squares and products from the low bits up; (1/x)^|n| for n < 0
    real(dp), intent(in) :: x
    integer, intent(in) :: n
    real(dp) :: b, y
    integer :: k
    k = abs(n)
    b = x
+   if (n < 0) b = 1.0_dp / x
    if (mod(k, 2) == 1) then
-      y = x
+      y = b
    else
       y = 1.0_dp
    end if
@@ -19248,11 +19237,7 @@ elemental real(dp) function ipow(x, n)
       if (mod(k, 2) == 1) y = y * b
       k = k / 2
    end do
-   if (n < 0) then
-      ipow = 1.0_dp / y
-   else
-      ipow = y
-   end if
+   ipow = y
 end function ipow
 
 elemental real(dp) function rpow(x, y)
