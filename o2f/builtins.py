@@ -2501,7 +2501,7 @@ def _builtin(self, name: str, args: list):
     if name == "expm" and nargs == 1 and exs[0].t.base == "complex":
         x = exs[0]
         if x.t.rank == 0:
-            return _ex(f"exp({x.code})", COMPLEX)
+            return _ex(f"exp_z87({x.code})", COMPLEX)
         if x.t.rank != 2:
             raise TranslateError("expm of a vector")
         return _ex(f"expm_z({x.code})", mat("complex"))
@@ -2509,7 +2509,7 @@ def _builtin(self, name: str, args: list):
         x = self.to_real(self.to_num(exs[0]))
         if x.t.rank == 0:
             return {"det": x, "trace": x, "inv": _ex(f"1.0_dp / {paren(x, P_MUL + 1)}", REAL, P_MUL),
-                    "expm": _ex(f"exp({x.code})", REAL)}.get(name, x)
+                    "expm": _ex(f"x87_exp({x.code})", REAL)}.get(name, x)
         if x.t.rank != 2:
             raise TranslateError(f"{name} of a vector")
         if name == "expm":
@@ -2958,7 +2958,7 @@ def _builtin(self, name: str, args: list):
     if name == "beta" and nargs == 2:
         a, b = self.coerce_pair(self.to_real(self.to_num(exs[0])), self.to_real(self.to_num(exs[1])))
         a, b, st = self.broadcast(a, b, "+")
-        return _ex(f"exp(lgamma_oct({a.code}) + lgamma_oct({b.code}) - lgamma_oct({a.code} + {b.code}))",
+        return _ex(f"x87_exp(lgamma_oct({a.code}) + lgamma_oct({b.code}) - lgamma_oct({a.code} + {b.code}))",
                    T("real", st.rank, st.orient))
     if name == "str2func" and nargs >= 1:
         if exs[0].t.base != "char":

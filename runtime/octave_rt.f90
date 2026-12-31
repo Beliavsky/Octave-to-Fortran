@@ -14350,7 +14350,7 @@ elemental real(dp) function sind(x)
    real(dp), intent(in) :: x
    real(dp) :: i
    i = x / 180.0_dp
-   sind = sin(i * acos(-1.0_dp))
+   sind = sin_x87(i * acos(-1.0_dp))
    if (i == aint(i) .and. abs(i) <= huge(1.0_dp)) sind = 0.0_dp
 end function sind
 
@@ -14358,7 +14358,7 @@ elemental real(dp) function cosd(x)
    real(dp), intent(in) :: x
    real(dp) :: i
    i = x / 180.0_dp
-   cosd = cos(i * acos(-1.0_dp))
+   cosd = cos_x87(i * acos(-1.0_dp))
    i = i + 0.5_dp
    if (i == aint(i) .and. abs(i) <= huge(1.0_dp)) cosd = 0.0_dp
 end function cosd
@@ -14390,12 +14390,12 @@ end function atand
 
 elemental real(dp) function sec(x)
    real(dp), intent(in) :: x
-   sec = 1.0_dp / cos(x)
+   sec = 1.0_dp / cos_x87(x)
 end function sec
 
 elemental real(dp) function csc(x)
    real(dp), intent(in) :: x
-   csc = 1.0_dp / sin(x)
+   csc = 1.0_dp / sin_x87(x)
 end function csc
 
 elemental real(dp) function cot(x)
@@ -14435,17 +14435,17 @@ end function acot
 
 elemental real(dp) function asech(x)
    real(dp), intent(in) :: x
-   asech = acosh(1.0_dp / x)
+   asech = acosh_oct(1.0_dp / x)
 end function asech
 
 elemental real(dp) function acsch(x)
    real(dp), intent(in) :: x
-   acsch = asinh(1.0_dp / x)
+   acsch = asinh_oct(1.0_dp / x)
 end function acsch
 
 elemental real(dp) function acoth(x)
    real(dp), intent(in) :: x
-   acoth = atanh(1.0_dp / x)
+   acoth = atanh_oct(1.0_dp / x)
 end function acoth
 
 elemental real(dp) function cbrt(x_in)
