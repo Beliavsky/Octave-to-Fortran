@@ -56,6 +56,10 @@ Agreement with Octave
   reduce the argument with a 66-bit pi): `cos(pi/2)` is 6.12303e-17. `x^k` for an
   integer `k` as `std::pow(double, int)` (squares and products from the low bits).
   `a * (b * c)` keeps its parentheses.
+* Arithmetic of ranges as Octave 6 does it: `r*x`, `r + x`, `x - r` and `-r` of a range
+  `r` and a scalar stay ranges, whose elements are computed from the changed first element
+  and increment (`(1:n)*0.1` is not `0.1` times each element in the last digit), also for
+  variables that hold ranges; a function's arguments are treated as matrices.
 * Strings compared with `==` character by character; `&&` and `||` evaluate their right
   side only when needed (where it reads an array), and `&` and `|` short-circuit in
   `if` and `while` conditions as in Octave.
@@ -107,7 +111,7 @@ Numerics
   extended precision and rounded to double, as MinGW's library does for Octave 6.2 on
   Windows; `x^-k` is `(1/x)^k`.  These agree with Octave on every one of tens of
   thousands of test arguments, and 29 more programs of the MATLAB collection now give
-  output identical to Octave's (842 in all).
+  output identical to Octave's (844 in all).
 
 Tools
 

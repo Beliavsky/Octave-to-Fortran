@@ -324,7 +324,7 @@ Plotting and session commands (`figure`, `plot`, `hold`, `xlabel`, `clc`, `clear
 The runtime reproduces Octave's display format.  Under `format short` and
 `format long`, scalars, vectors and matrices get the same field widths, decimal digits,
 and choice between fixed and e-notation.  This covers integer-valued arrays,
-exact zeros, NaN/Inf, large integers, unmodified ranges, empty arrays, logical arrays,
+exact zeros, NaN/Inf, large integers, ranges, empty arrays, logical arrays,
 and wide matrices split into `Columns ... through ...` blocks.  `fprintf`/`sprintf`
 reuse the format until the data are used up, and switch `%d` to a floating-point format
 for non-integer values.  `num2str` and `mat2str` follow Octave's rules.
@@ -407,9 +407,9 @@ Other differences:
   `svd`, `dgeev` for nonsymmetric `eig`, `roots`), so results usually agree with Octave
   to the last digit; for ill-conditioned problems the last digits can still differ.
   These are written out in Fortran, not calls to LAPACK, so large problems are slow.
-* Only an unmodified range assigned to a variable (`x = 0:0.1:1`) gets Octave's wider
-  range display.  Octave also keeps some arithmetic on ranges (`2*(0:0.1:1)`) as a
-  range, which is not tracked.
+* A range (`x = 0:0.1:1`), and a range plus, minus or times a scalar, is displayed and
+  computed as Octave 6's lazy ranges are, also through variables that only ever hold
+  ranges.  A range passed to a function is treated there as an ordinary vector.
 * `eig` of a nonsymmetric matrix gives eigenvalues in LAPACK's order; its eigenvectors
   are computed only when the eigenvalues are real, and their signs may differ from
   LAPACK's.  `[V, D] = eig` of a complex matrix, `eigs` beyond the small cases Octave
@@ -492,11 +492,11 @@ python tools\burkardt_corpus.py --all --no-fetch --compare-with before.json
 
 On the whole MATLAB collection (1523 libraries; 1492 test drivers that could be
 downloaded; Octave 6.2 with its own `gfortran`, Octave 11.3 as `--octave-alt`), 1468
-test drivers translate and compile.  Compared with Octave: 842 give identical output
+test drivers translate and compile.  Compared with Octave: 844 give identical output
 (9 of them compared with Octave 11, which has `rng`) and 181 more stop with the same
 error after identical output; 20 agree up to a function Octave lacks; 340 print random
 numbers or timings, so Octave's own runs differ; 30 run too long in Octave to compare;
-55 differ, mostly in the last digits of ill-conditioned problems or of results that
+53 differ, mostly in the last digits of ill-conditioned problems or of results that
 depend on the summation order of OpenBLAS and LAPACK kernels.
 
 ## Numerical code and attribution

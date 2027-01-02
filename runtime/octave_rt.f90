@@ -195,7 +195,8 @@ public :: fun_s_s, fun_v_s, fun_v_v, fun_sv_v, fun_ss_s
 public :: oarg, sprintf, fprintf, fputs, disp, show, num2str, mat2str, format_long, format_short, format_long_e, format_short_e
 public :: error_stop, warning, upper, lower, strrep, strcmp, strcmpi, str2double, strfind
 public :: reverse_str, dec2bin, char_elems
-public :: colon, zeros, ones, eye, filled, rand, randn, randi, rng, linspace, logspace
+public :: colon, range_mul, range_add, range_step
+public :: zeros, ones, eye, filled, rand, randn, randi, rng, linspace, logspace
 public :: row_mat, col_mat, hcat, vcat, outer, solve, inv, det, mpower, trace, diag, triu, tril
 public :: cross, kron, eig, eig_sym, chol, svd, norm_mat, cond, matrix_rank
 public :: mean, median, mode, std, var, skewness, kurtosis, quantile, prctile, corr, corrcoef, cov
@@ -303,6 +304,14 @@ end interface mat2str
 interface colon
    module procedure colon_i2, colon_i3, colon_r2, colon_r3
 end interface colon
+
+interface range_mul
+   module procedure range_mul_i, range_mul_r
+end interface range_mul
+
+interface range_add
+   module procedure range_add_i, range_add_r
+end interface range_add
 
 interface zeros
    module procedure zeros_1, zeros_2
@@ -2296,6 +2305,66 @@ function colon_r3(a, s, b) result(r)
       if ((s > 0 .and. r(n) > b) .or. (s < 0 .and. r(n) < b)) r(n) = b
    end if
 end function colon_r3
+
+! r*x and r + x of a range r = a:s:b.  Octave keeps them as ranges with the changed first
+! element and increment, computes the elements from these, and gives the last one as that
+! of r, changed: (1:4)*0.1 is [0.1, 0.1 + 0.1, 0.1 + 2*0.1, 4*0.1].
+
+pure integer function range_step(r)
+   ! the increment of a range of integers
+   integer, intent(in) :: r(:)
+   range_step = 0
+   if (size(r) > 1) range_step = r(2) - r(1)
+end function range_step
+
+pure function range_mul_i(r, x) result(y)
+   integer, intent(in) :: r(:)
+   real(dp), intent(in) :: x
+   real(dp), allocatable :: y(:)
+   y = range_mul_r(real(r, dp), real(range_step(r), dp), x)
+end function range_mul_i
+
+pure function range_mul_r(r, s, x) result(y)
+   ! s is the increment of r
+   real(dp), intent(in) :: r(:), s, x
+   real(dp), allocatable :: y(:)
+   real(dp) :: a, h
+   integer :: i, n
+   n = size(r)
+   allocate(y(n))
+   if (n == 0) return
+   a = r(1)*x
+   h = s*x
+   y(1) = a
+   do i = 2, n - 1
+      y(i) = a + (i - 1)*h
+   end do
+   y(n) = r(n)*x
+end function range_mul_r
+
+pure function range_add_i(r, x) result(y)
+   integer, intent(in) :: r(:)
+   real(dp), intent(in) :: x
+   real(dp), allocatable :: y(:)
+   y = range_add_r(real(r, dp), real(range_step(r), dp), x)
+end function range_add_i
+
+pure function range_add_r(r, s, x) result(y)
+   ! s is the increment of r
+   real(dp), intent(in) :: r(:), s, x
+   real(dp), allocatable :: y(:)
+   real(dp) :: a
+   integer :: i, n
+   n = size(r)
+   allocate(y(n))
+   if (n == 0) return
+   a = r(1) + x
+   y(1) = a
+   do i = 2, n - 1
+      y(i) = a + (i - 1)*s
+   end do
+   y(n) = r(n) + x
+end function range_add_r
 
 function narrow_real_s(z) result(r)
    ! a complex value whose imaginary part is zero is real in Octave

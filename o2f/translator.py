@@ -14,7 +14,7 @@ them; captured variables are reached by host association.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from . import ast as A
@@ -50,6 +50,7 @@ class Ex:
     lit: Optional[str] = None  # numeric literal text, if a literal
     as_real: Optional[str] = None  # real-valued code for an integer result (floor of a real)
     flex: bool = False        # A(v) of a matrix: a column if A has one column at run time
+    rinc: Optional[str] = None  # increment (of t.base) of a value Octave keeps as a range
 
     def __str__(self) -> str:
         return self.code
@@ -145,6 +146,9 @@ class Scope:
         self.bool_lits: dict = {}     # variable -> literal booleans it is assigned
         self.scalar_promoted: set = set()  # matrices that are also assigned scalars
         self.range_vars: set[str] = set()
+        self.range_operands: set[str] = set()   # variables used in + - * (may need the increment)
+        self.range_incs: dict[str, set] = {}    # increments of the ranges assigned to a variable
+        self.range_inc_temps: dict[str, str] = {}  # variable holding that increment
         self.globals: set[str] = set()
         self.persistents: dict[str, object] = {}   # name -> initial literal (or None)
         self.varargin_count = 0
@@ -531,22 +535,54 @@ def find_grow_vars(stmts: list, scope: Scope):
     scope.grow_shape = {k: ("col" if v <= {"col", "11"} else
                             "row" if v <= {"row", "11"} and "row" in v else None)
                         for k, v in shapes.items()}
-    # variables that only ever hold an unmodified range (displayed as a range)
-    rng: dict[str, bool] = {}
+    # variables that only ever hold a range (Octave stores and displays them as ranges)
+    rng: dict[str, list] = {}       # the expressions assigned, None for anything else
     for st in walk_nodes(stmts):
         if isinstance(st, A.Assign):
             for tg in st.targets:
                 if isinstance(tg, A.Id) and len(st.targets) == 1 and st.op == "=":
-                    rng[tg.name] = rng.get(tg.name, True) and isinstance(st.expr, A.Range)
+                    own = any(isinstance(n, A.Id) and n.name == tg.name
+                              for n in walk_nodes([st.expr]))
+                    rng.setdefault(tg.name, []).append(None if own else st.expr)
                 else:
                     b = tg
                     while isinstance(b, (A.Index, A.CellIndex, A.Field)):
                         b = b.base
                     if isinstance(b, A.Id):
-                        rng[b.name] = False
+                        rng.setdefault(b.name, []).append(None)
         elif isinstance(st, A.For):
-            rng[st.var] = False
-    scope.range_vars = {n for n, v in rng.items() if v and n not in scope.params}
+            rng.setdefault(st.var, []).append(None)
+        elif isinstance(st, A.BinOp) and st.op in ("+", "-", "*", ".*"):
+            scope.range_operands |= {x.name for x in (st.left, st.right) if isinstance(x, A.Id)}
+        elif isinstance(st, A.UnOp) and isinstance(st.operand, A.Id):
+            scope.range_operands.add(st.operand.name)
+    names = {n for n in rng if n not in scope.params}
+    while True:
+        keep = {n for n in names if all(x is not None and is_range_node(x, names) for x in rng[n])}
+        if keep == names:
+            break
+        names = keep
+    scope.range_vars = names
+
+
+def is_range_node(e, range_vars) -> bool:
+    """e is a value that Octave keeps as a range: a:b, and r + x, r - x, r * x, -r of a
+    range r and a scalar x (but not r / x, r' or [r])."""
+    if isinstance(e, A.Range):
+        return True
+    if isinstance(e, A.Id):
+        return e.name in range_vars
+    if isinstance(e, A.UnOp):
+        return e.op in ("-", "+") and is_range_node(e.operand, range_vars)
+    if isinstance(e, A.BinOp) and e.op in ("+", "-", "*", ".*"):
+        return is_range_node(e.left, range_vars) != is_range_node(e.right, range_vars)
+    return False
+
+
+def literal_value(code: str):
+    """The value of a Fortran numeric literal (in parentheses if negative), else None."""
+    m = re.fullmatch(r"\(?(-?[0-9.]+(?:e[-+]?\d+)?)(?:_dp)?\)?", code)
+    return float(m.group(1)) if m else None
 
 
 def real_literal(text: str) -> str:
@@ -1279,7 +1315,7 @@ class Translator:
                 ex = Ex(f"sp_from_full(reshape(real({ex.code}, dp), [1, size({ex.code})]))", SPARSE)
             if st.printed:
                 self.flush_pre()
-                self.emit_show("ans", ex, is_range=isinstance(e, A.Range))
+                self.emit_show("ans", ex, is_range=ex.rinc is not None)
             return
         if not self.ans_is_read() and not st.printed:
             # a function called for its effects: its value goes to a temporary of its
@@ -1326,7 +1362,7 @@ class Translator:
             self.emit(f'call show_line("{name}", {ex.code}, {self.scope.line_vars[name]})')
             return
         col = ", col=.true." if ex.t.rank == 1 and ex.t.orient == "col" else ""
-        if (is_range or name in self.scope.range_vars) and ex.t.base == "real" and ex.t.rank == 1:
+        if (is_range or ex.rinc is not None) and ex.t.base == "real" and ex.t.rank == 1:
             col += ", range=.true."
         label = getattr(self.program, "aliases", {}).get(name, name)
         self.emit(f'call show("{label}", {ex.code}{col})')
@@ -1418,9 +1454,106 @@ class Translator:
         sc, t = self.lookup_var(name)
         if sc is None:
             raise TranslateError(f"undefined variable '{name}'")
-        if self.scope.kind == "anon" and sc is not self.scope:
-            return Ex(sc.fname(name), t)
-        return Ex(sc.fname(name), t)
+        return Ex(sc.fname(name), t, rinc=self.range_var_inc(name, sc, t))
+
+    def range_var_inc(self, name: str, sc, t: T) -> Optional[str]:
+        """Code for the increment of a variable that holds a range, else None."""
+        if sc is not self.scope or name not in sc.range_vars or t.rank != 1 \
+                or t.base not in ("int", "real"):
+            return None
+        incs = sc.range_incs.get(name, set())
+        if not incs or None in incs:
+            return None
+        if len(incs) == 1 and isinstance(next(iter(incs)), float):
+            v = next(iter(incs))
+            code = str(int(abs(v))) if t.base == "int" else real_literal(repr(abs(v)))
+            return code if v >= 0 else f"(-{code})"
+        if t.base == "int":
+            return f"range_step({sc.fname(name)})"
+        if name not in sc.range_operands or self.mode != "emit":
+            return "range_inc"
+        if name not in sc.range_inc_temps:
+            sc.range_inc_temps[name] = sc.new_temp(f"{sc.fname(name)}_inc", REAL)
+        return sc.range_inc_temps[name]
+
+    def note_range(self, scope, name: str, ex: Ex):
+        """Record the increment of a range assigned to a variable, and keep it at run time
+        if the variable needs it."""
+        if scope is not self.scope or name not in scope.range_vars:
+            return
+        v = None
+        if ex.rinc is not None:
+            v = literal_value(ex.rinc)
+            if v is None:
+                v = "?"
+        seen = scope.range_incs.setdefault(name, set())
+        if v not in seen:
+            seen.add(v)
+            self.mark_changed()
+        if self.mode == "emit" and ex.rinc is not None and name in scope.range_operands:
+            inc = self.range_var_inc(name, scope, self.canon(scope.vars.get(name, UNKNOWN)))
+            if inc is not None and inc == scope.range_inc_temps.get(name):
+                v = literal_value(ex.rinc)
+                code = ex.rinc if v is None else real_literal(repr(v)) if v >= 0 \
+                    else f"-{real_literal(repr(-v))}"
+                self.emit(f"{inc} = {code}")
+
+    def range_op(self, e: A.BinOp, l: Ex, r: Ex) -> Optional[Ex]:
+        """r + x, r - x, x - r or r * x of a range r and a real scalar x: Octave keeps a
+        range with the changed first element and increment, and computes its elements from
+        these (the last one is that of r, changed)."""
+        op = e.op
+        if (l.rinc is None) == (r.rinc is None):
+            return None
+        a, x, xn = (l, r, e.right) if l.rinc is not None else (r, l, e.left)
+        if a.t.rank != 1 or a.t.base not in ("int", "real") or x.t.rank != 0 \
+                or x.t.base not in ("int", "real", "bool"):
+            return None
+        x = self.to_num(x)
+        mul = op in ("*", ".*")
+        neg = op == "-" and a is r
+        real = "real" in (a.t.base, x.t.base)
+        inc = f"(-{a.rinc})" if neg else a.rinc
+        v = literal_value(a.rinc)
+        if real and a.t.base == "int":
+            inc = f"real({inc}, dp)" if v is None else real_literal(repr(abs(v)))
+            if v is not None and (v < 0) != neg:
+                inc = f"(-{inc})"
+        if mul:
+            xr = self.to_real(x) if real else x
+            if not self.repeatable(xn):
+                inc = None
+            elif v == 1:
+                inc = xr.code if xr.prec == P_ATOM and not xr.neg else f"({xr.code})"
+            else:
+                inc = f"({inc} * {paren(xr, P_MUL + 1, right=True)})"
+        if not real:
+            # integers: exact either way
+            if mul:
+                code, prec = f"{paren(l, P_MUL)} * {paren(r, P_MUL + 1, right=True)}", P_MUL
+            else:
+                code = f"{paren(l, P_ADD)} {op} {paren(r, P_ADD + (1 if op == '-' else 0), right=True)}"
+                prec = P_ADD
+            return Ex(code, a.t, prec, neg=l.neg and not mul, rinc=inc)
+        args = [f"-{paren(a, P_MUL)}" if neg else a.code]
+        if a.t.base == "real":
+            args.append(f"-{a.rinc}" if neg else a.rinc)
+        xc = self.to_real(x)
+        args.append(f"-{paren(xc, P_MUL)}" if op == "-" and not neg else xc.code)
+        return Ex(f"{'range_mul' if mul else 'range_add'}({', '.join(args)})",
+                  T("real", 1, a.t.orient), rinc=inc)
+
+    def repeatable(self, e) -> bool:
+        """e may be evaluated twice: no calls but those of a few intrinsic functions."""
+        for n in walk_nodes([e]):
+            if isinstance(n, (A.AnonFunc, A.FuncHandle, A.CellIndex)):
+                return False
+            if isinstance(n, A.Id) and self.lookup_var(n.name)[0] is None \
+                    and n.name not in self.CONSTANTS \
+                    and n.name not in ("sqrt", "sin", "cos", "exp", "log", "abs", "floor",
+                                       "numel", "length", "size"):
+                return False
+        return True
 
     def note_bool(self, scope, name: str, rhs):
         """Record whether a variable is only ever assigned one literal true/false."""
@@ -1531,6 +1664,7 @@ class Translator:
             self.emit(f"call set_charmat({scope.fname(name)}, [character(len=len({ex.code})) :: {ex.code}])")
         else:
             self.emit(f"{scope.fname(name)} = {self.convert(ex, t)}")
+        self.note_range(scope, name, ex)
         if name in self.scope.persistents:
             self.emit(f"{self.persistent_flag(name)} = .true.")
 
@@ -3011,6 +3145,8 @@ class Translator:
         if ex.t.base == "sparse" and id(e) not in getattr(self, "_sparse_ok", ()):
             # anything that does not handle sparse matrices gets the full matrix
             return Ex(f"sp_full({ex.code})", T("real", 2))
+        if ex.rinc is not None and not isinstance(e, (A.Range, A.Id, A.UnOp, A.BinOp, A.Pre)):
+            ex = replace(ex, rinc=None)      # [r], double(r), ...: a matrix, not a range
         return ex
 
     def undefined_package(self, e):
@@ -3141,7 +3277,7 @@ class Translator:
         if sc is not None:
             if t.base == "func":
                 return Ex(f"<handle {t.target}>", t)
-            return Ex(sc.fname(name), t)
+            return Ex(sc.fname(name), t, rinc=self.range_var_inc(name, sc, t))
         if name in ("nargin", "nargout") and self.scope.kind == "func":
             v = self.scope.nargin if name == "nargin" else self.scope.nargout
             return Ex(str(v), INT, lit=str(v))
@@ -3356,6 +3492,10 @@ class Translator:
             lm = self.as_matrix(self.to_real(self.to_num(l)))
             rm = self.as_matrix(self.to_real(self.to_num(r)))
             return Ex(f'bc_op({lm}, {rm}, "{o}")', mat("real"))
+        if op in ("+", "-", "*", ".*"):
+            rng = self.range_op(e, l, r)
+            if rng is not None:
+                return rng
         if op in ("+", "-"):
             l, r = self.arith_pair(l, r)
             l, r, st = self.broadcast(l, r, op)
@@ -3652,7 +3792,8 @@ class Translator:
                 return Ex(f"({re_s}, {im_s})", x.t)
             lit = None
             code = f"-{paren(x, P_MUL)}"
-            return Ex(code, x.t, P_ADD, neg=True, lit=lit)
+            return Ex(code, x.t, P_ADD, neg=True, lit=lit,
+                      rinc=f"(-{x.rinc})" if x.rinc is not None else None)
         return x
 
     # ------------------------------------------------------------ ranges and matrices
@@ -3675,11 +3816,15 @@ class Translator:
             args = [self.to_num(start).code, self.to_num(stop).code]
             if step is not None:
                 args.insert(1, self.to_num(step).code)
-            return Ex(f"colon({', '.join(args)})", vec("int"))
+            inc = "1" if step is None else args[1]
+            return Ex(f"colon({', '.join(args)})", vec("int"),
+                      rinc=inc if inc.isdigit() else f"({inc})")
         args = [self.to_real(start).code, self.to_real(stop).code]
         if step is not None:
             args.insert(1, self.to_real(step).code)
-        return Ex(f"colon({', '.join(args)})", vec("real"))
+        inc = "1.0_dp" if step is None else args[1]
+        return Ex(f"colon({', '.join(args)})", vec("real"),
+                  rinc=inc if inc[0].isdigit() else f"({inc})")
 
     def expr_matrix(self, e: A.Matrix) -> Ex:
         if len(e.rows) == 1 and len(e.rows[0]) == 1 and self.cs_list(e.rows[0][0]) is not None:
